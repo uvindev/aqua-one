@@ -178,7 +178,7 @@ class SystemActivity : Activity() {
 
     private fun log(s: String) {
         val line = "${stamp.format(Date())}  $s"
-        Log.i(MainActivity.TAG, "diag $line")
+        if (BuildConfig.DEBUG) Log.d(MainActivity.TAG, "diag $line") // release keeps settings values on screen only
         ui.post {
             logView.append(line + "\n")
             logScroll.post { logScroll.fullScroll(View.FOCUS_DOWN) }
@@ -343,7 +343,11 @@ class SystemActivity : Activity() {
             if (i.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1) != downloadId) return
             val dm = getSystemService(DownloadManager::class.java)
             Thread {
-                val ok = try { sha256(dm.openDownloadedFile(downloadId)) == expectedSha } catch (e: Exception) { false }
+                // The broadcast can be spoofed; trust only DownloadManager's own status and the file's hash.
+                val done = dm.query(DownloadManager.Query().setFilterById(downloadId)).use {
+                    it.moveToFirst() && it.getInt(it.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)) == DownloadManager.STATUS_SUCCESSFUL
+                }
+                val ok = done && try { sha256(dm.openDownloadedFile(downloadId)) == expectedSha } catch (e: Exception) { false }
                 runOnUiThread {
                     if (!ok) { updateStatus.text = "Download didn't match its checksum. Not installed."; return@runOnUiThread }
                     updateStatus.text = "Installing…"

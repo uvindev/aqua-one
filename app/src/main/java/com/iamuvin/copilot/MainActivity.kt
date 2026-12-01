@@ -505,7 +505,7 @@ class MainActivity : Activity() {
     /** M1 offline grammar (SPEC › Voice). */
     private fun handle(said: String) {
         val t = said.lowercase(Locale.UK).trim().trimEnd('.', '?', '!')
-        Log.i(TAG, "heard: $t")
+        if (BuildConfig.DEBUG) Log.d(TAG, "heard: $t") // transcripts can hold a passenger's name
         Regex("^(?:navigate to|take me to|go to) (.+)").find(t)?.let { navigate(it.groupValues[1]); return }
         Regex("^(?:this is|my name is|say hello to) (\\p{L}+)").find(t)?.let {
             // Passenger name lives only in this sentence. It is never stored.
