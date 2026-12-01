@@ -27,7 +27,10 @@ Player: Nakamichi `auto_rk_t20`, RK3326, Android 11, 1280×720 @160 dpi, Play St
 - [x] Added on request: one co-pilot pill per process (two showed on the player); bot token pre-filled from the clipboard plus a @BotFather / install-Telegram row in System
 - [x] Welcome briefing silent on the player: TTS init now retries at boot, language falls back en-GB → en-US → device, errors show as Voice in Diagnostics
 - [x] Map crash on old Play services (emulator GMS 20.18): `uses-library org.apache.http.legacy`
-- [ ] 9 `verify.sh` fails on a bot token in the repo or APK (proved with a planted token); bump to 0.6.0 (8); push main; GitHub release
+- [x] 9 `verify.sh` fails on a bot token in the repo or APK (proved with a planted token); bump to 0.6.0 (8); push main; GitHub release
+- [x] Released 0.6.0 (8): sha256 3a17a4f4…3bd0 matches `version.json`, no bot token in the published APK. HQ QA 42/44 (2 test-timing cases, fixed in the script)
+- [ ] On the player: install 0.6.0, photo of System › Diagnostics, check headlights, map, voice bar, welcome voice, one pill under CarPlay
+- [ ] Cold start with the map on the RK3326 [UNVERIFIED]; the map is built at 5.5 s
 
 ## Telegram Mini App (v0.4.0, `docs/MINIAPP-PROMPT.md`)
 
