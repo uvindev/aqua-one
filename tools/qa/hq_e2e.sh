@@ -144,7 +144,7 @@ check "deleted card is reposted and pinned again" "q \"sys.exit(0 if len([x for 
 
 echo "== Briefing reads the voice note at the next start"
 $A logcat -c; $A shell am force-stop com.iamuvin.copilot; $A shell am start -n com.iamuvin.copilot/.MainActivity >/dev/null; sleep 9
-check "voice note spoken in the briefing" "$A logcat -d -s AquaOne:D | grep 'say:' | grep -q 'A voice note from Telegram: Pick up milk on the way home'"
+check "voice note spoken in the briefing" "$A logcat -d -s AquaOne:D | grep 'say:' | grep -q 'Voice note: Pick up milk on the way home'"
 
 echo "== /wipe two-step"
 $A logcat -c
