@@ -44,11 +44,16 @@ object Hq {
         if (chat.optString("type") != "supergroup") return null
         val threadId = msg.optLong("message_thread_id", 0L)
         val text = msg.optString("text").trim()
-        if (text == "/link" || text.startsWith("/link@")) {
-            val name = msg.optJSONObject("reply_to_message")?.optJSONObject("forum_topic_created")?.optString("name").orEmpty()
-            val topic = TOPICS.firstOrNull { it.equals(name.trim(), ignoreCase = true) }
+        if (text.substringBefore(' ').substringBefore('@') == "/link") {
+            // "/link Trips" names the topic outright. Plain "/link" reads the name the topic was created with, which is
+            // missing when the message replies to another one and stale after a rename.
+            val name = text.substringAfter(' ', "").trim()
+                .ifEmpty { msg.optJSONObject("reply_to_message")?.optJSONObject("forum_topic_created")?.optString("name").orEmpty() }
+            val topic = topicNamed(name)
+            val inTopic = threadId != 0L && msg.optBoolean("is_topic_message") // a reply in General also has a thread id
             val reply = when {
-                threadId == 0L || topic == null -> "Send /link inside one of the topics: ${TOPICS.joinToString(", ")}."
+                !inTopic -> "Send /link inside one of the topics: ${TOPICS.joinToString(", ")}."
+                topic == null -> "Which topic is this? Send /link and its name here, for example /link Trips. Topics: ${TOPICS.joinToString(", ")}."
                 else -> {
                     val chatId = chat.getLong("id")
                     // A new group replaces the old one; its topics link afresh.
@@ -58,14 +63,31 @@ object Hq {
                     val e = p(c).edit().putLong("hq_chat", chatId).putString("hq_topics", map.toString())
                     if (!same) e.remove("hq_card").remove("hq_card_text").remove("hq_live").remove("hq_live_at") // old group's ids
                     e.apply()
-                    "Linked: $topic. (${map.length()} of ${TOPICS.size} topics)"
+                    "Linked: $topic. (${map.length()} of ${TOPICS.size} topics)" + adminNote(t, chatId)
                 }
             }
-            post(t, chat.getLong("id"), threadId.takeIf { it != 0L }, reply)
+            post(t, chat.getLong("id"), threadId.takeIf { inTopic }, reply) // a General reply's thread id is no topic
             return null
         }
         if (chat.getLong("id") != group(c)) return null
         return topicOf(c, threadId) ?: "" // "" = General or an unlinked topic: commands still answer there
+    }
+
+    private fun norm(s: String) = s.lowercase(Locale.ROOT).replace(" and ", " & ").filter { it.isLetterOrDigit() }
+
+    /** A topic from what Uvin typed or named it: case, emoji and "and" for "&" don't matter; a unique prefix works. */
+    fun topicNamed(name: String): String? {
+        val n = norm(name)
+        if (n.isEmpty()) return null
+        return TOPICS.firstOrNull { norm(it) == n } ?: TOPICS.filter { norm(it).startsWith(n) }.singleOrNull()
+    }
+
+    /** The card needs pinning, and Voice Notes text only reaches a bot that is an admin (or has privacy mode off). */
+    private fun adminNote(t: String, chatId: Long): String {
+        val me = Telegram.call(t, "getChatMember", mapOf("chat_id" to chatId.toString(), "user_id" to t.substringBefore(':'))) as? JSONObject
+            ?: return ""
+        val ok = me.optString("status") == "creator" || (me.optString("status") == "administrator" && me.optBoolean("can_pin_messages"))
+        return if (ok) "" else " Make the bot an admin that can pin messages, or the Launcher card can't be pinned and Voice Notes won't reach the car."
     }
 
     /** Sends now (poll thread). Returns the message id, or null. */

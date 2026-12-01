@@ -10,12 +10,14 @@ Control:
   POST /forget/<message_id>  makes that message "deleted", so editMessageText answers 400 "message to edit not found".
   POST /pushupdate  queues a raw update body (e.g. {"callback_query": {...}}); update_id is added.
   POST /failthread/<thread_id>  sendMessage to that topic answers 400 "message thread not found" (a deleted topic).
+  POST /notadmin  getChatMember answers that the bot is a plain member (default: admin that can pin).
 Run: python3 tools/qa/fake_telegram.py 8081"""
 import json, sys, time, urllib.parse
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 updates, sent, menu, next_id = [], [], [], [1]
 calls, msg_ids, next_msg, dead_threads = [], set(), [100], set()
+admin = [True]
 
 class H(BaseHTTPRequestHandler):
     def log_message(self, format, *args): pass  # noqa: A002 (base class name)
@@ -36,6 +38,8 @@ class H(BaseHTTPRequestHandler):
         if self.path == "/pushupdate":
             u = json.loads(body); u["update_id"] = next_id[0]; next_id[0] += 1; updates.append(u)
             return self.reply({"ok": True})
+        if self.path == "/notadmin":
+            admin[0] = False; return self.reply({"ok": True})
         if self.path.startswith("/failthread/"):
             dead_threads.add(self.path.rsplit("/", 1)[-1]); return self.reply({"ok": True})
         if self.path.startswith("/forget/"):
@@ -52,6 +56,9 @@ class H(BaseHTTPRequestHandler):
             return self.reply({"ok": True, "result": {"message_id": int(f["message_id"])}})
         if method in ("pinChatMessage", "editMessageLiveLocation", "stopMessageLiveLocation"):
             return self.reply({"ok": True, "result": True})
+        if method == "getChatMember":
+            m = {"status": "administrator", "can_pin_messages": True} if admin[0] else {"status": "member"}
+            return self.reply({"ok": True, "result": m})
         if method == "getMe": return self.reply({"ok": True, "result": {"username": "aqua_test_bot"}})
         if method == "getUpdates":
             off = int(f.get("offset", 0))

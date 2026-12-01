@@ -4,6 +4,7 @@ set -u
 R="$(cd "$(dirname "$0")/../.." && pwd)"
 export ANDROID_SERIAL=emulator-5600; A=$HOME/.cache/byd-toolchain/android-sdk/platform-tools/adb; F=http://127.0.0.1:8081
 G=-1001234; U=42
+VER=$(sed -nE 's/.*versionName = "([^"]+)".*/\1/p' "$R/app/build.gradle.kts")
 pass=0; fail=0
 check() { if eval "$2"; then echo "PASS  $1"; pass=$((pass+1)); else echo "FAIL  $1"; fail=$((fail+1)); fi; }
 calls() { curl -s $F/calls; }
@@ -41,13 +42,25 @@ $A emu geo fix 79.8612 6.9271 0 8 0 >/dev/null
 $A logcat -c; $A shell am start -n com.iamuvin.copilot/.MainActivity >/dev/null; sleep 4
 
 echo "== Linking"
-n=11; for t in "Launcher" "Trips" "Parked" "Alerts" "Fuel & Costs" "Service & Reminders" "Voice Notes" "Wrapped & Stats" "System"; do push "$(topic_msg $n "$t" /link)"; n=$((n+1)); done
+# Real-group variants: an emoji in the name, "and" for "&", and /link@bot <name> sent as a reply to another message
+# (so reply_to_message has no forum_topic_created).
+n=11; for t in "Launcher" "🚗 Trips" "Parked" "Alerts" "Fuel and Costs" "Service & Reminders" "Voice Notes"; do push "$(topic_msg $n "$t" /link)"; n=$((n+1)); done
+push "$(python3 -c "import json; print(json.dumps({'chat':{'id':$G,'type':'supergroup','is_forum':True},'from':{'id':$U},'message_thread_id':18,'is_topic_message':True,'reply_to_message':{'message_id':555,'text':'hello'},'text':'/link@AquaOneHQ_bot Wrapped & Stats'}))")"
+push "$(topic_msg 19 System /link)"
 push "$(topic_msg 14 Alerts /link 77)"
 push "$(python3 -c "import json; print(json.dumps({'chat':{'id':$G,'type':'supergroup'},'from':{'id':$U},'text':'/link'}))")"
+push "$(python3 -c "import json; print(json.dumps({'chat':{'id':$G,'type':'supergroup','is_forum':True},'from':{'id':$U},'message_thread_id':5,'reply_to_message':{'message_id':5,'text':'x'},'text':'/link Trips'}))")"
+push "$(topic_msg 30 'Random chat' /link)"
 wait_poll 14
 check "9 topics linked, each reply in its own thread" "q \"r=[x for x in c if x['m']=='sendMessage' and x['p'].get('text','').startswith('Linked:')]; sys.exit(0 if sorted(int(x['p']['message_thread_id']) for x in r)==list(range(11,20)) else 1)\""
 check "/link from another user ignored (still exactly 9 Linked replies)" "q \"sys.exit(0 if len([x for x in c if x['p'].get('text','').startswith('Linked:')])==9 else 1)\""
 check "/link outside a topic gets the help line" "q \"sys.exit(0 if any(x['p'].get('text','').startswith('Send /link inside') for x in c) else 1)\""
+check "/link as a reply in General (thread id, not a topic) gets the help line in General, links nothing" "q \"h=[x for x in c if x['p'].get('text','').startswith('Send /link inside')]; sys.exit(0 if len(h)==2 and all('message_thread_id' not in x['p'] for x in h) and not any(x['p'].get('message_thread_id')=='5' for x in c) else 1)\""
+check "/link in an unknown topic asks for /link <name>" "q \"sys.exit(0 if any(x['p'].get('text','').startswith('Which topic is this?') and x['p'].get('message_thread_id')=='30' for x in c) else 1)\""
+check "emoji name, 'and' for '&', and /link@bot <name> as a reply all link" "q \"t={x['p']['message_thread_id']:x['p']['text'] for x in c if x['p'].get('text','').startswith('Linked:')}; sys.exit(0 if t.get('12','').startswith('Linked: Trips.') and t.get('15','').startswith('Linked: Fuel & Costs.') and t.get('18','').startswith('Linked: Wrapped & Stats.') else 1)\""
+check "bot is admin: no admin warning" "q \"sys.exit(0 if not any('Make the bot an admin' in x['p'].get('text','') for x in c) else 1)\""
+curl -s -X POST $F/notadmin >/dev/null; push "$(topic_msg 11 Launcher /link)"; wait_poll
+check "bot not admin: /link reply says to make it an admin that can pin" "q \"sys.exit(0 if any(x['p'].get('text','').startswith('Linked: Launcher.') and 'Make the bot an admin' in x['p'].get('text','') for x in c) else 1)\""
 check "version message routed to System (thread 19)" "q \"sys.exit(0 if any('installed' in x['p'].get('text','') and x['p'].get('message_thread_id')=='19' for x in c) else 1)\""
 
 echo "== Launcher card"
@@ -62,12 +75,12 @@ push "$(topic_msg 16 'Service & Reminders' '/remind oil 5000km')"; push "$(topic
 push "$(topic_msg 16 'Service & Reminders' '/remind licence 2027-03-15')"
 push "$(topic_msg 17 'Voice Notes' 'Pick up milk on the way home')"; push "$(topic_msg 17 'Voice Notes' 'I am not Uvin' 77)"
 push "$(topic_msg 19 'System' '/version')"
-wait_poll 14
+wait_poll; wait_poll # replies go out at the poll after the one that read the command
 check "/fuel 5000 logged, reply in Fuel & Costs" "q \"sys.exit(0 if any(x['p'].get('text','').startswith('Logged Rs 5,000') and x['p'].get('message_thread_id')=='15' for x in c) else 1)\""
 check "/fuel abc gets usage, not a log" "q \"sys.exit(0 if any(x['p'].get('text','').startswith('Send /fuel 5000') for x in c) else 1)\""
 check "/remind + /done oil replies in Service & Reminders" "q \"t=[x['p']['text'] for x in c if x['p'].get('message_thread_id')=='16']; print('     ', t); sys.exit(0 if any(s.startswith('Reminder set: Oil in 5,000 km') for s in t) and any(s.startswith('Done: oil. Next: Oil in 5,000 km') for s in t) else 1)\""
 check "voice note saved once (other user ignored)" "q \"sys.exit(0 if len([x for x in c if x['p'].get('text','').startswith('Saved.')])==1 else 1)\""
-check "/version replies in System" "q \"sys.exit(0 if any('(6)' in x['p'].get('text','') or '0.4.0' in x['p'].get('text','') for x in c if x['p'].get('message_thread_id')=='19' and 'installed' not in x['p'].get('text','')) else 1)\""
+check "/version replies in System" "q \"sys.exit(0 if any(' $VER (' in x['p'].get('text','') for x in c if x['p'].get('message_thread_id')=='19' and 'installed' not in x['p'].get('text','')) else 1)\""
 
 echo "== Private /start actions from the group's Mini App"
 X=$(q "import json,base64; s=[x for x in c if x['m']=='sendMessage' and 'startapp=' in x['p'].get('reply_markup','')][-1]; u=json.loads(s['p']['reply_markup'])['inline_keyboard'][0][0]['url'].split('startapp=')[1]; print(json.loads(base64.urlsafe_b64decode(u+'='*(-len(u)%4)))['x'])")
@@ -100,7 +113,7 @@ check "the private /where reply behind it still arrives" "q \"sys.exit(0 if any(
 check "/start unknown action with a live nonce refused" "q \"sys.exit(0 if any(x['p'].get('text','')==\\\"That action isn't supported.\\\" for x in c) else 1)\""
 
 echo "== Hazard mark (hold the car)"
-$A shell input swipe 400 360 400 360 900; sleep 1
+$A shell input swipe 200 360 200 360 900; sleep 1  # on the car: the map sits to its right
 check "hazard stored" "$A shell run-as com.iamuvin.copilot cat shared_prefs/aqua.xml | grep -q 'hazards'"
 
 echo "== Drive 1: trip, live location, speeding"
