@@ -87,6 +87,41 @@ object Roads {
             parseMaxspeed(tags.optString("maxspeed")), System.currentTimeMillis())
     }
 
+    // ---- Google Routes (traffic-aware ETA): the only live traffic that covers Sri Lanka -------------
+
+    /** Seconds with traffic and without (Google's static duration) from here to [to] ("lat,lng"), or null. Blocking. */
+    fun routeDelay(c: Context, la: Double, lo: Double, to: String): Pair<Int, Int>? {
+        val k = MainActivity.prefs(c).getString("google_key", null)?.takeIf { it.isNotBlank() } ?: return null
+        val (tla, tlo) = to.split(',').let { (it.getOrNull(0)?.toDoubleOrNull() ?: return null) to (it.getOrNull(1)?.toDoubleOrNull() ?: return null) }
+        fun ll(a: Double, b: Double) = JSONObject().put("location", JSONObject().put("latLng", JSONObject().put("latitude", a).put("longitude", b)))
+        val body = JSONObject().put("origin", ll(la, lo)).put("destination", ll(tla, tlo))
+            .put("travelMode", "DRIVE").put("routingPreference", "TRAFFIC_AWARE").toString()
+        val conn = URL("https://routes.googleapis.com/directions/v2:computeRoutes").openConnection() as HttpURLConnection
+        conn.connectTimeout = 3000
+        conn.readTimeout = 3000
+        conn.requestMethod = "POST"
+        conn.doOutput = true
+        conn.setRequestProperty("Content-Type", "application/json")
+        conn.setRequestProperty("X-Goog-Api-Key", k)
+        conn.setRequestProperty("X-Goog-FieldMask", "routes.duration,routes.staticDuration")
+        // The key is restricted to this app: Google checks the package and the signing certificate's SHA-1.
+        conn.setRequestProperty("X-Android-Package", c.packageName)
+        signingSha1(c)?.let { conn.setRequestProperty("X-Android-Cert", it) }
+        conn.outputStream.use { it.write(body.toByteArray()) }
+        val r = JSONObject(conn.inputStream.bufferedReader().use { it.readText() }).optJSONArray("routes")?.optJSONObject(0) ?: return null
+        fun secs(v: String) = v.removeSuffix("s").toDoubleOrNull()?.roundToInt()
+        return (secs(r.optString("duration")) ?: return null) to (secs(r.optString("staticDuration")) ?: return null)
+    }
+
+    /** SHA-1 of the app's signing certificate, upper-case hex without colons, as Google's Android key restriction expects. */
+    private fun signingSha1(c: Context): String? = try {
+        val pm = c.packageManager
+        val sig = if (android.os.Build.VERSION.SDK_INT >= 28)
+            pm.getPackageInfo(c.packageName, android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES).signingInfo?.apkContentsSigners?.firstOrNull()
+        else @Suppress("DEPRECATION") pm.getPackageInfo(c.packageName, android.content.pm.PackageManager.GET_SIGNATURES).signatures?.firstOrNull()
+        if (sig == null) null else java.security.MessageDigest.getInstance("SHA-1").digest(sig.toByteArray()).joinToString("") { "%02X".format(it) }
+    } catch (e: Exception) { null }
+
     private fun key(c: Context) = MainActivity.prefs(c).getString("tomtom_key", null)?.takeIf { it.isNotBlank() }
 
     /** Live traffic while driving and online: flow every 60 s, incidents ahead (by [bearing]) every 5 minutes. */

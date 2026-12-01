@@ -568,6 +568,7 @@ class MainActivity : Activity() {
         watchRoad(l, v)
         Roads.check(this, l.latitude, l.longitude, kmh >= MOVING_KMH, online) { runOnUiThread { if (!isDestroyed) onRoad() } }
         if (kmh >= MOVING_KMH) Roads.traffic(this, l.latitude, l.longitude, bearing, online) { runOnUiThread { if (!isDestroyed) onRoad() } }
+        routeCheck(l)
         if (fixAt - weatherAt > (if (kmh >= MOVING_KMH) WEATHER_DRIVING else WEATHER_EVERY)) fetchWeather()
     }
 
@@ -957,7 +958,7 @@ class MainActivity : Activity() {
                 else { prefs.edit().putString("home", "${l.latitude},${l.longitude}").apply(); speak("Home saved.") }
             }
             "take me home", "go home", "home" -> goTo("home")
-            "open car play", "phone link" -> openPhoneLink()
+            "open car play", "phone link" -> openPhoneLink(asked = true)
             "play" -> media?.transportControls?.play() ?: mediaKey(KeyEvent.KEYCODE_MEDIA_PLAY)
             "pause" -> media?.transportControls?.pause() ?: mediaKey(KeyEvent.KEYCODE_MEDIA_PAUSE)
             "next" -> media?.transportControls?.skipToNext() ?: mediaKey(KeyEvent.KEYCODE_MEDIA_NEXT)
@@ -1004,6 +1005,9 @@ class MainActivity : Activity() {
     }
 
     private fun navigate(q: String) {
+        // Exact coordinates (Home, a saved place, a pinned spot) get Google's traffic check on the way (routeCheck).
+        routeTo = q.takeIf { Regex("^-?\\d+(\\.\\d+)?,-?\\d+(\\.\\d+)?$").matches(it) }
+        routeDelaySaid = -1
         val i = Intent(Intent.ACTION_VIEW, Uri.parse("google.navigation:q=" + Uri.encode(q)))
         if (!start(Intent(i).setPackage(MAPS)) && !start(i)) speak("Google Maps isn't available.")
     }
@@ -1013,11 +1017,43 @@ class MainActivity : Activity() {
         start(i)
     }
 
-    private fun openPhoneLink() {
-        val c = phoneLink
-        if (c == null) speak("I can't find a phone link app on this player.")
-        else start(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setComponent(c)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    /**
+     * Wireless CarPlay turns the player's only Wi-Fi radio into a hotspot for the iPhone (HARDWARE.md › Internet), so
+     * the player is offline until CarPlay ends. Said once before it opens; a tap asks first, the voice command just goes.
+     */
+    private fun openPhoneLink(asked: Boolean = false) {
+        val c = phoneLink ?: run { speak("I can't find a phone link app on this player."); return }
+        val go = { start(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setComponent(c).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        if (!online || asked) { if (asked && online) speak("CarPlay takes the Wi-Fi. I'll be offline until it ends."); go(); return }
+        info("CarPlay", "CarPlay uses the player's Wi-Fi for your iPhone, so Aqua One goes offline until CarPlay ends: no Telegram, live traffic or weather updates. Messages wait and send afterwards.\n\nMusic and calls work over Bluetooth without CarPlay.",
+            "Open CarPlay" to { go(); Unit })
+    }
+
+    /** Traffic on the way (Google Routes), every 5 minutes while driving to exact coordinates. Speaks a delay of 5+ minutes, again when it moves by 3. */
+    private fun routeCheck(l: Location) {
+        val to = routeTo ?: return
+        val now = SystemClock.elapsedRealtime()
+        if (kmh < MOVING_KMH || !online || routeBusy || now - routeAt < 5 * 60_000 || !prefs.contains("google_key")) return
+        val arrived = FloatArray(1).also { to.split(',').let { p -> Location.distanceBetween(l.latitude, l.longitude, p[0].toDouble(), p[1].toDouble(), it) } }[0] < 300
+        if (arrived) { routeTo = null; return }
+        routeAt = now
+        routeBusy = true
+        Thread {
+            val r = try { Roads.routeDelay(this, l.latitude, l.longitude, to) } catch (e: Exception) { Log.i(TAG, "route traffic skipped: ${e.javaClass.simpleName}"); null }
+            runOnUiThread {
+                routeBusy = false
+                if (r == null || isDestroyed) return@runOnUiThread
+                val delayMin = (r.first - r.second) / 60
+                val eta = SimpleDateFormat(if (DateFormat.is24HourFormat(this)) "HH:mm" else "h:mm a", Locale.US).format(Date(System.currentTimeMillis() + r.first * 1000L))
+                if (delayMin >= 5 && (routeDelaySaid < 0 || kotlin.math.abs(delayMin - routeDelaySaid) >= 3)) {
+                    routeDelaySaid = delayMin
+                    speak("Traffic adds $delayMin minutes on the way. Arriving about $eta.")
+                } else if (delayMin < 3 && routeDelaySaid >= 5) {
+                    routeDelaySaid = delayMin
+                    speak("Traffic has cleared. Arriving about $eta.")
+                }
+            }
+        }.start()
     }
 
     private fun openApps() = startActivity(Intent(this, AppsActivity::class.java))
@@ -1745,6 +1781,10 @@ class MainActivity : Activity() {
     private var assistAt = 0L
     private var askWhenReady = false
     private var trafficSaidAt = -300_000L
+    private var routeTo: String? = null
+    private var routeAt = -300_000L
+    private var routeBusy = false
+    private var routeDelaySaid = -1
     private val saidIncidents = mutableSetOf<String>() // each incident is said once
     private var keyDialog: AlertDialog? = null
     private var speedAt = 0L
