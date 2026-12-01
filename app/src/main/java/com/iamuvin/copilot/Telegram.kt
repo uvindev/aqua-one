@@ -125,8 +125,18 @@ object Telegram {
             val user = msg.optJSONObject("from") ?: continue
             if (chat(c) == 0L) {
                 val code = p.getString("tg_code", null)
-                val ok = code != null && msg.optString("text").trim() == "/start $code" &&
-                    chatObj.optString("type") == "private" && System.currentTimeMillis() < p.getLong("tg_link_until", 0L)
+                val text = msg.optString("text").trim()
+                val private = chatObj.optString("type") == "private"
+                val open = System.currentTimeMillis() < p.getLong("tg_link_until", 0L)
+                val ok = code != null && text == "/start $code" && private && open
+                if (!ok && private && code != null && text.substringBefore(' ').substringBefore('@') == "/start") {
+                    // Tapping Start sends a bare /start. Answer every /start while a link is pending, never with car details.
+                    call(t, "sendMessage", mapOf("chat_id" to chatId.toString(), "text" to when {
+                        !open -> "That code has expired. On the car, open System › Link Telegram for a new one."
+                        text.substringAfter(' ', "").isBlank() -> "Send /start and the 6-digit code on the car screen, for example /start 123456."
+                        else -> "That code doesn't match. Send /start and the 6-digit code on the car screen."
+                    }))
+                }
                 if (ok) {
                     val name = user.optString("username").takeIf { it.isNotBlank() }?.let { "@$it" } ?: user.optString("first_name", "you")
                     p.edit().putLong("tg_chat", chatId).putLong("tg_user", user.getLong("id")).putString("tg_user_name", name)

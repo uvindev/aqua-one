@@ -1149,6 +1149,13 @@ class MainActivity : Activity() {
         val args = t.substringAfter(' ', "")
         val to = topic.ifEmpty { null }
         when {
+            cmd == "/start" || cmd == "/help" -> Telegram.send(this, "${callSign(this)} here." + when (topic) {
+                "Fuel & Costs" -> " /fuel 5000 logs a fill (add litres: /fuel 5000 16.4)."
+                "Service & Reminders" -> " /remind oil 5000km or /remind licence 2027-03-15, then /done oil."
+                "Voice Notes" -> " Type a note and I'll read it out at the next start."
+                "System" -> " /version, /status, /wipe."
+                else -> ""
+            } + " Anywhere: /status, /where, /version.", to)
             cmd == "/status" -> Telegram.send(this, statusText(), to)
             cmd == "/where" -> Telegram.send(this, lastLoc?.let { "${if (kmh >= MOVING_KMH) "Driving ${kmh.roundToInt()} km/h" else "Parked"}. ${mapLink(it)}" } ?: "No GPS fix yet.", to)
             cmd == "/fuel" -> Telegram.send(this, Logbook.fuel(this, args), to)
@@ -1198,6 +1205,7 @@ class MainActivity : Activity() {
     private fun startAction(p: String) {
         val parts = p.split('_', limit = 3)
         val a = parts[0]
+        if (Regex("[0-9]{6}").matches(p)) { Telegram.send(this, "${callSign(this)} is already linked to this chat."); return } // the pairing code again
         if (!liveNonce(parts.getOrNull(1))) {
             Telegram.send(this, "That button has expired. Open Aqua One from the card in Launcher again.")
             return

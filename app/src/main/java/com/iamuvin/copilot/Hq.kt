@@ -69,7 +69,11 @@ object Hq {
             post(t, chat.getLong("id"), threadId.takeIf { inTopic }, reply) // a General reply's thread id is no topic
             return null
         }
-        if (chat.getLong("id") != group(c)) return null
+        if (chat.getLong("id") != group(c)) {
+            if (text.substringBefore(' ').substringBefore('@') == "/start") // a group that isn't linked yet
+                post(t, chat.getLong("id"), threadId.takeIf { msg.optBoolean("is_topic_message") }, "Aqua One here. Link this group: send /link inside each topic (${TOPICS.joinToString(", ")}).")
+            return null
+        }
         return topicOf(c, threadId) ?: "" // "" = General or an unlinked topic: commands still answer there
     }
 
