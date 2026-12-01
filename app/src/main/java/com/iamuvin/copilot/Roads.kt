@@ -91,7 +91,13 @@ object Roads {
 
     /** Seconds with traffic and without (Google's static duration) from here to [to] ("lat,lng"), or null. Blocking. */
     fun routeDelay(c: Context, la: Double, lo: Double, to: String): Pair<Int, Int>? {
-        val k = MainActivity.prefs(c).getString("google_key", null)?.takeIf { it.isNotBlank() } ?: return null
+        val p = MainActivity.prefs(c)
+        val k = p.getString("google_key", null)?.takeIf { it.isNotBlank() } ?: return null
+        // Stays free: at most 140 calls a day, counted here, under the 150/day quota set in Google Cloud.
+        val day = java.text.SimpleDateFormat("yyyy-MM-dd", Locale.US).format(java.util.Date())
+        val used = if (p.getString("gr_day", null) == day) p.getInt("gr_n", 0) else 0
+        if (used >= GOOGLE_DAILY_MAX) return null
+        p.edit().putString("gr_day", day).putInt("gr_n", used + 1).apply()
         val (tla, tlo) = to.split(',').let { (it.getOrNull(0)?.toDoubleOrNull() ?: return null) to (it.getOrNull(1)?.toDoubleOrNull() ?: return null) }
         fun ll(a: Double, b: Double) = JSONObject().put("location", JSONObject().put("latLng", JSONObject().put("latitude", a).put("longitude", b)))
         val body = JSONObject().put("origin", ll(la, lo)).put("destination", ll(tla, tlo))
@@ -103,10 +109,10 @@ object Roads {
         conn.doOutput = true
         conn.setRequestProperty("Content-Type", "application/json")
         conn.setRequestProperty("X-Goog-Api-Key", k)
-        conn.setRequestProperty("X-Goog-FieldMask", "routes.duration,routes.staticDuration")
+        conn.setRequestProperty("X-Goog-FieldMask", "routes.duration,routes.staticDuration,routes.distanceMeters")
         // The key is restricted to this app: Google checks the package and the signing certificate's SHA-1.
         conn.setRequestProperty("X-Android-Package", c.packageName)
-        signingSha1(c)?.let { conn.setRequestProperty("X-Android-Cert", it) }
+        conn.setRequestProperty("X-Android-Cert", signingSha1(c) ?: RELEASE_SHA1) // the release key's SHA-1, as restricted in Cloud
         conn.outputStream.use { it.write(body.toByteArray()) }
         val r = JSONObject(conn.inputStream.bufferedReader().use { it.readText() }).optJSONArray("routes")?.optJSONObject(0) ?: return null
         fun secs(v: String) = v.removeSuffix("s").toDoubleOrNull()?.roundToInt()
@@ -121,6 +127,9 @@ object Roads {
         else @Suppress("DEPRECATION") pm.getPackageInfo(c.packageName, android.content.pm.PackageManager.GET_SIGNATURES).signatures?.firstOrNull()
         if (sig == null) null else java.security.MessageDigest.getInstance("SHA-1").digest(sig.toByteArray()).joinToString("") { "%02X".format(it) }
     } catch (e: Exception) { null }
+
+    private const val GOOGLE_DAILY_MAX = 140
+    private const val RELEASE_SHA1 = "E456AAB6FAFA1188720B3E65D51923864310F2AF"
 
     private fun key(c: Context) = MainActivity.prefs(c).getString("tomtom_key", null)?.takeIf { it.isNotBlank() }
 
