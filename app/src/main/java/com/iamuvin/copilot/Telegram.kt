@@ -235,8 +235,10 @@ object Telegram {
             val e = out.get(sent)
             val file = (e as? JSONObject)?.optString("f")?.takeIf { it.isNotEmpty() }?.let { java.io.File(it) }
             if (file != null) { // a trip's GPX: its topic, else the private chat; a missing file is dropped
-                if (file.exists() && !upload(t, if (Hq.thread(c, (e as JSONObject).optString("to")) != null) Hq.group(c) else chat,
-                        Hq.thread(c, e.optString("to")), file, e.optString("x")) && lastWasNetwork) break
+                val th = Hq.thread(c, (e as JSONObject).optString("to"))
+                var ok = !file.exists() || upload(t, if (th != null) Hq.group(c) else chat, th, file, e.optString("x"))
+                if (!ok && !lastWasNetwork && th != null) ok = upload(t, chat, null, file, e.optString("x")) // topic refused: private chat
+                if (!ok && lastWasNetwork) break // offline: keep it queued
                 sent++
                 continue
             }

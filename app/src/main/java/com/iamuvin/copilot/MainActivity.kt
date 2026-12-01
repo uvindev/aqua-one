@@ -1324,7 +1324,8 @@ class MainActivity : Activity() {
         todayText(), statusLine()).joinToString("\n")
 
     /** A button in the Mini App, sent with sendData as {"a": action, "q": text}. Same owner checks as any message. */
-    private fun fromApp(data: String) {
+    /** [confirmed]: Uvin tapped Confirm in the private chat for this exact action (askConfirm → onConfirm). */
+    private fun fromApp(data: String, confirmed: Boolean = false) {
         val j = try { JSONObject(data) } catch (e: Exception) { null }
         val q = clean((j?.opt("q") as? String).orEmpty())
         when (j?.optString("a")) {
@@ -1342,6 +1343,7 @@ class MainActivity : Activity() {
             "sp" -> {
                 val (at, name) = placeFrom(q) ?: (null to "")
                 if (at == null || name.isEmpty()) Telegram.send(this, "Send a position and a name, for example the gym.")
+                else if (!confirmed) askConfirm(j) // a saved place can replace Home: always Uvin's own Confirm, showing what is saved
                 else {
                     if (name == "home") prefs.edit().putString("home", at).apply() else prefs.edit().putString("places", places().put(name, at).toString()).apply()
                     val unknown = Ears.unknownWords(name)
@@ -1408,13 +1410,11 @@ class MainActivity : Activity() {
     }
 
     /** Mini App text: no control or invisible format characters (bidi overrides, zero-width), at most 200 chars. */
-    private fun clean(s: String) = s.filterNot { it.isISOControl() || Character.getType(it) == Character.FORMAT.toInt() }.trim().take(200)
-
     /** "lat,lng,Name" from the Mini App's save-place action → (coordinates, the name exactly as it will be saved). */
     private fun placeFrom(q: String): Pair<String, String>? {
         val parts = q.split(',', limit = 3)
         val at = exactPlace(parts.take(2).joinToString(",") + " x")?.first ?: return null
-        val name = parts.getOrNull(2).orEmpty().lowercase(Locale.UK).filter { it.isLetter() || it == ' ' }.trim().replace(Regex(" +"), " ").take(24)
+        val name = placeName(parts.getOrNull(2).orEmpty())
         return if (name.isEmpty()) null else at to name
     }
 
@@ -1601,7 +1601,8 @@ class MainActivity : Activity() {
         } catch (e: IllegalArgumentException) { "" }
         when (a) {
             "where" -> Telegram.send(this, lastLoc?.let { "${if (kmh >= MOVING_KMH) "Driving" else "Parked"}. ${mapLink(it)}" } ?: "No GPS fix yet.")
-            "spin", "brief", "status" -> fromApp(JSONObject().put("a", a).toString())
+            "spin", "status" -> fromApp(JSONObject().put("a", a).toString())
+            "brief" -> askConfirm(JSONObject().put("a", a)) // the card nonce is reusable for 30 min: no talking without Uvin's tap
             // Anyone in HQ can see the card's link, so anything that changes the car waits for Uvin's own tap in the private chat.
             "home", "go", "say", "sp", "fuel", "done", "lim" -> askConfirm(JSONObject().put("a", a).apply { if (a != "home") put("q", q) })
             else -> Telegram.send(this, "That action isn't supported.")
@@ -1625,6 +1626,7 @@ class MainActivity : Activity() {
             "fuel" -> "Log a fuel fill: $q?"
             "done" -> "Mark the $q reminder done?"
             "lim" -> "Set the speed limit to $q?"
+            "brief" -> "Read the briefing out loud in the car?"
             else -> if (q.isEmpty()) { Telegram.send(this, "Type something to say."); return } else "Say in the car: \"$q\"?"
         }
         val abc = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
@@ -1647,7 +1649,7 @@ class MainActivity : Activity() {
         confirmId = null
         confirmAction = null
         when {
-            live && data == "ok_$id" && action != null -> fromApp(action.toString())
+            live && data == "ok_$id" && action != null -> fromApp(action.toString(), confirmed = true)
             live && data == "no_$id" -> Telegram.send(this, "Cancelled.")
             else -> Telegram.send(this, "That confirmation has expired.")
         }
@@ -1784,6 +1786,23 @@ class MainActivity : Activity() {
             if (f.size < 8 || !f[0].endsWith("RMC") || f[2] != "A") return null
             return f[7].toFloatOrNull()?.let { it * 1.852f }
         }
+
+        /** Mini App text: no control, format, line/paragraph separator, private-use or lone surrogate code points; ≤ 200 chars. */
+        fun clean(s: String): String {
+            val b = StringBuilder()
+            s.codePoints().forEach { cp -> // whole code points: tag characters arrive as surrogate pairs
+                val t = Character.getType(cp)
+                if (!Character.isISOControl(cp) && t != Character.FORMAT.toInt() && t != Character.LINE_SEPARATOR.toInt() &&
+                    t != Character.PARAGRAPH_SEPARATOR.toInt() && t != Character.SURROGATE.toInt() && t != Character.PRIVATE_USE.toInt()) b.appendCodePoint(cp)
+            }
+            return b.toString().trim().take(200)
+        }
+
+        /** A saved place's name as stored: the characters the Mini App accepts (letters, digits, combining marks, spaces). */
+        fun placeName(raw: String) = raw.lowercase(Locale.UK).filter {
+            it.isLetterOrDigit() || it == ' ' || Character.getType(it) == Character.NON_SPACING_MARK.toInt() ||
+                Character.getType(it) == Character.COMBINING_SPACING_MARK.toInt()
+        }.trim().replace(Regex(" +"), " ").take(24)
 
         fun speedLevel(current: Int, kmh: Int, limit: Int): Int {
             fun raw(v: Int) = when { v >= limit + 10 -> 2; v >= limit + 1 -> 1; else -> 0 }

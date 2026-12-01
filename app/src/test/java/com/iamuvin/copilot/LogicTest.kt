@@ -46,4 +46,17 @@ class LogicTest {
         assertNull(MainActivity.rmcKmh("\$GNRMC,123519,V,,,,,,,011226,,,N*00")) // no fix
         assertNull(MainActivity.rmcKmh("\$GPGGA,123519,0654.000,N,07951.000,E,1,08,0.9,545.4,M,46.9,M,,*47"))
     }
+
+    @Test fun placeNames() {
+        assertEquals("home 2", MainActivity.placeName("Home 2"))          // the digit stays: "Home 2" never becomes Home
+        assertEquals("ගෙදර", MainActivity.placeName("ගෙදර"))              // Sinhala vowel signs stay
+        assertEquals("gym", MainActivity.placeName("  Gym!! "))
+    }
+
+    @Test fun cleanText() {
+        assertEquals("ab", MainActivity.clean("a\u2028b"))                  // line separator: no fake lines in a Confirm
+        assertEquals("ab", MainActivity.clean("a\u202Eb"))                  // bidi override
+        assertEquals("ab", MainActivity.clean("a" + String(Character.toChars(0xE0041)) + "b")) // tag character (surrogate pair)
+        assertEquals("go to office", MainActivity.clean("go to office"))
+    }
 }
