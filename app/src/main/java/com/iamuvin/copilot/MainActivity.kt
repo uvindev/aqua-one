@@ -643,14 +643,6 @@ class MainActivity : Activity() {
         showLimit()
         if (speedKnown) colourSpeed(kmh)
         val now = SystemClock.elapsedRealtime()
-        // A new named road while driving: "Now on Galle Road, limit 50." At most once a minute, never while Maps speaks.
-        Roads.road?.let { r -> (r.name ?: r.ref)?.let { name ->
-            if (kmh >= MOVING_KMH && name != roadSaid && now - roadSaidAt >= 60_000) {
-                roadSaid = name
-                roadSaidAt = now
-                speak("Now on $name" + (r.limit?.let { ", limit $it" } ?: "") + ".")
-            }
-        } }
         Roads.incident?.takeIf { kmh >= MOVING_KMH && it.metres <= 3000 && saidIncidents.add(it.id) }?.let { inc ->
             val where = if (inc.metres < 1000) "${(inc.metres + 50) / 100 * 100} metres" else "${String.format(Locale.UK, "%.1f", inc.metres / 1000f)} kilometres"
             val delay = if (inc.delaySec >= 120) ", about ${inc.delaySec / 60} minutes of delay" else ""
@@ -1055,7 +1047,11 @@ class MainActivity : Activity() {
                 val eta = SimpleDateFormat(if (DateFormat.is24HourFormat(this)) "HH:mm" else "h:mm a", Locale.US).format(Date(System.currentTimeMillis() + r.first * 1000L))
                 if (delayMin >= 5 && (routeDelaySaid < 0 || kotlin.math.abs(delayMin - routeDelaySaid) >= 3)) {
                     routeDelaySaid = delayMin
-                    speak("Traffic adds $delayMin minutes on the way. Arriving about $eta.")
+                    // Only traffic is announced, never every road: heavy traffic points at a better option.
+                    if (delayMin >= 10) {
+                        pendingDest = to; pendingLabel = FASTER; showTurn() // a tap reopens Maps navigation, which reroutes
+                        speak("Heavy traffic: $delayMin minutes slower than usual, arriving about $eta. Google Maps can find a faster route. Tap the route card.")
+                    } else speak("Traffic adds $delayMin minutes on the way. Arriving about $eta.")
                 } else if (delayMin < 3 && routeDelaySaid >= 5) {
                     routeDelaySaid = delayMin
                     speak("Traffic has cleared. Arriving about $eta.")
@@ -1114,7 +1110,7 @@ class MainActivity : Activity() {
     }
 
     private fun showTurn() {
-        val t = CarListener.turn ?: pendingDest?.let { "From Telegram: $pendingLabel. Tap to go." }
+        val t = CarListener.turn ?: pendingDest?.let { if (pendingLabel == FASTER) "Heavy traffic on the way. Tap for a faster route." else "From Telegram: $pendingLabel. Tap to go." }
         turn.text = t.orEmpty()
         turn.visibility = if (t == null) View.GONE else View.VISIBLE
     }
@@ -1802,8 +1798,6 @@ class MainActivity : Activity() {
     private var assistAt = 0L
     private var askWhenReady = false
     private var trafficSaidAt = -300_000L
-    private var roadSaid: String? = null
-    private var roadSaidAt = -60_000L
     private var routeTo: String? = null
     private var routeAt = -300_000L
     private var routeBusy = false
@@ -1860,6 +1854,7 @@ class MainActivity : Activity() {
             "not now", "no", "cancel", "no thanks", "nothing", "not yet")
         private const val WEATHER_EVERY = 30 * 60_000L
         private const val WEATHER_DRIVING = 15 * 60_000L
+        private const val FASTER = "faster route"
         private const val FUSED = "fused" // LocationManager.FUSED_PROVIDER is public from API 31; the provider exists on 30
         @Volatile var speedSources = listOf<String>()
         /** The player's internet route for Diagnostics: Wi-Fi, Bluetooth, mobile, Ethernet, other or none. */
