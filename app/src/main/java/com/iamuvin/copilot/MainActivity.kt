@@ -247,7 +247,7 @@ class MainActivity : Activity() {
         CarListener.onChange = null
         Telegram.snapshotUrl = { null }
         media?.unregisterCallback(mediaCallback)
-        if (gpsOn) getSystemService(LocationManager::class.java).removeUpdates(gps)
+        getSystemService(LocationManager::class.java).run { if (gpsOn) removeUpdates(gps); removeUpdates(net) }
         recognizer?.destroy()
         tts.shutdown()
         super.onDestroy()
@@ -444,7 +444,8 @@ class MainActivity : Activity() {
     private val gps = object : LocationListener {
         override fun onLocationChanged(l: Location) {
             val prev = lastLoc
-            if (prev != null && l.hasSpeed() && l.speed * 3.6f > 3f) {
+            // Distance only between two GPS fixes: a network position can be hundreds of metres off.
+            if (prev != null && prev.provider == LocationManager.GPS_PROVIDER && l.hasSpeed() && l.speed * 3.6f > 3f) {
                 todayMetres += prev.distanceTo(l)
                 Logbook.onMove(this@MainActivity, prev.distanceTo(l), l.speed * 3.6f, l.latitude, l.longitude)
                 todaySeconds += ((l.time - prev.time) / 1000L).coerceIn(0L, 5L)
@@ -459,6 +460,19 @@ class MainActivity : Activity() {
             onSpeed(v)
             watchRoad(l, v)
             if (fixAt - weatherAt > WEATHER_EVERY) fetchWeather()
+        }
+        override fun onProviderEnabled(provider: String) {}
+        override fun onProviderDisabled(provider: String) {}
+        @Deprecated("Required on API < 29")
+        override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
+    }
+
+    /** Wi-Fi/cell position, used only after 10 s without a GPS fix. Never speed, distance or trips. */
+    private val net = object : LocationListener {
+        override fun onLocationChanged(l: Location) {
+            if (SystemClock.elapsedRealtime() - fixAt < 10_000) return
+            lastLoc = l
+            if (SystemClock.elapsedRealtime() - weatherAt > WEATHER_EVERY) fetchWeather()
         }
         override fun onProviderEnabled(provider: String) {}
         override fun onProviderDisabled(provider: String) {}
@@ -488,6 +502,11 @@ class MainActivity : Activity() {
             fetchWeather()
         } catch (e: Exception) {
             Log.w(TAG, "GPS unavailable: $e")
+        }
+        try { // separate: a player without a network provider must not stop GPS
+            lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 5000L, 0f, net, Looper.getMainLooper())
+        } catch (e: Exception) {
+            Log.w(TAG, "network location unavailable: $e")
         }
     }
 
