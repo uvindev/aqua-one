@@ -181,6 +181,14 @@ h3 { margin: 0; }
 .plist li + li { border-top: 1px solid rgba(255, 255, 255, .06); }
 .plist .button { flex: none; min-width: 72px; min-height: 44px; }
 
+/* Speed alert chips */
+.chips { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.chip { min-height: 52px; border: 0; border-radius: 18px; color: var(--text); font: 500 22px/1 "Schibsted Grotesk", system-ui, sans-serif; letter-spacing: -.02em; font-variant-numeric: tabular-nums; cursor: pointer; }
+.chip[aria-pressed="true"] { background: var(--champagne); color: var(--bg); }
+.chip:disabled { cursor: default; color: var(--text2); }
+.chip[aria-pressed="true"]:disabled { color: var(--bg); }
+.strip .dot.road { background: var(--text2); }
+
 /* Read-only (cached snapshot, or no way to send): no action controls. */
 .ro .act { display: none !important; }
 

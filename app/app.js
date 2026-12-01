@@ -283,6 +283,8 @@ function render(s, ro) {
   if (driving) items.push(li(k !== null ? `Driving ${k} km/h` : 'Driving', stale ? 'off' : 'live'));
   else if (parked) items.push(li('Parked', 'parked'));
   if (hd !== null) items.push(li(`Heading ${point(hd)}`));
+  const rd = str(s.rd, 40), lm = upTo(s.lm, 200);
+  if (rd || lm) items.push(li(rd && lm ? `${rd} · limit ${lm}` : rd || `Limit ${lm}`, 'road'));
   if (str(s.w)) items.push(li(str(s.w)));
   if (s.g === true) items.push(li('GPS fix'));
   else if (s.g === false) items.push(li('No GPS fix'));
@@ -303,6 +305,8 @@ function render(s, ro) {
   if (speed !== null || tk !== null || td !== null) {
     $('arc').innerHTML = gauge(speed || 0);
     put($('speed'), speed === null ? '—' : speed);
+    const sl0 = upTo(s.sl, 200);
+    $('speed').classList.toggle('over', !!(speed && sl0 && speed > sl0));
     $('unit').textContent = hd !== null ? `km/h · ${point(hd)}` : 'km/h';
     if (tk !== null) $('tk').replaceChildren(...nums(tk.toFixed(1) + ' '), Object.assign(document.createElement('small'), { textContent: 'km' }));
     if (td !== null) { const m = Math.floor(td / 60); put($('td'), `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`); }
@@ -340,11 +344,19 @@ function render(s, ro) {
   fuel(s);
   places(s);
 
-  // A cached snapshot is read-only: no action controls at all.
-  document.body.classList.toggle('ro', !!ro);
-  if (ro) return;
-  if (keyboardLaunch() || (inTelegram() && has('6.1'))) actions(); else { document.body.classList.add('ro'); $('hint').hidden = false; }
+  // A cached snapshot is read-only: no action controls at all. Elsewhere: keyboard launch or HQ card.
+  const act = !ro && (keyboardLaunch() || (inTelegram() && has('6.1')));
+  document.body.classList.toggle('ro', !act);
+  limit(upTo(s.sl, 200), act);
+  if (act) actions(); else if (!ro) $('hint').hidden = false;
 }
+// sl: the alert limit in use, a 50/70/100 chip or the road's legal limit. Chips send lim.
+function limit(sl, act) {
+  for (const c of $('chips').children) { c.setAttribute('aria-pressed', +c.dataset.l === sl); c.disabled = !act; }
+  put($('sl-note'), sl === null ? 'No limit set yet.' : [50, 70, 100].includes(sl) ? `The car warns above ${sl} km/h.` : `Following the road's limit, ${sl} km/h.`);
+  $('limit').hidden = false;
+}
+$('chips').addEventListener('click', e => { const c = e.target.closest('button'); if (c && !c.disabled) send('lim', c.dataset.l); });
 
 const P = (cx, cy, r, a) => [cx + r * Math.cos(a * Math.PI / 180), cy + r * Math.sin(a * Math.PI / 180)].map(v => v.toFixed(2)).join(' ');
 
