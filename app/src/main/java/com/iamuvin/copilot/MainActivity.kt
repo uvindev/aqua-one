@@ -643,6 +643,14 @@ class MainActivity : Activity() {
         showLimit()
         if (speedKnown) colourSpeed(kmh)
         val now = SystemClock.elapsedRealtime()
+        // A new named road while driving: "Now on Galle Road, limit 50." At most once a minute, never while Maps speaks.
+        Roads.road?.let { r -> (r.name ?: r.ref)?.let { name ->
+            if (kmh >= MOVING_KMH && name != roadSaid && now - roadSaidAt >= 60_000) {
+                roadSaid = name
+                roadSaidAt = now
+                speak("Now on $name" + (r.limit?.let { ", limit $it" } ?: "") + ".")
+            }
+        } }
         Roads.incident?.takeIf { kmh >= MOVING_KMH && it.metres <= 3000 && saidIncidents.add(it.id) }?.let { inc ->
             val where = if (inc.metres < 1000) "${(inc.metres + 50) / 100 * 100} metres" else "${String.format(Locale.UK, "%.1f", inc.metres / 1000f)} kilometres"
             val delay = if (inc.delaySec >= 120) ", about ${inc.delaySec / 60} minutes of delay" else ""
@@ -1794,6 +1802,8 @@ class MainActivity : Activity() {
     private var assistAt = 0L
     private var askWhenReady = false
     private var trafficSaidAt = -300_000L
+    private var roadSaid: String? = null
+    private var roadSaidAt = -60_000L
     private var routeTo: String? = null
     private var routeAt = -300_000L
     private var routeBusy = false
