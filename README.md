@@ -17,6 +17,7 @@ M0 and M1 code builds and runs on the emulator; nothing is verified on the playe
 | `docs/HARDWARE.md` | The player, the car, available signals, CarPlay, doors, OBD. The in-car diagnostics test. |
 | `docs/ARCHITECTURE.md` | App structure, data, offline rules, the ThinkPad server, security, hard reset. |
 | `docs/DESIGN.md` | Palette, type, 1280×720 layout, motion, the 360° car stage, photo guide. |
+| `docs/M3-GUIDE.md` | Build guide for the ThinkPad server, Telegram bot and Mini App. |
 | `tasks/todo.md` | Build plan. Work through it top to bottom. |
 | `tasks/lessons.md` | Root causes of mistakes. Add one after every correction. |
 | `docs/assets/` | Car photos, placeholder line art. |

@@ -6,7 +6,10 @@ Work top to bottom. Each milestone ends with its Verify box.
 
 Code for M0 + M1 and the 8-angle car stage is written, builds clean (`assembleDebug`, no Kotlin warnings, lint 0 errors), and runs on an Android 11 emulator at 1280×720 (160 and 240 dpi): cold start 648 ms, 64 MB PSS with 12 frames, no crashes. Nothing below is ticked until it passes on the real player, per CLAUDE.md › done.
 - Emulator: `ANDROID_AVD_HOME=~/.cache/aqua-avd emulator -avd aqua` (SDK in `~/.cache/byd-toolchain/android-sdk`).
-- Not done here: player install, in-car diagnostics, release keystore, car.uvin.dev, GitHub repo, night/lights check at 18:15.
+- Released v0.1.0 (release-signed, R8, 408 KB) at https://github.com/uvindev/aqua-one/releases. Download page: https://uvindev.github.io/aqua-one.
+- Added on request: female en-GB voice (measured pitch), Google Maps driving guidance, follow-the-finger car stage. Car frames: 7 of 8 views (`car_270` missing), lights for 000 and 045.
+- Key: `~/.android/aqua-one.jks` + `~/.gradle/gradle.properties`. Back both up off the Mac.
+- Not done here: player install and photo, in-car diagnostics, night/lights check at 18:15. M3 plan: `docs/M3-GUIDE.md`.
 
 ## Inputs needed from Uvin
 
