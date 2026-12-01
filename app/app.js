@@ -294,7 +294,6 @@ function rose(h) {
 }
 
 // ---------- 6 Actions ----------
-const BOT = 'AquaOneHQ_bot';
 const b64url = s => btoa(String.fromCharCode(...new TextEncoder().encode(s))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 
 function send(a, q) {
@@ -304,7 +303,9 @@ function send(a, q) {
     // The nonce comes from the car's own card (snapshot x); the car refuses actions without a live one.
     // start allows 64 characters of A-Za-z0-9_-, so typed text is base64url and at most about 39 bytes.
     const x = snap && typeof snap.x === 'string' && /^[A-Za-z0-9]{8}$/.test(snap.x) ? snap.x : '';
-    if (!x) {
+    // The car names its own bot (snapshot b), so every install's card talks to its own bot.
+    const bot = snap && typeof snap.b === 'string' && /^[A-Za-z0-9_]{5,32}$/.test(snap.b) ? snap.b : '';
+    if (!x || !bot) {
       $('hint').textContent = 'Open Aqua One from the card in the Launcher topic to send actions.';
       $('hint').hidden = false;
       return;
@@ -315,7 +316,7 @@ function send(a, q) {
       $('hint').hidden = false;
       return;
     }
-    run('6.1', t => t.openTelegramLink(`https://t.me/${BOT}?start=${p}`));
+    run('6.1', t => t.openTelegramLink(`https://t.me/${bot}?start=${p}`));
     return;
   }
   run('', t => t.sendData(JSON.stringify(q ? { a, q } : { a })));
