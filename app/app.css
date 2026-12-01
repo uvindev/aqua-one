@@ -9,8 +9,9 @@
 :root {
   --bg: #0B0C0E; --surface: #16181C; --surface2: #1D2025; --hair: #2A2D33;
   --text: #F3F1EC; --text2: #A3A6AD;
-  /* DESIGN.md text3 is #6B6F77 (3.9:1 on bg): kept for non-text marks. Tertiary text uses #80848C (4.7:1 on surface). */
-  --text3: #80848C; --mark: #6B6F77;
+  /* DESIGN.md text3 is #6B6F77 (3.9:1 on bg): kept for non-text marks. Tertiary text on glass uses #9DA1A9,
+     measured at 4.5:1 or better over the brightest part of the backdrop. */
+  --text3: #9DA1A9; --mark: #6B6F77;
   --champagne: #CBB089;
   /* Apple dark-mode system colours. On a fill, text is --ink (5.4:1 or better), except indigo, which takes white (5.1:1). */
   --blue: #0A84FF; --green: #30D158; --pink: #FF375F; --red: #FF453A; --orange: #FF9F0A;
@@ -39,7 +40,7 @@ body {
   position: fixed; inset: 0; z-index: -1; overflow: hidden;
   background: radial-gradient(120% 60% at 50% -8%, rgba(203, 176, 137, .20), rgba(203, 176, 137, .05) 45%, transparent 70%), linear-gradient(#121417, #08090B);
 }
-.backdrop img { position: absolute; left: -30%; top: 34%; width: 160%; opacity: .32; filter: blur(28px) saturate(120%); }
+.backdrop img { position: absolute; left: -30%; top: 34%; width: 160%; opacity: .26; filter: blur(28px) saturate(120%); }
 main {
   width: min(560px, 100%); margin: 0 auto; display: grid; gap: 20px;
   padding: calc(var(--st) + 16px) calc(var(--sr) + 20px) calc(var(--sb) + 104px) calc(var(--sl) + 20px);
@@ -241,7 +242,7 @@ footer a { color: var(--text2); display: inline-flex; align-items: center; min-h
 .tabs svg { width: 23px; height: 23px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; }
 .tabs [aria-current] { background: rgba(255, 255, 255, .08); }
 .tabs [data-v=car][aria-current] { color: var(--champagne); }
-.tabs [data-v=find][aria-current], .tabs [data-v=places][aria-current] { color: var(--blue); }
+.tabs [data-v=find][aria-current], .tabs [data-v=places][aria-current] { color: #409CFF; } /* accessible blue */
 .tabs [data-v=trips][aria-current] { color: #8E8CF0; } /* indigo lifted for 4.5:1 on the bar */
 .tabs [data-v=fuel][aria-current] { color: var(--orange); }
 .toast {
