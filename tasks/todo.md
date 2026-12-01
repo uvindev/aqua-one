@@ -12,6 +12,39 @@ Code for M0 + M1 and the 8-angle car stage is written, builds clean (`assembleDe
 - v0.2.2: System › Offline (voice ready check, Maps and speech shortcuts). v0.2.1: welcome briefing + destination question, direct Telegram link (code-based linking), speed gauge, today stats, status line. QA on emulator: briefing in en-gb-x-gba, auto-listen, Telegram commands and attack cases (`tools/qa/fake_telegram.py`), guidance, route-card navigation, self-update 0.1.0 → 0.2.0 through GitHub.
 - Not done here: player install and photo, in-car diagnostics, real mic recognition, real bot token, night/lights check at 18:15. M3 plan: `docs/M3-GUIDE.md`.
 
+## Now: Telegram Mini App (v0.4.0, `docs/MINIAPP-PROMPT.md`)
+
+Goal: the car sends a snapshot in a `web_app` button URL; a static Mini App on GitHub Pages shows it and sends actions back with `sendData`. No server.
+
+**Snapshot contract (car and Mini App both code against this).** UTF-8 JSON, base64url, no padding, no line wraps, in `https://uvindev.github.io/aqua-one/app/#s=<b64>`. Fields missing when unknown.
+
+| Key | Type | Meaning |
+|---|---|---|
+| `v` | int | always 1 |
+| `t` | int | unix seconds when built |
+| `c` `n` `p` | string | call sign, driver name, plate |
+| `s` | `"parked"` \| `"driving"` | driving at 5 km/h or more |
+| `k` | int | km/h, rounded (only with a GPS fix) |
+| `h` | int 0–359 | last GPS bearing in degrees; only set once the car has moved above 3 km/h |
+| `la` `lo` | number, 5 decimals | last position |
+| `w` | string | weather line as on screen, e.g. `31° · cloudy` |
+| `tk` | number, 1 decimal | km today |
+| `td` | int | seconds driven today |
+| `g` | bool | GPS fix in the last 10 s |
+| `d` | string ≤ 80 | destination waiting on the route card |
+| `nav` | string ≤ 80 | Google Maps next turn |
+
+Action back: `{"a":"go"|"home"|"say"|"spin"|"status"|"brief","q"?:"text"}`, at most 200 characters of `q`, control characters stripped.
+
+Done when:
+- [ ] Car: `snapshot()`, keyboard on every message, throttled `setChatMenuButton`, `web_app_data` actions, `/app`; 6 / 0.4.0
+- [ ] `fake_telegram.py` records `reply_markup` and menu calls
+- [ ] Emulator: keyboard URL decodes, under 1,500 chars; every action works; other user's `web_app_data` ignored; menu throttled
+- [ ] Mini App on `gh-pages/app/`: all screens, empty state, read-only from the menu; JS < 30 KB; no console errors; Playwright screenshots at 390×844
+- [ ] Evaluator PASS on the Telegram diff; `verify.sh` green
+- [ ] Pushed main + gh-pages, `/aqua-one/app/` 200; released 0.4.0, `version.json` SHA matches the APK
+- [ ] SPEC › Mini App section; Progress line
+
 ## Inputs needed from Uvin
 
 - [ ] CarPlay check: any ZLINK / CarbitLink / Phone Link / TLink / AutoKit app on the player?
