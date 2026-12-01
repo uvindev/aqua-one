@@ -246,12 +246,12 @@
                         android:id="@+id/art"
                         android:layout_width="64dp"
                         android:layout_height="64dp"
-                        android:background="@drawable/bg_icon"
+                        android:background="@drawable/bg_plate_pink"
                         android:contentDescription="Album art"
                         android:padding="18dp"
                         android:scaleType="centerCrop"
                         android:src="@drawable/ic_music"
-                        android:tint="@color/text3" />
+                        android:tint="@color/text" />
 
                     <TextView
                         android:id="@+id/song"
@@ -279,7 +279,7 @@
             android:orientation="horizontal">
 
             <LinearLayout android:id="@+id/tileNav" style="@style/DockTile">
-                <ImageView style="@style/DockIcon" android:src="@drawable/ic_nav" />
+                <ImageView style="@style/DockIcon" android:background="@drawable/bg_plate_blue" android:tint="#FFFFFF" android:src="@drawable/ic_nav" />
                 <TextView style="@style/DockLabel" android:text="Navigate" />
             </LinearLayout>
 
@@ -296,22 +296,22 @@
             </LinearLayout>
 
             <LinearLayout android:id="@+id/tilePhone" style="@style/DockTile">
-                <ImageView style="@style/DockIcon" android:src="@drawable/ic_phone" />
+                <ImageView style="@style/DockIcon" android:background="@drawable/bg_plate_green" android:tint="#FFFFFF" android:src="@drawable/ic_phone" />
                 <TextView style="@style/DockLabel" android:text="Phone" />
             </LinearLayout>
 
             <LinearLayout android:id="@+id/tileRadio" style="@style/DockTile">
-                <ImageView style="@style/DockIcon" android:src="@drawable/ic_radio" />
+                <ImageView style="@style/DockIcon" android:background="@drawable/bg_plate_red" android:tint="#FFFFFF" android:src="@drawable/ic_radio" />
                 <TextView style="@style/DockLabel" android:text="Radio" />
             </LinearLayout>
 
             <LinearLayout android:id="@+id/tileMusic" style="@style/DockTile">
-                <ImageView style="@style/DockIcon" android:src="@drawable/ic_music" />
+                <ImageView style="@style/DockIcon" android:background="@drawable/bg_plate_pink" android:tint="#FFFFFF" android:src="@drawable/ic_music" />
                 <TextView style="@style/DockLabel" android:text="Music" />
             </LinearLayout>
 
             <LinearLayout android:id="@+id/tileMore" style="@style/DockTile" android:layout_marginEnd="0dp">
-                <ImageView style="@style/DockIcon" android:src="@drawable/ic_more" />
+                <ImageView style="@style/DockIcon" android:background="@drawable/bg_plate_graphite" android:tint="#FFFFFF" android:src="@drawable/ic_more" />
                 <TextView style="@style/DockLabel" android:text="More" />
             </LinearLayout>
         </LinearLayout>
@@ -362,17 +362,17 @@
             android:orientation="horizontal">
 
             <LinearLayout android:id="@+id/moreTrips" style="@style/GridTile">
-                <ImageView style="@style/GridIcon" android:src="@drawable/ic_trips" />
+                <ImageView style="@style/GridIcon" android:background="@drawable/bg_plate_indigo" android:tint="#FFFFFF" android:src="@drawable/ic_trips" />
                 <Space android:layout_width="1dp" android:layout_height="0dp" android:layout_weight="1" />
                 <TextView style="@style/GridLabel" android:text="Trips" />
             </LinearLayout>
             <LinearLayout android:id="@+id/moreFuel" style="@style/GridTile">
-                <ImageView style="@style/GridIcon" android:src="@drawable/ic_fuel" />
+                <ImageView style="@style/GridIcon" android:background="@drawable/bg_plate_orange" android:tint="#FFFFFF" android:src="@drawable/ic_fuel" />
                 <Space android:layout_width="1dp" android:layout_height="0dp" android:layout_weight="1" />
                 <TextView style="@style/GridLabel" android:text="Fuel" />
             </LinearLayout>
             <LinearLayout android:id="@+id/moreReminders" style="@style/GridTile" android:layout_marginEnd="0dp">
-                <ImageView style="@style/GridIcon" android:src="@drawable/ic_bell" />
+                <ImageView style="@style/GridIcon" android:background="@drawable/bg_plate_yellow" android:tint="#FFFFFF" android:src="@drawable/ic_bell" />
                 <Space android:layout_width="1dp" android:layout_height="0dp" android:layout_weight="1" />
                 <TextView style="@style/GridLabel" android:text="Reminders" />
             </LinearLayout>
@@ -385,17 +385,17 @@
             android:orientation="horizontal">
 
             <LinearLayout android:id="@+id/moreParked" style="@style/GridTile">
-                <ImageView style="@style/GridIcon" android:src="@drawable/ic_parked" />
+                <ImageView style="@style/GridIcon" android:background="@drawable/bg_plate_blue" android:tint="#FFFFFF" android:src="@drawable/ic_parked" />
                 <Space android:layout_width="1dp" android:layout_height="0dp" android:layout_weight="1" />
                 <TextView style="@style/GridLabel" android:text="Parked car" />
             </LinearLayout>
             <LinearLayout android:id="@+id/moreWeather" style="@style/GridTile">
-                <ImageView style="@style/GridIcon" android:src="@drawable/ic_weather" />
+                <ImageView style="@style/GridIcon" android:background="@drawable/bg_plate_teal" android:tint="#FFFFFF" android:src="@drawable/ic_weather" />
                 <Space android:layout_width="1dp" android:layout_height="0dp" android:layout_weight="1" />
                 <TextView style="@style/GridLabel" android:text="Weather" />
             </LinearLayout>
             <LinearLayout android:id="@+id/moreTelegram" style="@style/GridTile" android:layout_marginEnd="0dp">
-                <ImageView style="@style/GridIcon" android:src="@drawable/ic_telegram" />
+                <ImageView style="@style/GridIcon" android:background="@drawable/bg_plate_telegram" android:tint="#FFFFFF" android:src="@drawable/ic_telegram" />
                 <Space android:layout_width="1dp" android:layout_height="0dp" android:layout_weight="1" />
                 <TextView style="@style/GridLabel" android:text="Telegram" />
             </LinearLayout>
@@ -408,17 +408,17 @@
             android:orientation="horizontal">
 
             <LinearLayout android:id="@+id/moreCarPlay" style="@style/GridTile">
-                <ImageView style="@style/GridIcon" android:src="@drawable/ic_phone" />
+                <ImageView style="@style/GridIcon" android:background="@drawable/bg_plate_green" android:tint="#FFFFFF" android:src="@drawable/ic_phone" />
                 <Space android:layout_width="1dp" android:layout_height="0dp" android:layout_weight="1" />
                 <TextView style="@style/GridLabel" android:text="CarPlay" />
             </LinearLayout>
             <LinearLayout android:id="@+id/moreApps" style="@style/GridTile">
-                <ImageView style="@style/GridIcon" android:src="@drawable/ic_more" />
+                <ImageView style="@style/GridIcon" android:background="@drawable/bg_plate_graphite" android:tint="#FFFFFF" android:src="@drawable/ic_more" />
                 <Space android:layout_width="1dp" android:layout_height="0dp" android:layout_weight="1" />
                 <TextView style="@style/GridLabel" android:text="Stock apps" />
             </LinearLayout>
             <LinearLayout android:id="@+id/moreSystem" style="@style/GridTile" android:layout_marginEnd="0dp">
-                <ImageView style="@style/GridIcon" android:src="@drawable/ic_system" />
+                <ImageView style="@style/GridIcon" android:background="@drawable/bg_plate_graphite" android:tint="#FFFFFF" android:src="@drawable/ic_system" />
                 <Space android:layout_width="1dp" android:layout_height="0dp" android:layout_weight="1" />
                 <TextView style="@style/GridLabel" android:text="System" />
             </LinearLayout>

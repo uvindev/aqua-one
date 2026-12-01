@@ -1037,7 +1037,7 @@ class MainActivity : Activity() {
         song.text = if (title.isNullOrBlank()) "Nothing playing" else listOfNotNull(title, artist?.takeIf { it.isNotBlank() }).joinToString("\n")
         val cover = m?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART) ?: m?.getBitmap(MediaMetadata.METADATA_KEY_ART)
         if (cover != null) { art.setImageBitmap(cover); art.imageTintList = null; art.setPadding(0, 0, 0, 0) }
-        else { art.setImageResource(R.drawable.ic_music); art.imageTintList = ColorStateList.valueOf(getColor(R.color.text3)); val p = (18 * resources.displayMetrics.density).toInt(); art.setPadding(p, p, p, p) }
+        else { art.setImageResource(R.drawable.ic_music); art.imageTintList = ColorStateList.valueOf(getColor(R.color.text)); val p = (18 * resources.displayMetrics.density).toInt(); art.setPadding(p, p, p, p) }
         val playing = media?.playbackState?.state == PlaybackState.STATE_PLAYING
         playPause.setImageResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play)
     }
