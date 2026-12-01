@@ -1342,6 +1342,24 @@ class MainActivity : Activity() {
             t.setSpeechRate(0.95f)
         }
 
+        /** The cockpit instance that owns the pill and the shared hooks (the newest one). */
+        private var current: java.lang.ref.WeakReference<MainActivity>? = null
+        private var pillOnce: Bubble? = null
+
+        /** One pill per process. It was one per cockpit instance, and a second instance left two pills on screen. */
+        private fun pill(c: Context): Bubble = pillOnce ?: Bubble(c.applicationContext, onTap = { current?.get()?.listen() }, onOpen = {
+            c.applicationContext.startActivity(Intent(c.applicationContext, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+        }).also { pillOnce = it }
+
+        /** A bot token on the clipboard (copied from @BotFather in Telegram), so it never has to be typed. */
+        fun clipboardToken(c: Context): String? {
+            val clip = c.getSystemService(android.content.ClipboardManager::class.java)?.primaryClip ?: return null
+            val text = if (clip.itemCount > 0) clip.getItemAt(0).coerceToText(c).toString() else return null
+            return TOKEN.find(text)?.value
+        }
+        val TOKEN = Regex("[0-9]{8,10}:[A-Za-z0-9_-]{35}")
+
         fun prefs(c: Context): SharedPreferences = c.getSharedPreferences("aqua", Context.MODE_PRIVATE)
         fun callSign(c: Context) = prefs(c).getString("call_sign", null)?.takeIf { it.isNotBlank() } ?: "Aqua One"
 
@@ -1406,6 +1424,7 @@ class MainActivity : Activity() {
             val call = field("Call sign", "call_sign", "Aqua One", InputType.TYPE_TEXT_FLAG_CAP_WORDS)
             val token = EditText(a).apply { // optional; the token stays in this player's prefs, never in the APK
                 hint = "Telegram bot token (optional)"
+                clipboardToken(a)?.takeIf { it != Telegram.token(a) }?.let { setText(it) } // copied from @BotFather
                 inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
                 isSingleLine = true
                 box.addView(this)

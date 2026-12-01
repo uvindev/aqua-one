@@ -89,6 +89,7 @@ class SystemActivity : Activity() {
         left.addView(voiceButton)
         telegramButton = action(telegramLabel()) { telegramAction() }
         left.addView(telegramButton)
+        left.addView(action("Get the bot token: @BotFather in Telegram") { botFather() })
         telegramButton.setOnLongClickListener {
             if (Telegram.token(this) != null) { Telegram.unlink(this); telegramButton.text = telegramLabel(); toast("Telegram unlinked.") }
             true
@@ -193,7 +194,7 @@ class SystemActivity : Activity() {
     private fun takeBotToken() {
         val token = intent.getStringExtra("bot_token")?.trim() ?: return
         intent.removeExtra("bot_token")
-        if (!TOKEN.matches(token)) { toast("That isn't a bot token."); return }
+        if (!MainActivity.TOKEN.matches(token)) { toast("That isn't a bot token."); return }
         MainActivity.prefs(this).edit().putString("tg_token", token).apply()
         MainActivity.linkTelegram(this, token) { telegramButton.text = telegramLabel() }
     }
@@ -235,18 +236,30 @@ class SystemActivity : Activity() {
             hint = "Bot token from @BotFather"
             isSingleLine = true
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            MainActivity.clipboardToken(this@SystemActivity)?.let { setText(it) } // copied from @BotFather: no typing
         }
         val pad = dp(24)
         val box = LinearLayout(this).apply { setPadding(pad, pad / 2, pad, 0); addView(field, LinearLayout.LayoutParams(-1, -2)) }
         AlertDialog.Builder(this, R.style.AquaDialog)
             .setTitle("Link Telegram")
-            .setMessage("Create a bot with @BotFather and paste its token here. The next screen shows a code to send it.")
+            .setMessage("Copy the token from @BotFather in Telegram (Get the bot token, below) and it fills in here. The next screen shows a code to send the bot.")
             .setView(box)
             .setPositiveButton("Link") { _, _ ->
                 MainActivity.linkTelegram(this, field.text.toString().trim()) { telegramButton.text = telegramLabel() }
             }
             .setNegativeButton("Cancel", null)
             .show()
+    }
+
+    /** Opens @BotFather in the Telegram app, or Telegram's Play listing to install it first. */
+    private fun botFather() {
+        if (MainActivity.kmh >= MainActivity.MOVING_KMH) { toast("Available when the car is stopped."); return }
+        val tg = "org.telegram.messenger"
+        val installed = packageManager.getLaunchIntentForPackage(tg) != null
+        val i = if (installed) Intent(Intent.ACTION_VIEW, Uri.parse("tg://resolve?domain=BotFather"))
+        else Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$tg"))
+        if (!installed) toast("Install Telegram, sign in, open @BotFather, send /mybots, pick the bot, API Token, Copy.")
+        try { startActivity(i) } catch (e: Exception) { open(Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=$tg"))) }
     }
 
     /** Each tap moves to the next offline en-GB voice, saves it and plays a sample line. */
@@ -671,7 +684,6 @@ class SystemActivity : Activity() {
 
     companion object {
         // GitHub Releases: "latest" always points at the newest release's version.json and APKs.
-        private val TOKEN = Regex("[0-9]{8,10}:[A-Za-z0-9_-]{35}")
         private const val RELEASES = "https://github.com/uvindev/aqua-one/releases/latest/download"
         private const val APK = "application/vnd.android.package-archive"
     }
