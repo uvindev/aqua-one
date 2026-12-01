@@ -39,8 +39,10 @@ class SpeedGauge(context: Context, attrs: AttributeSet?) : View(context, attrs) 
         }
     }
 
-    fun setNight(night: Boolean) {
-        fill.color = context.getColor(if (night) R.color.amber else R.color.champagne)
+    /** The limit colour: champagne under the limit, amber, then red (MainActivity.colourSpeed). */
+    fun setColour(c: Int) {
+        if (fill.color == c) return
+        fill.color = c
         invalidate()
     }
 

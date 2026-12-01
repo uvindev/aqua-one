@@ -39,6 +39,39 @@ object Logbook {
 
     fun tripRunning(c: Context) = p(c).contains("trip")
 
+    private fun bumpTrip(c: Context, key: String, by: Double) {
+        val trip = p(c).getString("trip", null)?.let { JSONObject(it) } ?: return // only during a trip
+        p(c).edit().putString("trip", trip.put(key, trip.optDouble(key, 0.0) + by).toString()).apply()
+    }
+
+    /** Seconds above the speed limit in the current trip. */
+    fun addOver(c: Context, seconds: Float) = bumpTrip(c, "over", seconds.toDouble())
+
+    /** A harsh brake or acceleration in the current trip (rate-limited by the caller). */
+    fun onHarsh(c: Context, brake: Boolean) = bumpTrip(c, if (brake) "hb" else "ha", 1.0)
+
+    /** (top km/h, whole minutes over the limit) for the current trip, else the last one. */
+    fun tripStats(c: Context): Pair<Int, Int>? {
+        val t = (p(c).getString("trip", null) ?: p(c).getString("last_trip", null))?.let { JSONObject(it) } ?: return null
+        return t.optInt("max") to (t.optDouble("over", 0.0) / 60).toInt()
+    }
+
+    fun currentTripLine(c: Context): String? {
+        val t = p(c).getString("trip", null)?.let { JSONObject(it) } ?: return null
+        val secs = ((t.optLong("t1") - t.optLong("t0")) / 1000).coerceAtLeast(0)
+        return "${km1(t.optDouble("m"))} km in ${hm(secs)}, top ${t.optInt("max")} km/h"
+    }
+
+    /** Average, minutes over the limit and harsh events, as the trip report and Trips screen say them. */
+    private fun details(t: JSONObject, secs: Long): String {
+        val avg = if (secs > 0) (t.optDouble("m") / 1000 / (secs / 3600.0)).roundToInt() else 0
+        val over = (t.optDouble("over", 0.0) / 60).roundToInt()
+        val hb = t.optDouble("hb", 0.0).toInt()
+        val ha = t.optDouble("ha", 0.0).toInt()
+        return "average $avg km/h, $over min over the limit, $hb harsh brake${if (hb == 1) "" else "s"}, " +
+            "$ha harsh acceleration${if (ha == 1) "" else "s"}"
+    }
+
     /** Ends the current trip. Returns the landing report, or null for no trip or a hop under 200 m. */
     fun endTrip(c: Context): String? {
         val trip = p(c).getString("trip", null)?.let { JSONObject(it) } ?: return null
@@ -49,14 +82,14 @@ object Logbook {
         trip.put("secs", secs)
         p(c).edit().putString("last_trip", trip.toString()).apply()
         val cost = costPerKm(c)?.let { " Fuel about Rs ${nf((m / 1000 * it).roundToInt())}." }.orEmpty()
-        return "Trip: ${km1(m)} km in ${hm(secs)}, top ${trip.optInt("max")} km/h.$cost\n" +
+        return "Trip: ${km1(m)} km in ${hm(secs)}, top ${trip.optInt("max")} km/h, ${details(trip, secs)}.$cost\n" +
             "From ${link(trip.optDouble("la0"), trip.optDouble("lo0"))}\nTo ${link(trip.optDouble("la1"), trip.optDouble("lo1"))}"
     }
 
     fun lastTripLine(c: Context): String? {
         val t = p(c).getString("last_trip", null)?.let { JSONObject(it) } ?: return null
         val ended = SimpleDateFormat("EEE HH:mm", Locale.UK).format(Date(t.optLong("t1")))
-        return "${km1(t.optDouble("m"))} km in ${hm(t.optLong("secs"))}, top ${t.optInt("max")} km/h, ended $ended"
+        return "${km1(t.optDouble("m"))} km in ${hm(t.optLong("secs"))}, top ${t.optInt("max")} km/h, ${details(t, t.optLong("secs"))}, ended $ended"
     }
 
     // ---- Fuel -----------------------------------------------------------------------------------

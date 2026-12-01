@@ -118,7 +118,8 @@ class Bubble(private val c: Context, private val onTap: () -> Unit, private val 
         shown = false
     }
 
-    fun setSpeed(kmh: Float) { speed.text = kmh.roundToInt().toString() }
+    /** null while the speed isn't known: "--", never a made-up 0. */
+    fun setSpeed(kmh: Float?) { speed.text = kmh?.roundToInt()?.toString() ?: "--" }
 
     fun setDot(colorRes: Int) { (dot.background as GradientDrawable).setColor(c.getColor(colorRes)) }
 

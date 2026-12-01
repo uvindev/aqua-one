@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Icon plate: a raised squircle-ish tile, lighter at the top like a lit edge. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android">
+    <gradient android:angle="270" android:startColor="#262A30" android:endColor="#1B1E23" />
+    <stroke android:width="1dp" android:color="#33393F" />
+    <corners android:radius="16dp" />
+</shape>

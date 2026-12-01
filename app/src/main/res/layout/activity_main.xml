@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- 1280×720 at density 1.0 (DESIGN.md › Layout): 24 padding, top strip 56, middle 480 (12 gaps), dock 112. -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/root"
     android:layout_width="match_parent"
@@ -11,159 +12,208 @@
         android:orientation="vertical"
         android:padding="24dp">
 
+        <!-- Top strip: time, date, weather, status icons -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="56dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/clock"
+                android:layout_width="210dp"
+                android:layout_height="56dp"
+                android:autoSizeMaxTextSize="48sp"
+                android:autoSizeMinTextSize="24sp"
+                android:autoSizeTextType="uniform"
+                android:fontFamily="@font/schibsted_500"
+                android:fontFeatureSettings="tnum"
+                android:gravity="start|center_vertical"
+                android:includeFontPadding="false"
+                android:maxLines="1"
+                android:textColor="@color/text" />
+
+            <TextView
+                android:id="@+id/date"
+                style="@style/Label"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp" />
+
+            <TextView
+                android:id="@+id/weather"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="24dp"
+                android:fontFeatureSettings="tnum"
+                android:maxLines="1"
+                android:textColor="@color/text2"
+                android:textSize="20sp" />
+
+            <Space
+                android:layout_width="0dp"
+                android:layout_height="1dp"
+                android:layout_weight="1" />
+
+            <TextView
+                android:id="@+id/stGps"
+                style="@style/Status"
+                android:drawableStart="@drawable/ic_gps"
+                android:drawablePadding="6dp"
+                android:fontFeatureSettings="tnum" />
+
+            <ImageView android:id="@+id/stPhone" style="@style/StatusIcon" android:contentDescription="Phone connected" android:src="@drawable/ic_phone" />
+            <ImageView android:id="@+id/stTelegram" style="@style/StatusIcon" android:contentDescription="Telegram linked" android:src="@drawable/ic_telegram" />
+            <ImageView android:id="@+id/stOffline" style="@style/StatusIcon" android:contentDescription="Offline" android:src="@drawable/ic_offline" />
+            <ImageView android:id="@+id/stLights" style="@style/StatusIcon" android:contentDescription="Headlights on" android:src="@drawable/ic_lights" />
+        </LinearLayout>
+
+        <!-- Middle: car stage (60) and the speed + music column (40) -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="0dp"
+            android:layout_marginVertical="12dp"
             android:layout_weight="1"
             android:orientation="horizontal">
 
-            <!-- Left column: greeting, car stage, plate -->
-            <LinearLayout
+            <FrameLayout
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
-                android:layout_weight="62"
-                android:orientation="vertical">
-
-                <TextView
-                    android:id="@+id/greeting"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:fontFamily="@font/instrument_serif"
-                    android:maxLines="1"
-                    android:textColor="@color/text"
-                    android:textSize="38sp" />
-
-                <TextView
-                    android:id="@+id/date"
-                    style="@style/Label"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="2dp" />
-
-                <TextView
-                    android:id="@+id/caption"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:ellipsize="end"
-                    android:maxLines="2"
-                    android:textColor="@color/text2"
-                    android:textSize="16sp" />
+                android:layout_weight="60">
 
                 <com.iamuvin.copilot.CarStage
                     android:id="@+id/stage"
                     android:layout_width="match_parent"
-                    android:layout_height="0dp"
-                    android:layout_weight="1" />
+                    android:layout_height="match_parent" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/greeting"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="@font/instrument_serif"
+                        android:maxLines="1"
+                        android:textColor="@color/text"
+                        android:textSize="44sp" />
+
+                    <TextView
+                        android:id="@+id/caption"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:maxLines="2"
+                        android:textColor="@color/text2"
+                        android:textSize="20sp" />
+                </LinearLayout>
 
                 <TextView
                     android:id="@+id/plate"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_gravity="center_horizontal"
+                    android:layout_gravity="bottom|center_horizontal"
+                    android:layout_marginBottom="18dp"
                     android:background="@drawable/bg_plate"
                     android:fontFamily="@font/schibsted_600"
                     android:letterSpacing="0.08"
-                    android:paddingHorizontal="14dp"
+                    android:paddingHorizontal="16dp"
                     android:paddingVertical="4dp"
                     android:textColor="#000000"
-                    android:textSize="16sp" />
-            </LinearLayout>
+                    android:textSize="20sp" />
+            </FrameLayout>
 
-            <!-- Right column: clock, weather, speed, turn, music -->
             <LinearLayout
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
                 android:layout_marginStart="16dp"
-                android:layout_weight="38"
+                android:layout_weight="40"
                 android:orientation="vertical">
 
-                <TextView
-                    android:id="@+id/clock"
-                    android:layout_width="match_parent"
-                    android:layout_height="64dp"
-                    android:autoSizeMaxTextSize="64sp"
-                    android:autoSizeMinTextSize="24sp"
-                    android:autoSizeTextType="uniform"
-                    android:fontFamily="@font/schibsted_500"
-                    android:fontFeatureSettings="tnum"
-                    android:gravity="end|center_vertical"
-                    android:maxLines="1"
-                    android:textColor="@color/text" />
-
-                <TextView
-                    android:id="@+id/weather"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:fontFeatureSettings="tnum"
-                    android:gravity="end"
-                    android:textColor="@color/text2"
-                    android:textSize="16sp" />
-
-                <TextView
-                    android:id="@+id/status"
-                    style="@style/Label"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="2dp"
-                    android:gravity="end"
-                    android:maxLines="1"
-                    android:textSize="11sp" />
-
-                <FrameLayout
+                <!-- Speed card: gauge, number, GPS line, today, limit chips -->
+                <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="0dp"
-                    android:layout_marginTop="12dp"
                     android:layout_weight="1"
-                    android:background="@drawable/bg_card">
+                    android:background="@drawable/bg_card"
+                    android:orientation="vertical"
+                    android:paddingBottom="12dp">
 
-                    <com.iamuvin.copilot.SpeedGauge
-                        android:id="@+id/gauge"
+                    <FrameLayout
                         android:layout_width="match_parent"
-                        android:layout_height="match_parent" />
+                        android:layout_height="0dp"
+                        android:layout_weight="1">
+
+                        <com.iamuvin.copilot.SpeedGauge
+                            android:id="@+id/gauge"
+                            android:layout_width="match_parent"
+                            android:layout_height="match_parent" />
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="match_parent"
+                            android:gravity="center_horizontal"
+                            android:orientation="vertical"
+                            android:paddingHorizontal="64dp"
+                            android:paddingTop="36dp"
+                            android:paddingBottom="4dp">
+
+                            <TextView
+                                android:id="@+id/speed"
+                                android:layout_width="match_parent"
+                                android:layout_height="0dp"
+                                android:layout_weight="1"
+                                android:autoSizeMaxTextSize="120sp"
+                                android:autoSizeMinTextSize="40sp"
+                                android:autoSizeTextType="uniform"
+                                android:fontFamily="@font/schibsted_500"
+                                android:fontFeatureSettings="tnum"
+                                android:gravity="center"
+                                android:includeFontPadding="false"
+                                android:maxLines="1"
+                                android:text="--"
+                                android:textColor="@color/text" />
+
+                            <TextView
+                                android:id="@+id/speedLabel"
+                                style="@style/Label"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="KM/H" />
+
+                            <TextView
+                                android:id="@+id/gpsLine"
+                                style="@style/Label"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="4dp"
+                                android:fontFeatureSettings="tnum"
+                                android:textColor="@color/text2" />
+
+                            <TextView
+                                android:id="@+id/today"
+                                style="@style/Label"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="2dp"
+                                android:fontFeatureSettings="tnum"
+                                android:textColor="@color/text2" />
+                        </LinearLayout>
+                    </FrameLayout>
 
                     <LinearLayout
                         android:layout_width="match_parent"
-                        android:layout_height="match_parent"
-                        android:gravity="center_horizontal"
-                        android:orientation="vertical"
-                        android:paddingHorizontal="56dp"
-                        android:paddingTop="44dp"
-                        android:paddingBottom="10dp">
+                        android:layout_height="64dp"
+                        android:orientation="horizontal"
+                        android:paddingHorizontal="12dp">
 
-                        <TextView
-                            android:id="@+id/speed"
-                            android:layout_width="match_parent"
-                            android:layout_height="0dp"
-                            android:layout_weight="1"
-                            android:autoSizeMaxTextSize="120sp"
-                            android:autoSizeMinTextSize="28sp"
-                            android:autoSizeTextType="uniform"
-                            android:fontFamily="@font/schibsted_500"
-                            android:fontFeatureSettings="tnum"
-                            android:gravity="center"
-                            android:includeFontPadding="false"
-                            android:maxLines="1"
-                            android:text="0"
-                            android:textColor="@color/text" />
-
-                        <TextView
-                            android:id="@+id/speedLabel"
-                            style="@style/Label"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="KM/H" />
-
-                        <TextView
-                            android:id="@+id/today"
-                            style="@style/Label"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="10dp"
-                            android:fontFeatureSettings="tnum"
-                            android:textColor="@color/text2" />
+                        <TextView android:id="@+id/limit50" style="@style/Chip" android:text="50" />
+                        <TextView android:id="@+id/limit70" style="@style/Chip" android:text="70" />
+                        <TextView android:id="@+id/limit100" style="@style/Chip" android:text="100" />
                     </LinearLayout>
-                </FrameLayout>
+                </LinearLayout>
 
                 <TextView
                     android:id="@+id/turn"
@@ -173,33 +223,46 @@
                     android:background="@drawable/bg_card"
                     android:ellipsize="end"
                     android:fontFamily="@font/schibsted_500"
-                    android:maxLines="2"
-                    android:minHeight="56dp"
                     android:gravity="center_vertical"
-                    android:paddingHorizontal="18dp"
-                    android:paddingVertical="10dp"
+                    android:maxLines="2"
+                    android:minHeight="64dp"
+                    android:paddingHorizontal="20dp"
+                    android:paddingVertical="8dp"
                     android:textColor="@color/text"
-                    android:textSize="16sp" />
+                    android:textSize="20sp"
+                    android:visibility="gone" />
 
+                <!-- Now playing: the active media session -->
                 <LinearLayout
                     android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
+                    android:layout_height="88dp"
                     android:layout_marginTop="12dp"
                     android:background="@drawable/bg_card"
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
-                    android:paddingHorizontal="14dp"
-                    android:paddingVertical="8dp">
+                    android:paddingHorizontal="12dp">
+
+                    <ImageView
+                        android:id="@+id/art"
+                        android:layout_width="64dp"
+                        android:layout_height="64dp"
+                        android:background="@drawable/bg_icon"
+                        android:contentDescription="Album art"
+                        android:padding="18dp"
+                        android:scaleType="centerCrop"
+                        android:src="@drawable/ic_music"
+                        android:tint="@color/text3" />
 
                     <TextView
                         android:id="@+id/song"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
+                        android:layout_marginStart="14dp"
                         android:layout_weight="1"
                         android:ellipsize="end"
                         android:maxLines="2"
                         android:textColor="@color/text"
-                        android:textSize="15sp" />
+                        android:textSize="18sp" />
 
                     <ImageButton android:id="@+id/prev" style="@style/MediaBtn" android:contentDescription="Previous" android:src="@drawable/ic_prev" />
                     <ImageButton android:id="@+id/playPause" style="@style/MediaBtn" android:contentDescription="Play or pause" android:src="@drawable/ic_play" />
@@ -208,49 +271,144 @@
             </LinearLayout>
         </LinearLayout>
 
-        <!-- Bottom bar: tiles and voice bar -->
+        <!-- Dock: six large tiles -->
+        <LinearLayout
+            android:id="@+id/dock"
+            android:layout_width="match_parent"
+            android:layout_height="112dp"
+            android:orientation="horizontal">
+
+            <LinearLayout android:id="@+id/tileNav" style="@style/DockTile">
+                <ImageView style="@style/DockIcon" android:src="@drawable/ic_nav" />
+                <TextView style="@style/DockLabel" android:text="Navigate" />
+            </LinearLayout>
+
+            <LinearLayout android:id="@+id/voice" style="@style/DockTile">
+                <FrameLayout android:layout_width="32dp" android:layout_height="32dp">
+                    <View
+                        android:id="@+id/dot"
+                        android:layout_width="20dp"
+                        android:layout_height="20dp"
+                        android:layout_gravity="center"
+                        android:background="@drawable/bg_dot" />
+                </FrameLayout>
+                <TextView android:id="@+id/hint" style="@style/DockLabel" android:ellipsize="end" android:text="Voice" />
+            </LinearLayout>
+
+            <LinearLayout android:id="@+id/tilePhone" style="@style/DockTile">
+                <ImageView style="@style/DockIcon" android:src="@drawable/ic_phone" />
+                <TextView style="@style/DockLabel" android:text="Phone" />
+            </LinearLayout>
+
+            <LinearLayout android:id="@+id/tileRadio" style="@style/DockTile">
+                <ImageView style="@style/DockIcon" android:src="@drawable/ic_radio" />
+                <TextView style="@style/DockLabel" android:text="Radio" />
+            </LinearLayout>
+
+            <LinearLayout android:id="@+id/tileMusic" style="@style/DockTile">
+                <ImageView style="@style/DockIcon" android:src="@drawable/ic_music" />
+                <TextView style="@style/DockLabel" android:text="Music" />
+            </LinearLayout>
+
+            <LinearLayout android:id="@+id/tileMore" style="@style/DockTile" android:layout_marginEnd="0dp">
+                <ImageView style="@style/DockIcon" android:src="@drawable/ic_more" />
+                <TextView style="@style/DockLabel" android:text="More" />
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- More: full-screen grid -->
+    <LinearLayout
+        android:id="@+id/more"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@color/bg"
+        android:clickable="true"
+        android:orientation="vertical"
+        android:padding="24dp"
+        android:visibility="gone">
+
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="64dp"
-            android:layout_marginTop="16dp"
+            android:gravity="center_vertical"
             android:orientation="horizontal">
 
-            <LinearLayout
-                android:id="@+id/tiles"
-                android:layout_width="wrap_content"
-                android:layout_height="match_parent"
-                android:orientation="horizontal">
-
-                <TextView android:id="@+id/tileNav" style="@style/Tile" android:text="Navigate" />
-                <TextView android:id="@+id/tileCarPlay" style="@style/Tile" android:text="CarPlay" android:visibility="gone" />
-                <TextView android:id="@+id/tileMusic" style="@style/Tile" android:text="Music" />
-                <TextView android:id="@+id/tileApps" style="@style/Tile" android:text="Apps" />
-            </LinearLayout>
-
-            <LinearLayout
-                android:id="@+id/voice"
+            <TextView
                 android:layout_width="0dp"
-                android:layout_height="match_parent"
+                android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:background="@drawable/bg_voice"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingHorizontal="24dp">
+                android:fontFamily="@font/instrument_serif"
+                android:text="More"
+                android:textColor="@color/text"
+                android:textSize="44sp" />
 
-                <View
-                    android:id="@+id/dot"
-                    android:layout_width="14dp"
-                    android:layout_height="14dp"
-                    android:background="@drawable/bg_dot" />
+            <ImageButton
+                android:id="@+id/moreClose"
+                android:layout_width="64dp"
+                android:layout_height="64dp"
+                android:background="@drawable/bg_round"
+                android:contentDescription="Close"
+                android:padding="18dp"
+                android:src="@drawable/ic_close"
+                android:tint="@color/text" />
+        </LinearLayout>
 
-                <TextView
-                    android:id="@+id/hint"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="16dp"
-                    android:maxLines="1"
-                    android:textColor="@color/text2"
-                    android:textSize="16sp" />
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_marginTop="16dp"
+            android:layout_weight="1"
+            android:orientation="horizontal">
+
+            <LinearLayout android:id="@+id/moreTrips" style="@style/GridTile">
+                <ImageView style="@style/GridIcon" android:src="@drawable/ic_trips" />
+                <Space android:layout_width="1dp" android:layout_height="0dp" android:layout_weight="1" />
+                <TextView style="@style/GridLabel" android:text="Trips" />
+            </LinearLayout>
+            <LinearLayout android:id="@+id/moreFuel" style="@style/GridTile">
+                <ImageView style="@style/GridIcon" android:src="@drawable/ic_fuel" />
+                <Space android:layout_width="1dp" android:layout_height="0dp" android:layout_weight="1" />
+                <TextView style="@style/GridLabel" android:text="Fuel" />
+            </LinearLayout>
+            <LinearLayout android:id="@+id/moreReminders" style="@style/GridTile">
+                <ImageView style="@style/GridIcon" android:src="@drawable/ic_bell" />
+                <Space android:layout_width="1dp" android:layout_height="0dp" android:layout_weight="1" />
+                <TextView style="@style/GridLabel" android:text="Reminders" />
+            </LinearLayout>
+            <LinearLayout android:id="@+id/moreParked" style="@style/GridTile" android:layout_marginEnd="0dp">
+                <ImageView style="@style/GridIcon" android:src="@drawable/ic_parked" />
+                <Space android:layout_width="1dp" android:layout_height="0dp" android:layout_weight="1" />
+                <TextView style="@style/GridLabel" android:text="Parked car" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_marginTop="12dp"
+            android:layout_weight="1"
+            android:orientation="horizontal">
+
+            <LinearLayout android:id="@+id/moreWeather" style="@style/GridTile">
+                <ImageView style="@style/GridIcon" android:src="@drawable/ic_weather" />
+                <Space android:layout_width="1dp" android:layout_height="0dp" android:layout_weight="1" />
+                <TextView style="@style/GridLabel" android:text="Weather" />
+            </LinearLayout>
+            <LinearLayout android:id="@+id/moreTelegram" style="@style/GridTile">
+                <ImageView style="@style/GridIcon" android:src="@drawable/ic_telegram" />
+                <Space android:layout_width="1dp" android:layout_height="0dp" android:layout_weight="1" />
+                <TextView style="@style/GridLabel" android:text="Telegram" />
+            </LinearLayout>
+            <LinearLayout android:id="@+id/moreApps" style="@style/GridTile">
+                <ImageView style="@style/GridIcon" android:src="@drawable/ic_more" />
+                <Space android:layout_width="1dp" android:layout_height="0dp" android:layout_weight="1" />
+                <TextView style="@style/GridLabel" android:text="Stock apps" />
+            </LinearLayout>
+            <LinearLayout android:id="@+id/moreSystem" style="@style/GridTile" android:layout_marginEnd="0dp">
+                <ImageView style="@style/GridIcon" android:src="@drawable/ic_system" />
+                <Space android:layout_width="1dp" android:layout_height="0dp" android:layout_weight="1" />
+                <TextView style="@style/GridLabel" android:text="System" />
             </LinearLayout>
         </LinearLayout>
     </LinearLayout>
@@ -274,11 +432,11 @@
             android:letterSpacing="0.9"
             android:text="IAMUVIN"
             android:textColor="@color/signal"
-            android:textSize="34sp" />
+            android:textSize="42sp" />
 
         <View
             android:id="@+id/markLine"
-            android:layout_width="180dp"
+            android:layout_width="220dp"
             android:layout_height="2dp"
             android:layout_marginTop="18dp"
             android:background="@color/signal" />

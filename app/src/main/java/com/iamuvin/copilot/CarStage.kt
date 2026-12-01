@@ -75,7 +75,10 @@ class CarStage(context: Context, attrs: AttributeSet?) : View(context, attrs) {
         }
         val found = (0 until ANGLES).filter { day[it] != null }
         if (found.isEmpty()) placeholder = BitmapFactory.decodeResource(resources, R.drawable.car_placeholder)
+        // One scale for every angle, set by the widest view (the profile), so the car keeps its size as it turns.
+        val widest = found.mapNotNull { day[it]?.let(::carWidth) }.maxOrNull() ?: 0.8f
         post {
+            zoom = (0.95f / widest).coerceIn(1f, 1.4f)
             available = found.ifEmpty { listOf(0) }
             index = available.first()
             loaded = true
@@ -95,6 +98,19 @@ class CarStage(context: Context, attrs: AttributeSet?) : View(context, attrs) {
         Log.w(MainActivity.TAG, "car frame $path: $e")
         null
     }
+
+    /** The car's share of the frame width: columns with bright pixels (white paint, glass, lights) on the studio dark. */
+    private fun carWidth(b: Bitmap): Float {
+        var lo = b.width
+        var hi = -1
+        for (y in (b.height * 30 / 100) until (b.height * 80 / 100) step 6) for (x in 0 until b.width step 3) {
+            val c = b.getPixel(x, y)
+            if (Color.red(c) + Color.green(c) + Color.blue(c) > 300) { if (x < lo) lo = x; if (x > hi) hi = x }
+        }
+        return if (hi > lo) (hi - lo).toFloat() / b.width else 0.8f
+    }
+
+    private var zoom = 1f
 
     private fun frame(i: Int): Bitmap? = (if (lights) night[i] else null) ?: day[i] ?: placeholder
 
@@ -155,7 +171,7 @@ class CarStage(context: Context, attrs: AttributeSet?) : View(context, attrs) {
     override fun onDraw(canvas: Canvas) {
         val cur = frame(index) ?: return
         fit(cur)
-        val layer = canvas.saveLayer(dst, null)
+        val layer = canvas.saveLayer(shown, null)
         val incoming = if (next >= 0 && t > 0f) frame(next) else null
         if (incoming == null) draw(canvas, cur, 0f, 255)
         else {
@@ -163,7 +179,7 @@ class CarStage(context: Context, attrs: AttributeSet?) : View(context, attrs) {
             draw(canvas, cur, -dir * shift * t, 255)
             draw(canvas, incoming, dir * shift * (1f - t), (dissolve(t) * 255).toInt())
         }
-        canvas.drawRect(dst, mask) // feather the edges so the studio backdrop melts into the cockpit
+        canvas.drawRect(shown, mask) // feather the edges so the studio backdrop melts into the cockpit
         canvas.restoreToCount(layer)
         drawDial(canvas)
     }
@@ -201,18 +217,24 @@ class CarStage(context: Context, attrs: AttributeSet?) : View(context, attrs) {
         c.restore()
     }
 
+    private val shown = RectF()
+
+    /**
+     * Scaled so the car in its widest view spans 95% of the stage ([zoom], measured in [load]), never taller than
+     * the stage allows; the empty studio margins fall outside the view. The feather follows the visible part, so the edges still melt into the cockpit.
+     */
     private fun fit(b: Bitmap) {
-        val s = min(width / b.width.toFloat(), height / b.height.toFloat())
+        val s = min(width * zoom / b.width, height * 1.12f / b.height)
         val w = b.width * s
         val h = b.height * s
         val l = (width - w) / 2
         val top = (height - h) / 2
         if (dst.left == l && dst.top == top && dst.width() == w && dst.height() == h) return
         dst.set(l, top, l + w, top + h)
+        shown.set(maxOf(dst.left, 0f), maxOf(dst.top, 0f), minOf(dst.right, width.toFloat()), minOf(dst.bottom, height.toFloat()))
         val stops = intArrayOf(Color.TRANSPARENT, Color.BLACK, Color.BLACK, Color.TRANSPARENT)
-        // Car fills ~80% of the frame width: 9% sides keep its nose and tail crisp.
-        val hz = LinearGradient(dst.left, 0f, dst.right, 0f, stops, floatArrayOf(0f, 0.09f, 0.91f, 1f), Shader.TileMode.CLAMP)
-        val vt = LinearGradient(0f, dst.top, 0f, dst.bottom, stops, floatArrayOf(0f, 0.22f, 0.78f, 1f), Shader.TileMode.CLAMP)
+        val hz = LinearGradient(shown.left, 0f, shown.right, 0f, stops, floatArrayOf(0f, 0.04f, 0.96f, 1f), Shader.TileMode.CLAMP)
+        val vt = LinearGradient(0f, shown.top, 0f, shown.bottom, stops, floatArrayOf(0f, 0.18f, 0.82f, 1f), Shader.TileMode.CLAMP)
         mask.shader = ComposeShader(hz, vt, PorterDuff.Mode.DST_IN)
     }
 
