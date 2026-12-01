@@ -23,6 +23,8 @@ object Telegram {
     @Volatile var snapshotUrl: () -> String? = { null }
     /** The Bot API's description of the last failed call, e.g. "Bad Request: message to edit not found". */
     @Volatile var lastError: String? = null
+    /** True when the last call never got an answer (offline), false when Telegram answered with an error. */
+    @Volatile var lastWasNetwork = false
     private var menuUrl: String? = null
     private var menuAt = 0L
 
@@ -42,8 +44,10 @@ object Telegram {
         conn.outputStream.use { it.write(body.toByteArray()) }
         val ok = conn.responseCode in 200..299
         val j = JSONObject((if (ok) conn.inputStream else conn.errorStream).bufferedReader().use { it.readText() })
+        lastWasNetwork = false
         if (j.optBoolean("ok")) { lastError = null; j.opt("result") } else { lastError = j.optString("description"); null }
     } catch (e: Exception) {
+        lastWasNetwork = true
         lastError = e.javaClass.simpleName
         Log.i(MainActivity.TAG, "telegram $method skipped: ${e.javaClass.simpleName}") // never the URL: it holds the token
         null
@@ -56,6 +60,7 @@ object Telegram {
     fun begin(c: Context, token: String): Pair<String, String>? {
         val me = call(token, "getMe") as? JSONObject ?: return null
         val code = String.format(java.util.Locale.US, "%06d", java.security.SecureRandom().nextInt(1_000_000))
+        unlink(c) // a new link starts clean: no old chat, group, card, live location or queued messages
         MainActivity.prefs(c).edit()
             .putString("tg_token", token)
             .putLong("tg_chat", 0L)
@@ -81,12 +86,12 @@ object Telegram {
      * Queue a message. With a [topic] it goes to that HQ topic once linked, otherwise to the private chat.
      * Kept across restarts, newest 20 only.
      */
-    fun send(c: Context, text: String, topic: String? = null) {
+    fun send(c: Context, text: String, topic: String? = null, markup: String? = null) {
         if (token(c) == null) return
         synchronized(outLock) {
             val p = MainActivity.prefs(c)
             val out = JSONArray(p.getString("tg_out", "[]"))
-            out.put(JSONObject().put("x", text.take(1000)).apply { topic?.let { put("to", it) } })
+            out.put(JSONObject().put("x", text.take(1000)).apply { topic?.let { put("to", it) }; markup?.let { put("mk", it) } })
             while (out.length() > 20) out.remove(0)
             p.edit().putString("tg_out", out.toString()).apply()
         }
@@ -96,7 +101,8 @@ object Telegram {
      * One round: link on /start inside the window, flush the outbox, then hand each message
      * from the owner to [onMessage]. Messages from anyone else are dropped unread. One poller at a time.
      */
-    fun poll(c: Context, onMessage: (JSONObject) -> Unit, onTopic: (String, JSONObject) -> Unit = { _, _ -> }) {
+    fun poll(c: Context, onMessage: (JSONObject) -> Unit, onTopic: (String, JSONObject) -> Unit = { _, _ -> },
+             onConfirm: (String) -> Unit = {}) {
         val t = token(c) ?: return
         val p = MainActivity.prefs(c)
         val res = call(t, "getUpdates", mapOf("offset" to (p.getLong("tg_offset", 0L) + 1).toString(), "timeout" to "0")) as? JSONArray
@@ -104,6 +110,15 @@ object Telegram {
         for (i in 0 until res.length()) {
             val u = res.getJSONObject(i)
             p.edit().putLong("tg_offset", u.getLong("update_id")).apply()
+            val q = u.optJSONObject("callback_query")
+            if (q != null) {
+                // A Confirm/Cancel tap in the private chat: same person, same chat, or it's ignored.
+                call(t, "answerCallbackQuery", mapOf("callback_query_id" to q.optString("id")))
+                val fromOwner = q.optJSONObject("from")?.optLong("id") == p.getLong("tg_user", -1L) && p.getLong("tg_user", -1L) > 0
+                val inChat = q.optJSONObject("message")?.optJSONObject("chat")?.optLong("id") == chat(c)
+                if (fromOwner && inChat && chat(c) != 0L) onConfirm(q.optString("data"))
+                continue
+            }
             val msg = u.optJSONObject("message") ?: continue
             val chatObj = msg.getJSONObject("chat")
             val chatId = chatObj.getLong("id")
@@ -128,8 +143,12 @@ object Telegram {
             }
         }
         flush(c, t)
-        Hq.cardText?.let { text -> Hq.cardUrl?.let { url -> Hq.card(c, t, text, url) } }
-        Hq.live(c, t, Hq.driving, Hq.la, Hq.lo)
+        if (chat(c) != 0L && p.getLong("tg_user", 0L) > 0) { // HQ only while the private link is live
+            if (p.getString("tg_bot", null).isNullOrBlank()) (call(t, "getMe") as? JSONObject)?.optString("username")
+                ?.takeIf { it.isNotBlank() }?.let { p.edit().putString("tg_bot", it).apply() } // installs linked before 0.4.x
+            Hq.cardText?.let { text -> Hq.cardUrl?.let { url -> Hq.card(c, t, text, url) } }
+            Hq.live(c, t, Hq.driving, Hq.la, Hq.lo)
+        }
         snapshotUrl()?.let { setMenu(c, t, it) }
     }
 
@@ -163,12 +182,17 @@ object Telegram {
             val e = out.get(sent)
             val text = (e as? JSONObject)?.optString("x") ?: e.toString() // plain strings: queued by 0.4.0 and earlier
             val thread = (e as? JSONObject)?.optString("to")?.takeIf { it.isNotEmpty() }?.let { Hq.thread(c, it) }
-            if (thread != null) {
-                Hq.post(t, Hq.group(c), thread, text) ?: break
-            } else {
-                val params = mutableMapOf("chat_id" to chat.toString(), "text" to text, "disable_web_page_preview" to "true")
-                snapshotUrl()?.let { params["reply_markup"] = keyboard(it) } // freshest snapshot at send time
-                call(t, "sendMessage", params) ?: break
+            val topic = (e as? JSONObject)?.optString("to").orEmpty()
+            val delivered = thread != null && Hq.post(t, Hq.group(c), thread, text) != null
+            if (!delivered) {
+                if (thread != null && lastWasNetwork) break // offline: keep the queue as it is
+                // Topic gone, closed or bot removed (Telegram said no): the private chat gets it instead.
+                val params = mutableMapOf("chat_id" to chat.toString(), "disable_web_page_preview" to "true",
+                    "text" to if (thread != null) "[$topic] $text" else text)
+                params["reply_markup"] = (e as? JSONObject)?.optString("mk")?.takeIf { it.isNotEmpty() }
+                    ?: snapshotUrl()?.let { keyboard(it) } ?: ""
+                if (params["reply_markup"].isNullOrEmpty()) params.remove("reply_markup")
+                if (call(t, "sendMessage", params) == null && lastWasNetwork) break // a Telegram refusal is dropped, not retried forever
             }
             sent++
         }

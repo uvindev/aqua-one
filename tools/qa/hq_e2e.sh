@@ -77,7 +77,26 @@ push "{\"chat\":{\"id\":999,\"type\":\"private\"},\"from\":{\"id\":42},\"text\":
 push "{\"chat\":{\"id\":999,\"type\":\"private\"},\"from\":{\"id\":42},\"text\":\"/start nonsense_${X}\"}"
 wait_poll 13
 check "forged link without the card's nonce refused" "q \"sys.exit(0 if any(x['p'].get('text','').startswith('That button has expired') for x in c) else 1)\" && ! $A logcat -d -s AquaOne:D | grep -q 'stranger'"
-check "/start go_<nonce>_<b64> sets the destination (private reply)" "q \"sys.exit(0 if any(x['p'].get('text','').startswith('Sent to the car: Galle Face Green') and x['p'].get('chat_id')=='999' for x in c) else 1)\""
+check "/start go_<nonce>_<b64> asks for a Confirm tap, nothing done yet" "q \"sys.exit(0 if any(x['p'].get('text','').startswith('Send the car to: Galle Face Green?') and 'ok_' in x['p'].get('reply_markup','') for x in c) and not any(x['p'].get('text','').startswith('Sent to the car') for x in c) else 1)\""
+CB=$(q "import json; m=[x for x in c if x['p'].get('text','').startswith('Send the car to')][-1]; print(json.loads(m['p']['reply_markup'])['inline_keyboard'][0][0]['callback_data'])")
+curl -s -X POST $F/pushupdate -d "{\"callback_query\":{\"id\":\"c1\",\"from\":{\"id\":77},\"message\":{\"chat\":{\"id\":999}},\"data\":\"$CB\"}}" >/dev/null
+wait_poll
+check "Confirm tapped by someone else is ignored" "q \"sys.exit(0 if not any(x['p'].get('text','').startswith('Sent to the car: Galle Face Green') for x in c) else 1)\""
+curl -s -X POST $F/pushupdate -d "{\"callback_query\":{\"id\":\"c2\",\"from\":{\"id\":42},\"message\":{\"chat\":{\"id\":999}},\"data\":\"$CB\"}}" >/dev/null
+wait_poll
+check "Uvin's Confirm sets the destination, callback answered" "q \"sys.exit(0 if any(x['p'].get('text','').startswith('Sent to the car: Galle Face Green') for x in c) and any(x['m']=='answerCallbackQuery' for x in c) else 1)\""
+curl -s -X POST $F/pushupdate -d "{\"callback_query\":{\"id\":\"c3\",\"from\":{\"id\":42},\"message\":{\"chat\":{\"id\":999}},\"data\":\"$CB\"}}" >/dev/null
+wait_poll
+check "a used confirmation is dead (one use)" "q \"sys.exit(0 if len([x for x in c if x['p'].get('text','').startswith('Sent to the car: Galle Face Green')])==1 and any(x['p'].get('text','')=='That confirmation has expired.' for x in c) else 1)\""
+check "snapshot names the bot (b)" "q \"import json,base64; s=[x for x in c if x['m'] in ('sendMessage','editMessageText') and 'startapp=' in x['p'].get('reply_markup','')][-1]; u=json.loads(s['p']['reply_markup'])['inline_keyboard'][0][0]['url'].split('startapp=')[1]; sys.exit(0 if json.loads(base64.urlsafe_b64decode(u+'='*(-len(u)%4))).get('b')=='AquaOneHQ_bot' else 1)\""
+
+echo "== A deleted topic doesn't stall the queue"
+curl -s -X POST $F/failthread/15 >/dev/null
+push "$(topic_msg 15 'Fuel & Costs' '/fuel 6000')"
+push '{"chat":{"id":999,"type":"private"},"from":{"id":42},"text":"/where"}'
+wait_poll; wait_poll
+check "reply for the dead topic falls back to the private chat, tagged" "q \"sys.exit(0 if any(x['p'].get('text','').startswith('[Fuel & Costs] Logged Rs 6,000') and x['p'].get('chat_id')=='999' for x in c) else 1)\""
+check "the private /where reply behind it still arrives" "q \"sys.exit(0 if any(x['p'].get('chat_id')=='999' and 'maps.google.com' in x['p'].get('text','') and x['p'].get('text','').startswith(('Parked','Driving')) for x in c) else 1)\""
 check "/start unknown action with a live nonce refused" "q \"sys.exit(0 if any(x['p'].get('text','')==\\\"That action isn't supported.\\\" for x in c) else 1)\""
 
 echo "== Hazard mark (hold the car)"

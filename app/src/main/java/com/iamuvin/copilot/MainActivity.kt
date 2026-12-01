@@ -829,7 +829,8 @@ class MainActivity : Activity() {
         if (polling || Telegram.token(this) == null) return
         polling = true
         Thread {
-            Telegram.poll(this, { m -> runOnUiThread { onTelegram(m) } }, { topic, m -> runOnUiThread { onTopic(topic, m) } })
+            Telegram.poll(this, { m -> runOnUiThread { onTelegram(m) } }, { topic, m -> runOnUiThread { onTopic(topic, m) } },
+                { data -> runOnUiThread { onConfirm(data) } })
             runOnUiThread { polling = false }
         }.start()
     }
@@ -910,6 +911,7 @@ class MainActivity : Activity() {
         CarListener.turn?.let { j.put("nav", it.take(80)) }
         drop.forEach { j.remove(it) }
         nonce?.let { j.put("x", it) } // group launches only: proves an action came from a card this car posted
+        if (nonce != null) prefs.getString("tg_bot", null)?.takeIf { it.isNotBlank() }?.let { j.put("b", it) } // the app's t.me link
         return Base64.encodeToString(j.toString().toByteArray(), Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
     }
 
@@ -1077,17 +1079,58 @@ class MainActivity : Activity() {
         } catch (e: IllegalArgumentException) { "" }
         when (a) {
             "where" -> Telegram.send(this, lastLoc?.let { "${if (kmh >= MOVING_KMH) "Driving" else "Parked"}. ${mapLink(it)}" } ?: "No GPS fix yet.")
-            "home", "spin", "brief", "status" -> fromApp(JSONObject().put("a", a).toString())
-            "go", "say" -> fromApp(JSONObject().put("a", a).put("q", q).toString())
+            "spin", "brief", "status" -> fromApp(JSONObject().put("a", a).toString())
+            // Anyone in HQ can see the card's link, so these wait for Uvin's own tap in the private chat.
+            "home", "go", "say" -> askConfirm(JSONObject().put("a", a).apply { if (a != "home") put("q", q) })
             else -> Telegram.send(this, "That action isn't supported.")
+        }
+    }
+
+    private var confirmId: String? = null
+    private var confirmAction: JSONObject? = null
+    private var confirmUntil = 0L
+
+    private fun askConfirm(action: JSONObject) {
+        val q = action.optString("q").filterNot { it.isISOControl() }.trim().take(200)
+        val what = when (action.optString("a")) {
+            "home" -> "Start the route home?"
+            "go" -> if (q.isEmpty()) { Telegram.send(this, "Type a place to go to."); return } else "Send the car to: $q?"
+            else -> if (q.isEmpty()) { Telegram.send(this, "Type something to say."); return } else "Say in the car: \"$q\"?"
+        }
+        val abc = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+        val r = java.security.SecureRandom()
+        val id = String(CharArray(10) { abc[r.nextInt(abc.length)] })
+        confirmId = id
+        confirmAction = action
+        confirmUntil = SystemClock.elapsedRealtime() + 120_000
+        val kb = JSONObject().put("inline_keyboard", org.json.JSONArray().put(org.json.JSONArray()
+            .put(JSONObject().put("text", "Confirm").put("callback_data", "ok_$id"))
+            .put(JSONObject().put("text", "Cancel").put("callback_data", "no_$id")))).toString()
+        Telegram.send(this, "$what\nFrom the HQ card. Tap Confirm within 2 minutes.", markup = kb)
+    }
+
+    /** Confirm/Cancel from the private chat. One use: any answer, right or wrong, clears the pending action. */
+    private fun onConfirm(data: String) {
+        val id = confirmId
+        val action = confirmAction
+        val live = id != null && SystemClock.elapsedRealtime() < confirmUntil
+        confirmId = null
+        confirmAction = null
+        when {
+            live && data == "ok_$id" && action != null -> fromApp(action.toString())
+            live && data == "no_$id" -> Telegram.send(this, "Cancelled.")
+            else -> Telegram.send(this, "That confirmation has expired.")
         }
     }
 
     /** Uncaught crashes are kept (synchronously, the process is dying) and reported to System at the next start. */
     private fun recordCrashes() {
+        if (crashHook) return
+        crashHook = true
+        val store = prefs(applicationContext)
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { th, e ->
-            prefs.edit().putString("last_crash", "${e.javaClass.simpleName}: ${e.message?.take(160)} at ${e.stackTrace.firstOrNull()}").commit()
+            store.edit().putString("last_crash", "${e.javaClass.simpleName}: ${e.message?.take(160)} at ${e.stackTrace.firstOrNull()}").commit()
             previous?.uncaughtException(th, e)
         }
     }
@@ -1163,6 +1206,7 @@ class MainActivity : Activity() {
         @Volatile var kmh = 0f
         /** Aqua One's own System and Apps screens currently started; the pill stays hidden over them. */
         @Volatile var ownScreens = 0
+        private var crashHook = false
         private var started = false
 
         private const val NOW_METRES = 120

@@ -52,9 +52,12 @@ object Hq {
                 else -> {
                     val chatId = chat.getLong("id")
                     // A new group replaces the old one; its topics link afresh.
-                    val map = if (chatId == group(c)) topics(c) else JSONObject()
+                    val same = chatId == group(c)
+                    val map = if (same) topics(c) else JSONObject()
                     map.put(topic, threadId)
-                    p(c).edit().putLong("hq_chat", chatId).putString("hq_topics", map.toString()).apply()
+                    val e = p(c).edit().putLong("hq_chat", chatId).putString("hq_topics", map.toString())
+                    if (!same) e.remove("hq_card").remove("hq_card_text").remove("hq_live").remove("hq_live_at") // old group's ids
+                    e.apply()
                     "Linked: $topic. (${map.length()} of ${TOPICS.size} topics)"
                 }
             }
@@ -93,8 +96,10 @@ object Hq {
         if (id != 0L) {
             val ok = Telegram.call(t, "editMessageText", mapOf("chat_id" to group(c).toString(), "message_id" to id.toString(),
                 "text" to text, "reply_markup" to markup, "disable_web_page_preview" to "true")) != null
-            if (ok || Telegram.lastError?.contains("not modified") == true) { p(c).edit().putString("hq_card_text", text).apply(); return }
-            if (Telegram.lastError?.contains("not found") != true) return // offline or rate-limited: try next minute
+            val err = Telegram.lastError.orEmpty()
+            if (ok || err.contains("not modified")) { p(c).edit().putString("hq_card_text", text).apply(); return }
+            if (Telegram.lastWasNetwork || err.contains("Too Many Requests")) return // try next minute
+            // Any other refusal (deleted, can't be edited, wrong chat): post a fresh card below.
         }
         val newId = post(t, group(c), thread, text, markup) ?: return
         Telegram.call(t, "pinChatMessage", mapOf("chat_id" to group(c).toString(), "message_id" to newId.toString(), "disable_notification" to "true"))

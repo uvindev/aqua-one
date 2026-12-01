@@ -8,12 +8,14 @@ Control:
   GET  /menu  each setChatMenuButton call: [{"at" (unix seconds), "chat_id", "menu_button"}].
   GET  /calls every Bot API call in order: [{"m": method, "p": params}] (HQ: threads, pins, edits, live locations).
   POST /forget/<message_id>  makes that message "deleted", so editMessageText answers 400 "message to edit not found".
+  POST /pushupdate  queues a raw update body (e.g. {"callback_query": {...}}); update_id is added.
+  POST /failthread/<thread_id>  sendMessage to that topic answers 400 "message thread not found" (a deleted topic).
 Run: python3 tools/qa/fake_telegram.py 8081"""
 import json, sys, time, urllib.parse
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 updates, sent, menu, next_id = [], [], [], [1]
-calls, msg_ids, next_msg = [], set(), [100]
+calls, msg_ids, next_msg, dead_threads = [], set(), [100], set()
 
 class H(BaseHTTPRequestHandler):
     def log_message(self, format, *args): pass  # noqa: A002 (base class name)
@@ -31,6 +33,11 @@ class H(BaseHTTPRequestHandler):
         if self.path == "/push":
             updates.append({"update_id": next_id[0], "message": json.loads(body)}); next_id[0] += 1
             return self.reply({"ok": True})
+        if self.path == "/pushupdate":
+            u = json.loads(body); u["update_id"] = next_id[0]; next_id[0] += 1; updates.append(u)
+            return self.reply({"ok": True})
+        if self.path.startswith("/failthread/"):
+            dead_threads.add(self.path.rsplit("/", 1)[-1]); return self.reply({"ok": True})
         if self.path.startswith("/forget/"):
             msg_ids.discard(int(self.path.rsplit("/", 1)[-1])); return self.reply({"ok": True})
         method = self.path.rsplit("/", 1)[-1]
@@ -49,6 +56,9 @@ class H(BaseHTTPRequestHandler):
         if method == "getUpdates":
             off = int(f.get("offset", 0))
             return self.reply({"ok": True, "result": [u for u in updates if u["update_id"] >= off]})
+        if method == "sendMessage" and f.get("message_thread_id") in dead_threads:
+            return self.reply({"ok": False, "error_code": 400, "description": "Bad Request: message thread not found"}, 400)
+        if method == "answerCallbackQuery": return self.reply({"ok": True, "result": True})
         if method == "sendMessage":
             rm = f.get("reply_markup")
             sent.append({"text": f.get("text", ""), "reply_markup": json.loads(rm) if rm else None})
