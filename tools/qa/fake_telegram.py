@@ -1,20 +1,26 @@
 #!/usr/bin/env python3
 """Local stand-in for the Telegram Bot API, for testing the player's Telegram link on the emulator.
-Bot API subset: getMe, getUpdates, sendMessage. Control: POST /push (JSON message) queues an update,
-GET /sent lists what the car sent. Run: python3 tools/qa/fake_telegram.py 8081"""
-import json, sys, urllib.parse
+Bot API subset: getMe, getUpdates, sendMessage, setChatMenuButton.
+Control:
+  POST /push  queues an update; the body is the Message JSON. A Mini App action is a message with
+              "web_app_data": {"data": "{\"a\":\"spin\"}", "button_text": "Open Aqua One"} and no text.
+  GET  /sent  what the car sent: [{"text", "reply_markup"}], reply_markup parsed or null.
+  GET  /menu  each setChatMenuButton call: [{"at" (unix seconds), "chat_id", "menu_button"}].
+Run: python3 tools/qa/fake_telegram.py 8081"""
+import json, sys, time, urllib.parse
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-updates, sent, next_id = [], [], [1]
+updates, sent, menu, next_id = [], [], [], [1]
 
 class H(BaseHTTPRequestHandler):
-    def log_message(self, *a): pass
+    def log_message(self, format, *args): pass  # noqa: A002 (base class name)
     def reply(self, obj):
         b = json.dumps(obj).encode(); self.send_response(200)
         self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(b)))
         self.end_headers(); self.wfile.write(b)
     def do_GET(self):
         if self.path == "/sent": return self.reply(sent)
+        if self.path == "/menu": return self.reply(menu)
         self.reply({"ok": False})
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("Content-Length", 0))).decode()
@@ -28,7 +34,12 @@ class H(BaseHTTPRequestHandler):
             off = int(f.get("offset", 0))
             return self.reply({"ok": True, "result": [u for u in updates if u["update_id"] >= off]})
         if method == "sendMessage":
-            sent.append(f.get("text", "")); return self.reply({"ok": True, "result": {}})
+            rm = f.get("reply_markup")
+            sent.append({"text": f.get("text", ""), "reply_markup": json.loads(rm) if rm else None})
+            return self.reply({"ok": True, "result": {}})
+        if method == "setChatMenuButton":
+            menu.append({"at": round(time.time(), 1), "chat_id": f.get("chat_id"), "menu_button": json.loads(f.get("menu_button", "null"))})
+            return self.reply({"ok": True, "result": True})
         self.reply({"ok": False})
 
 HTTPServer(("127.0.0.1", int(sys.argv[1]) if len(sys.argv) > 1 else 8081), H).serve_forever()
