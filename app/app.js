@@ -268,10 +268,12 @@ const nums = text => String(text).split(/(\d+)/).filter(Boolean).map(p => {
   const n = document.createElement('span'); n.className = 'n'; n.textContent = p; return n;
 });
 const put = (el, text) => el.replaceChildren(...nums(text));
+// Icon tile for list rows; d is a constant path from this file, never snapshot data.
+const tile = (c, d) => { const i = document.createElement('i'); i.className = 'tile ' + c; i.innerHTML = `<svg viewBox="0 0 24 24"><path d="${d}"/></svg>`; return i; };
 
 function li(text, dot) {
   const el = document.createElement('li');
-  if (dot) { const i = document.createElement('span'); i.className = 'dot ' + dot; el.append(i); el.className = 'state'; }
+  if (dot) { const i = document.createElement('span'); i.className = 'dot ' + dot; el.append(i); if (!/wx|road/.test(dot)) el.className = 'state'; }
   const t = document.createElement('span'); t.append(...nums(text)); el.append(t); // one flex item, not one per digit run
   return el;
 }
@@ -297,7 +299,7 @@ function render(s, ro) {
   if (hd !== null) items.push(li(`Heading ${point(hd)}`));
   const rd = str(s.rd, 40), lm = upTo(s.lm, 200);
   if (rd || lm) items.push(li(rd && lm ? `${rd} · limit ${lm}` : rd || `Limit ${lm}`, 'road'));
-  if (str(s.w)) items.push(li(str(s.w)));
+  if (str(s.w)) items.push(li(str(s.w), 'wx'));
   if (s.g === true) items.push(li('GPS fix'));
   else if (s.g === false) items.push(li('No GPS fix'));
   if (tt !== null) items.push(li(`as of ${new Date(tt * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`));
@@ -315,7 +317,7 @@ function render(s, ro) {
   const speed = k !== null ? k : parked ? 0 : null;
   const tk = upTo(s.tk, 9999), td = upTo(s.td, 86400); // today: at most 24 h
   if (speed !== null || tk !== null || td !== null) {
-    $('arc').innerHTML = gauge(speed || 0);
+    $('arc').innerHTML = gauge(speed || 0, speed && upTo(s.sl, 200) && speed > s.sl);
     put($('speed'), speed === null ? '—' : speed);
     const sl0 = upTo(s.sl, 200);
     $('speed').classList.toggle('over', !!(speed && sl0 && speed > sl0));
@@ -372,14 +374,14 @@ $('chips').addEventListener('click', e => { const c = e.target.closest('button')
 
 const P = (cx, cy, r, a) => [cx + r * Math.cos(a * Math.PI / 180), cy + r * Math.sin(a * Math.PI / 180)].map(v => v.toFixed(2)).join(' ');
 
-function gauge(kmh) {
+function gauge(kmh, over) {
   const r = 86, cx = 100, cy = 100 + r * 0.08, max = 140;
   const arc = `M${P(cx, cy, r, 135)} A${r} ${r} 0 1 1 ${P(cx, cy, r, 45)}`;
   let ticks = '';
   for (let v = 0; v <= max; v += 20) { const a = 135 + 270 * v / max; ticks += `M${P(cx, cy, r - 12, a)} L${P(cx, cy, r - 20, a)} `; }
   const f = Math.min(kmh, max) / max;
   return `<path d="${arc}" fill="none" stroke="#2A2D33" stroke-width="6" stroke-linecap="round"/>`
-    + (kmh > 0.5 ? `<path d="${arc}" pathLength="1" stroke-dasharray="${f.toFixed(4)} 2" fill="none" stroke="#CBB089" stroke-width="6" stroke-linecap="round"/>` : '')
+    + (kmh > 0.5 ? `<path d="${arc}" pathLength="1" stroke-dasharray="${f.toFixed(4)} 2" fill="none" stroke="${over ? '#FF453A' : '#30D158'}" stroke-width="6" stroke-linecap="round"/>` : '')
     + `<path d="${ticks}" stroke="#6B6F77" stroke-width="1.5"/>`;
 }
 
@@ -387,8 +389,8 @@ function rose(h) {
   let ticks = '';
   for (let a = 0; a < 360; a += 15) ticks += `M${P(60, 60, 52, a)} L${P(60, 60, a % 90 ? 48 : 44, a)} `;
   const letters = [['N', 60, 26], ['E', 95, 64], ['S', 60, 101], ['W', 25, 64]]
-    .map(([l, x, y]) => `<text x="${x}" y="${y}" text-anchor="middle" fill="${l === 'N' ? '#CBB089' : '#A3A6AD'}" font-size="11" font-weight="500" font-family="Schibsted Grotesk, sans-serif">${l}</text>`).join('');
-  const needle = h === null ? '' : `<g transform="rotate(${h} 60 60)"><path d="M60 14 L65 60 L55 60 Z" fill="#CBB089"/><path d="M60 106 L65 60 L55 60 Z" fill="#2A2D33"/><circle cx="60" cy="60" r="3.5" fill="#0B0C0E" stroke="#CBB089" stroke-width="1.5"/></g>`;
+    .map(([l, x, y]) => `<text x="${x}" y="${y}" text-anchor="middle" fill="${l === 'N' ? '#FF453A' : '#A3A6AD'}" font-size="11" font-weight="500" font-family="Schibsted Grotesk, sans-serif">${l}</text>`).join('');
+  const needle = h === null ? '' : `<g transform="rotate(${h} 60 60)"><path d="M60 14 L65 60 L55 60 Z" fill="#FF453A"/><path d="M60 106 L65 60 L55 60 Z" fill="#2A2D33"/><circle cx="60" cy="60" r="3.5" fill="#0B0C0E" stroke="#F3F1EC" stroke-width="1.5"/></g>`;
   return `<circle cx="60" cy="60" r="57" fill="#0B0C0E" stroke="#2A2D33"/><path d="${ticks}" stroke="#6B6F77" stroke-width="1.2"/>${letters}${needle}`;
 }
 
@@ -421,7 +423,7 @@ function actions() {
   const list = $('list'), form = $('form'), input = $('q');
   let mode = '';
   const mainButton = () => run('', t => t.MainButton.setParams({
-    text: 'Send to car', color: '#CBB089', text_color: '#0B0C0E', is_active: true, is_visible: !!clean(input.value),
+    text: 'Send to car', color: '#0A84FF', text_color: '#0B0C0E', is_active: true, is_visible: !!clean(input.value),
   }));
   const submit = () => { const q = clean(input.value); if (mode && q) send(mode, q); };
   window.closeForm = () => { if (mode) close(); };
@@ -557,7 +559,7 @@ function ring() {
   let s = '';
   for (let a = 0; a < 360; a += 6) s += `M${P(120, 120, 116, a - 90)} L${P(120, 120, a % 30 ? 110 : 104, a - 90)} `;
   return `<circle cx="120" cy="120" r="88" fill="none" stroke="#2A2D33"/><path d="${s}" stroke="#6B6F77" stroke-width="1.2"/>`
-    + `<text x="120" y="38" text-anchor="middle" fill="#CBB089" font-size="13" font-weight="500" font-family="Schibsted Grotesk, sans-serif">N</text>`;
+    + `<text x="120" y="38" text-anchor="middle" fill="#FF453A" font-size="13" font-weight="500" font-family="Schibsted Grotesk, sans-serif">N</text>`;
 }
 $('f-ring').innerHTML = ring();
 $('to-find').addEventListener('click', () => show('find'));
@@ -621,12 +623,12 @@ function hist(list) {
   const sc = list.map(score), n = sc.length, x = i => n < 2 ? 150 : 6 + i * 288 / (n - 1), y = v => 58 - v * 0.52;
   const pts = sc.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(' ');
   $('spark').innerHTML = `<path d="M6 6H294M6 32H294M6 58H294" stroke="#2A2D33" stroke-width="1" vector-effect="non-scaling-stroke"/>`
-    + `<polyline points="${pts}" fill="none" stroke="#CBB089" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round"/>`
-    + `<circle cx="${x(n - 1).toFixed(1)}" cy="${y(sc[n - 1]).toFixed(1)}" r="3.5" fill="#CBB089"/>`;
+    + `<polyline points="${pts}" fill="none" stroke="#5E5CE6" stroke-width="2.5" vector-effect="non-scaling-stroke" stroke-linejoin="round"/>`
+    + `<circle cx="${x(n - 1).toFixed(1)}" cy="${y(sc[n - 1]).toFixed(1)}" r="4" fill="#BF5AF2"/>`;
   $('h-list').replaceChildren(...list.slice(-5).reverse().map(r => {
     const el = document.createElement('li'), a = document.createElement('span'), b = document.createElement('b');
     a.append(...nums(`${day(r[7])} · ${(r[0] / 10).toFixed(1)} km · ${hm(r[1])}`)); b.append(...nums(score(r)));
-    el.append(a, b); return el;
+    el.append(tile('indigo', 'M3 18l5-6 4 3 5-8 4 5'), a, b); return el;
   }));
 }
 
@@ -660,10 +662,10 @@ function places(s) {
   const pl = (Array.isArray(s.pl) ? s.pl : []).slice(0, 8).map(x => str(x, 16)).filter(Boolean);
   $('pl-list').replaceChildren(...pl.map(n => {
     const el = document.createElement('li'), t = document.createElement('span'), b = document.createElement('button');
-    t.textContent = n; b.type = 'button'; b.className = 'button act'; b.textContent = 'Go';
+    t.textContent = n; b.type = 'button'; b.className = 'button tint blue act'; b.textContent = 'Go';
     b.setAttribute('aria-label', 'Go to ' + n);
     b.addEventListener('click', () => send('go', n));
-    el.append(t, b); return el;
+    el.append(tile('blue', 'M12 21s-7-6.2-7-11.5a7 7 0 0114 0C19 14.8 12 21 12 21z'), t, b); return el;
   }));
   $('pl-card').hidden = !pl.length; $('pl-none').hidden = !!pl.length;
 }

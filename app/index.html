@@ -47,7 +47,7 @@
   </section>
 
   <section id="inst" class="card inst" aria-labelledby="inst-h" hidden>
-    <h2 class="label" id="inst-h">Instruments</h2>
+    <h2 class="whead" id="inst-h"><i class="tile green" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 17a8 8 0 1116 0M12 17l4-5"/></svg></i>Instruments</h2>
     <div class="inst-body">
       <div class="gauge">
         <svg viewBox="0 0 200 186" id="arc" aria-hidden="true"></svg>
@@ -61,7 +61,7 @@
   </section>
 
   <section id="limit" class="card" aria-labelledby="limit-h" hidden>
-    <h2 class="label" id="limit-h">Speed alert</h2>
+    <h2 class="whead" id="limit-h"><i class="tile red" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 8v5M12 16v.01"/></svg></i>Speed alert</h2>
     <div class="chips" id="chips" role="group" aria-label="Speed alert limit">
       <button type="button" class="chip" data-l="50">50</button>
       <button type="button" class="chip" data-l="70">70</button>
@@ -71,7 +71,7 @@
   </section>
 
   <section id="place" class="card place" aria-labelledby="place-h" hidden>
-    <h2 class="label" id="place-h">Place</h2>
+    <h2 class="whead" id="place-h"><i class="tile blue" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 21s-7-6.2-7-11.5a7 7 0 0114 0C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg></i>Place</h2>
     <div class="place-body">
       <svg viewBox="0 0 120 120" class="rose" id="rose" role="img" aria-label="Heading unknown"></svg>
       <div>
@@ -80,13 +80,13 @@
       </div>
     </div>
     <div class="row">
-      <button type="button" class="button primary" id="to-find" hidden>Find my car</button>
+      <button type="button" class="button fill blue" id="to-find" hidden>Find my car</button>
       <a class="button" id="maps" href="https://maps.google.com/" target="_blank" rel="noopener" hidden>Google Maps</a>
     </div>
   </section>
 
   <section id="route" class="card route" aria-labelledby="route-h" hidden>
-    <h2 class="label" id="route-h">Route</h2>
+    <h2 class="whead" id="route-h"><i class="tile blue" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6 20v-7a4 4 0 014-4h8M14 5l4 4-4 4"/></svg></i>Route</h2>
     <div id="dest" hidden><p class="sub">Waiting on the car</p><p class="big" id="dest-t"></p></div>
     <div id="turn" hidden><p class="sub">Next turn</p><p class="big" id="turn-t"></p></div>
   </section>
@@ -94,11 +94,11 @@
   <section id="actions" class="actions act" aria-labelledby="act-h" hidden>
     <h2 class="label" id="act-h">Send to the car</h2>
     <div class="grid" id="list">
-      <button type="button" data-a="go">Go to…</button>
-      <button type="button" data-a="home">Take me home</button>
-      <button type="button" data-a="say">Say…</button>
-      <button type="button" data-a="spin">Spin the car</button>
-      <button type="button" data-a="brief" class="wide">Read the briefing</button>
+      <button type="button" data-a="go"><i class="tile blue" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3l7 18-7-4-7 4z"/></svg></i><span>Go to…</span></button>
+      <button type="button" data-a="home"><i class="tile green" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/></svg></i><span>Take me home</span></button>
+      <button type="button" data-a="say"><i class="tile pink" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 10v4h4l5 4V6L8 10zM16.5 9a4 4 0 010 6"/></svg></i><span>Say…</span></button>
+      <button type="button" data-a="spin"><i class="tile purple" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 11-2.6-5.9M20 4v5h-5"/></svg></i><span>Spin the car</span></button>
+      <button type="button" data-a="brief" class="wide"><i class="tile yellow" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M7 3h7l4 4v14H7zM10 12h5M10 16h5"/></svg></i><span>Read the briefing</span></button>
     </div>
     <form id="form" class="field" hidden>
       <label for="q" id="q-l">Where to?</label>
@@ -109,35 +109,35 @@
   </section>
 
   <section class="card" id="a2hs" aria-labelledby="a2hs-h" hidden>
-    <h2 class="label" id="a2hs-h">Home screen</h2>
+    <h2 class="whead" id="a2hs-h"><i class="tile green" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="2.5"/><path d="M11 18h2"/></svg></i>Home screen</h2>
     <p class="sub">Put Aqua One on your home screen. It opens on the last saved snapshot, so finding the car is one tap.</p>
-    <button type="button" class="button" id="a2hs-b">Add to Home Screen</button>
+    <button type="button" class="button tint green" id="a2hs-b">Add to Home Screen</button>
   </section>
 
   <p class="hint" id="hint" hidden>Actions: use the Open Aqua One button under the chat</p>
   </div>
 
   <section class="view find" id="v-find" aria-labelledby="find-h" hidden>
-    <h2 class="serif" id="find-h">Find my car</h2>
+    <h2 class="serif large" id="find-h">Find my car</h2>
     <p class="sub" id="f-parked"></p>
     <div class="dial" aria-hidden="true">
       <svg viewBox="0 0 240 240" id="f-ring"></svg>
-      <svg viewBox="0 0 240 240" id="f-arrow" class="arrow"><path d="M120 34 L141 120 L120 108 L99 120 Z" fill="#CBB089"/><path d="M120 108 L141 120 L120 206 L99 120 Z" fill="#CBB089" opacity=".18"/></svg>
+      <svg viewBox="0 0 240 240" id="f-arrow" class="arrow"><path d="M120 34 L141 120 L120 108 L99 120 Z" fill="#0A84FF"/><path d="M120 108 L141 120 L120 206 L99 120 Z" fill="#0A84FF" opacity=".22"/></svg>
     </div>
     <p class="dist"><span id="f-dist">—</span><span class="unit" id="f-unit"></span></p>
     <p class="sub center" id="f-note" role="status">Finding you…</p>
     <div class="row">
-      <a class="button primary" id="f-walk" href="https://maps.google.com/" target="_blank" rel="noopener" hidden>Walk there</a>
+      <a class="button fill blue" id="f-walk" href="https://maps.google.com/" target="_blank" rel="noopener" hidden>Walk there</a>
       <a class="button" id="f-share" href="https://t.me/share/url" target="_blank" rel="noopener" hidden>Share spot</a>
       <button type="button" class="button" id="f-retry" hidden>Try again</button>
     </div>
   </section>
 
   <section class="view" id="v-trips" aria-labelledby="trips-h" hidden>
-    <h2 class="serif" id="trips-h">Trips</h2>
+    <h2 class="serif large" id="trips-h">Trips</h2>
     <section class="card" id="trip" aria-label="Last trip" hidden>
       <div class="trip-top">
-        <div><p class="label">Last trip</p><p class="sub" id="tr-when"></p></div>
+        <div><p class="whead"><i class="tile indigo" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 18l5-6 4 3 5-8 4 5"/></svg></i>Last trip</p><p class="sub" id="tr-when"></p></div>
         <div class="score"><span class="big-n" id="tr-score">—</span><span class="unit">Smoothness</span></div>
       </div>
       <dl class="tgrid">
@@ -150,7 +150,7 @@
       <p class="sub">A simple score: 100, minus 4 for each harsh brake or harsh start, minus 2 for each minute over the limit. It is a tally, not a rating of your driving.</p>
     </section>
     <section class="card" id="hist" aria-labelledby="hist-h" hidden>
-      <h3 class="label" id="hist-h">Smoothness, recent trips</h3>
+      <h3 class="whead" id="hist-h"><i class="tile indigo" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 18l5-6 4 3 5-8 4 5"/></svg></i>Smoothness, recent trips</h3>
       <svg id="spark" viewBox="0 0 300 64" preserveAspectRatio="none" aria-hidden="true"></svg>
       <ul class="hlist" id="h-list"></ul>
       <p class="sub">Kept in your Telegram cloud storage: distances, times and counts, never places.</p>
@@ -162,8 +162,9 @@
   </section>
 
   <section class="view" id="v-fuel" aria-labelledby="fuel-h" hidden>
-    <h2 class="serif" id="fuel-h">Fuel &amp; service</h2>
+    <h2 class="serif large" id="fuel-h">Fuel &amp; service</h2>
     <section class="card" aria-label="Running costs">
+      <h3 class="whead"><i class="tile orange" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 20V5a1 1 0 011-1h7a1 1 0 011 1v15M4 20h11M5 10h9M14 8l3 2v7a1.5 1.5 0 003 0V9l-3-3"/></svg></i>Running costs</h3>
       <dl class="tgrid">
         <div><dt>Cost</dt><dd id="fu-rs">—</dd></div>
         <div><dt>Economy</dt><dd id="fu-kml">—</dd></div>
@@ -171,32 +172,32 @@
       <p class="sub" id="fu-none">No fuel data yet. Log a fill below, or send /fuel in the chat.</p>
     </section>
     <section class="card" id="rm-card" aria-labelledby="rm-h" hidden>
-      <h3 class="label" id="rm-h">Next service</h3>
+      <h3 class="whead" id="rm-h"><i class="tile yellow" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M15 4a5 5 0 00-4.6 6.9L4 17.3 6.7 20l6.4-6.4A5 5 0 0020 9l-3 1-2-2z"/></svg></i>Next service</h3>
       <p class="big" id="rm-t"></p>
-      <button type="button" class="button act" id="rm-done" hidden>Mark done</button>
+      <button type="button" class="button tint yellow act" id="rm-done" hidden>Mark done</button>
     </section>
     <form class="card form act" id="fuel-f" novalidate>
-      <h3 class="label">Log a fill</h3>
+      <h3 class="whead"><i class="tile orange" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 20V5a1 1 0 011-1h7a1 1 0 011 1v15M4 20h11M5 10h9M14 8l3 2v7a1.5 1.5 0 003 0V9l-3-3"/></svg></i>Log a fill</h3>
       <div class="pair">
         <label><span class="sub">Paid, rupees</span><input id="fu-a" inputmode="numeric" maxlength="7" placeholder="5000" autocomplete="off"></label>
         <label><span class="sub">Litres, optional</span><input id="fu-l" inputmode="decimal" maxlength="6" placeholder="12.3" autocomplete="off"></label>
       </div>
-      <button type="submit" class="button primary">Log fill</button>
+      <button type="submit" class="button fill orange">Log fill</button>
     </form>
   </section>
 
   <section class="view" id="v-places" aria-labelledby="places-h" hidden>
-    <h2 class="serif" id="places-h">Places</h2>
-    <section class="card" id="pl-card" aria-label="Saved places" hidden><ul class="plist" id="pl-list"></ul></section>
+    <h2 class="serif large" id="places-h">Places</h2>
+    <section class="card" id="pl-card" aria-labelledby="pl-h" hidden><h3 class="whead" id="pl-h"><i class="tile blue" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 21s-7-6.2-7-11.5a7 7 0 0114 0C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg></i>Saved places</h3><ul class="plist" id="pl-list"></ul></section>
     <div class="card empty" id="pl-none">
       <h3 class="serif">No saved places</h3>
       <p class="sub">Save where you are, and the car can take you back by name.</p>
     </div>
     <form class="card form act" id="sp-f" novalidate>
-      <h3 class="label">Save where I am</h3>
+      <h3 class="whead"><i class="tile blue" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M20 4L4 11l7 2 2 7z"/></svg></i>Save where I am</h3>
       <label><span class="sub">Name, up to 16 letters</span><input id="sp-n" maxlength="16" placeholder="Gym" autocomplete="off" enterkeyhint="done"></label>
       <p class="sub" id="sp-at" hidden></p>
-      <button type="submit" class="button primary" id="sp-b">Use my location</button>
+      <button type="submit" class="button fill blue" id="sp-b">Use my location</button>
       <p class="sub">Your phone's position goes only to the car, which asks you to confirm.</p>
     </form>
   </section>
