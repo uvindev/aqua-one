@@ -33,6 +33,8 @@
 
         <!-- Restricted to this package and the release SHA-1; filled from MAPS_API_KEY at build time, never committed. -->
         <meta-data android:name="com.google.android.geo.API_KEY" android:value="${MAPS_API_KEY}" />
+        <!-- Older Play services map modules load Apache HTTP; without this the app crashes 3 s after start (emulator, GMS 20.18). -->
+        <uses-library android:name="org.apache.http.legacy" android:required="false" />
 
         <activity
             android:name=".MainActivity"
