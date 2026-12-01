@@ -14,6 +14,8 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.database.ContentObserver
+import android.location.GnssStatus
+import android.location.LocationManager
 import android.media.AudioManager
 import android.media.AudioPlaybackConfiguration
 import android.net.ConnectivityManager
@@ -24,7 +26,9 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
+import android.speech.RecognitionService
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.util.Log
@@ -50,6 +54,9 @@ class SystemActivity : Activity() {
     private val ui = Handler(Looper.getMainLooper())
     private lateinit var logView: TextView
     private lateinit var logScroll: ScrollView
+    private lateinit var summary: TextView
+    @Volatile private var satsInView = -1
+    @Volatile private var satsUsed = -1
     private lateinit var updateStatus: TextView
     private val stamp = SimpleDateFormat("HH:mm:ss", Locale.US)
     private val observers = mutableListOf<ContentObserver>()
@@ -142,6 +149,14 @@ class SystemActivity : Activity() {
 
         val right = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         right.addView(label("Diagnostics"))
+        summary = TextView(this).apply {
+            textSize = 13f
+            setTextColor(getColor(R.color.text))
+            fontFeatureSettings = "tnum"
+            setBackgroundResource(R.drawable.bg_card)
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+        }
+        right.addView(summary, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
         logView = TextView(this).apply {
             textSize = 13f
             setTextColor(getColor(R.color.text2))
@@ -364,11 +379,16 @@ class SystemActivity : Activity() {
         registerReceiver(events, f)
         Thread(::pollProps).start()
         watchUnderCarPlay()
+        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED)
+            getSystemService(LocationManager::class.java).registerGnssStatusCallback(gnss, ui)
+        ui.post(refreshSummary)
         log("Watching settings, properties, keys and broadcasts…")
     }
 
     private fun stopDiagnostics() {
         running = false
+        ui.removeCallbacks(refreshSummary)
+        getSystemService(LocationManager::class.java).unregisterGnssStatusCallback(gnss)
         CarListener.diag = null
         net?.let { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it) }
         net = null
@@ -378,6 +398,59 @@ class SystemActivity : Activity() {
         observers.clear()
         try { unregisterReceiver(events) } catch (e: IllegalArgumentException) { /* never registered */ }
     }
+
+    // ---- Summary: one card with every check, so one photo of the screen shows them all ----------
+
+    private val gnss = object : GnssStatus.Callback() {
+        override fun onSatelliteStatusChanged(status: GnssStatus) {
+            satsInView = status.satelliteCount
+            satsUsed = (0 until status.satelliteCount).count { status.usedInFix(it) }
+        }
+    }
+
+    private val refreshSummary = object : Runnable {
+        override fun run() {
+            summary.text = summaryText()
+            ui.postDelayed(this, 1000)
+        }
+    }
+
+    private fun summaryText(): String {
+        val lm = getSystemService(LocationManager::class.java)
+        fun on(p: String) = try { if (lm.isProviderEnabled(p)) "on" else "off" } catch (e: Exception) { "absent" }
+        val sats = if (satsInView < 0) "no GNSS status yet" else "$satsInView in view, $satsUsed used in fix"
+        val recognisers = services(Intent(RecognitionService.SERVICE_INTERFACE)).ifEmpty { "none" }
+        val lights = Settings.System.getString(contentResolver, MainActivity.LIGHTS_KEY)
+        val gms = try { packageInfo("com.google.android.gms").versionName ?: "?" }
+            catch (e: PackageManager.NameNotFoundException) { "not installed" }
+        return listOf(
+            "GPS provider ${on(LocationManager.GPS_PROVIDER)}, network provider ${on(LocationManager.NETWORK_PROVIDER)}",
+            "Satellites: $sats",
+            "Last fix: gps ${fixAge(lm, LocationManager.GPS_PROVIDER)}, network ${fixAge(lm, LocationManager.NETWORK_PROVIDER)}",
+            "Speech services: $recognisers",
+            "voice_recognition_service: ${Settings.Secure.getString(contentResolver, "voice_recognition_service") ?: "(not set)"}",
+            "Microphone ${if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) "granted" else "missing"}",
+            "Headlights ${MainActivity.LIGHTS_KEY}: ${lights ?: "(missing)"}${when (lights) { "1" -> " (on)"; "0" -> " (off)"; else -> "" }}",
+            "Notification access ${if (notifyGranted()) "granted" else "missing"}",
+            "Play services $gms",
+            "Aqua One ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+        ).joinToString("\n")
+    }
+
+    private fun fixAge(lm: LocationManager, provider: String): String {
+        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) return "no permission"
+        val l = try { lm.getLastKnownLocation(provider) } catch (e: Exception) { null } ?: return "never"
+        return "${(SystemClock.elapsedRealtimeNanos() - l.elapsedRealtimeNanos) / 1_000_000_000L} s ago"
+    }
+
+    private fun services(i: Intent): String {
+        val found = if (Build.VERSION.SDK_INT >= 33) packageManager.queryIntentServices(i, PackageManager.ResolveInfoFlags.of(0))
+        else @Suppress("DEPRECATION") packageManager.queryIntentServices(i, 0)
+        return found.joinToString { it.serviceInfo.packageName }
+    }
+
+    private fun packageInfo(pkg: String) = if (Build.VERSION.SDK_INT >= 33) packageManager.getPackageInfo(pkg, PackageManager.PackageInfoFlags.of(0))
+        else @Suppress("DEPRECATION") packageManager.getPackageInfo(pkg, 0)
 
     private var net: ConnectivityManager.NetworkCallback? = null
     private var audioCb: AudioManager.AudioPlaybackCallback? = null
