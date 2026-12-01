@@ -83,7 +83,7 @@ Goal: wire the car to @AquaOneHQ_bot and the "Aqua One HQ" forum group. Private 
 - [x] Run the in-car test and fill in `HARDWARE.md` › Results
 - [x] Verify: log photo saved, and headlight, reverse, steering and Bluetooth findings recorded
 - [ ] On the real group: link the 9 topics, check the pinned card opens the Main Mini App, take one real drive
-- [ ] Push `main`, and `gh-pages-hq` to `gh-pages` (waiting for Uvin)
+- [x] Released 0.5.0 (7) on GitHub; `main` and `gh-pages` pushed; HQ QA 39/39, token scan clean (repo, history, APK)
 
 ## M1: First Light
 
