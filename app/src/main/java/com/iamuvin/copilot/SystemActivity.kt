@@ -26,7 +26,6 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.os.SystemClock
 import android.provider.Settings
 import android.speech.RecognitionService
 import android.speech.SpeechRecognizer
@@ -453,7 +452,7 @@ class SystemActivity : Activity() {
     private fun fixAge(lm: LocationManager, provider: String): String {
         if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) return "no permission"
         val l = try { lm.getLastKnownLocation(provider) } catch (e: Exception) { null } ?: return "never"
-        return "${(SystemClock.elapsedRealtimeNanos() - l.elapsedRealtimeNanos) / 1_000_000_000L} s ago"
+        return "${(System.currentTimeMillis() - l.time) / 1000L} s ago" // wall clock: emulator fixes carry odd elapsed times
     }
 
     private fun services(i: Intent): String {
