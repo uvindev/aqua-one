@@ -161,6 +161,25 @@ class SystemActivity : Activity() {
         }
         setContentView(row)
         startDiagnostics()
+        takeBotToken()
+    }
+
+    /**
+     * `adb shell am start -n com.iamuvin.copilot/.SystemActivity --es bot_token <token>`: saves the token to prefs
+     * and starts linking (the /start code dialog). The token is never logged or shown, and is removed from the intent.
+     */
+    override fun onNewIntent(intent: Intent) { // a second am start while System is already open
+        super.onNewIntent(intent)
+        setIntent(intent)
+        takeBotToken()
+    }
+
+    private fun takeBotToken() {
+        val token = intent.getStringExtra("bot_token")?.trim() ?: return
+        intent.removeExtra("bot_token")
+        if (!TOKEN.matches(token)) { toast("That isn't a bot token."); return }
+        MainActivity.prefs(this).edit().putString("tg_token", token).apply()
+        MainActivity.linkTelegram(this, token) { telegramButton.text = telegramLabel() }
     }
 
     override fun onStart() {
@@ -571,6 +590,7 @@ class SystemActivity : Activity() {
 
     companion object {
         // GitHub Releases: "latest" always points at the newest release's version.json and APKs.
+        private val TOKEN = Regex("[0-9]{8,10}:[A-Za-z0-9_-]{35}")
         private const val RELEASES = "https://github.com/uvindev/aqua-one/releases/latest/download"
         private const val APK = "application/vnd.android.package-archive"
     }

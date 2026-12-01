@@ -43,7 +43,9 @@
             </intent-filter>
         </activity>
 
-        <activity android:name=".SystemActivity" android:exported="false" android:screenOrientation="landscape" android:configChanges="uiMode|keyboard|keyboardHidden|navigation" />
+        <!-- Exported only to holders of DUMP (adb shell, the system), so adb shell am start with the bot_token extra
+             can provision the bot. Third-party apps can't hold DUMP; Aqua One's own screens open it as the same app. -->
+        <activity android:name=".SystemActivity" android:exported="true" android:permission="android.permission.DUMP" android:launchMode="singleTop" android:screenOrientation="landscape" android:configChanges="uiMode|keyboard|keyboardHidden|navigation" />
         <activity android:name=".AppsActivity" android:exported="false" android:screenOrientation="landscape" />
 
         <service
