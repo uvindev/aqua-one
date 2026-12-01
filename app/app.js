@@ -51,11 +51,17 @@ function snapshot() {
     return valid(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(atob(b64), c => c.charCodeAt(0)))));
   } catch { return null; }
 }
-const valid = o => o && typeof o === 'object' && !Array.isArray(o) && o.v === 1 ? o : null;
+// A snapshot is also invalid when t is more than 5 min in the future or more than 7 days old: a crafted
+// link with a far-future t would otherwise sit in the cache for good. No t at all: shown, never cached.
+const valid = o => {
+  if (!o || typeof o !== 'object' || Array.isArray(o) || o.v !== 1) return null;
+  const t = o.t, n = Date.now() / 1000;
+  return t === undefined || (typeof t === 'number' && t <= n + 300 && t >= n - 7 * 86400) ? o : null;
+};
 const parse = j => { try { return JSON.parse(j); } catch { return null; } };
 
 // Snapshot cache. DeviceStorage (9.0, stays on the phone), else localStorage. Never CloudStorage: the
-// snapshot carries the car's position, often home. The nonce x is stripped before it is written.
+// snapshot carries the car's position, often home. Only the keys the cached view renders are kept (no x, no b).
 function local(k, v) { try { return v === undefined ? localStorage.getItem('aq.' + k) : localStorage.setItem('aq.' + k, v); } catch { return null; } }
 function devGet(k, cb) {
   let done = false;
@@ -65,11 +71,15 @@ function devGet(k, cb) {
   fin(local(k));
 }
 function devSet(k, v) { local(k, v); run('9.0', t => t.DeviceStorage.setItem(k, v)); }
+const KEEP = 'v t c n p s k h la lo w tk td g d nav pt tr fu rm pl sl rd lm'.split(' ');
 function saveSnap(o) {
-  const c = { ...o };
-  delete c.x;
-  // Keyboard-button snapshots can be older than the menu's: never replace a newer one.
-  devGet('snap', old => { const p = valid(parse(old)); if (!(p && (when(p.t) || 0) > (when(c.t) || 0))) devSet('snap', JSON.stringify(c)); });
+  // Only launches inside Telegram (initData present), never a plain-browser #s= link. Needs a valid t.
+  let id = ''; try { id = tg.initData; } catch { /* no Telegram */ }
+  if (!id || typeof o.t !== 'number') return;
+  const c = {};
+  for (const k of KEEP) if (k in o) c[k] = o[k];
+  // Replace only with a strictly newer t: keyboard-button snapshots can be older than the menu's.
+  devGet('snap', old => { const p = valid(parse(old)); if (!p || !(typeof p.t === 'number') || c.t > p.t) devSet('snap', JSON.stringify(c)); });
 }
 
 // The fragment is untrusted: type-check every field, show it with textContent only.
@@ -277,7 +287,7 @@ function render(s, ro) {
   if (tt !== null) items.push(li(`as of ${new Date(tt * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`));
   strip.append(...items);
   if (ro) {
-    put($('stale'), `Saved snapshot${tt === null ? '' : ` from ${ago(age)} ago`}. Read-only: open Aqua One from the chat for live data and actions.`);
+    put($('stale'), `Last seen from the car · ${ago(Math.max(0, nowS() - s.t))} ago. Read-only: open Aqua One from the chat for live data and actions.`);
     $('stale').hidden = false;
   } else if (stale) {
     put($('stale'), `This snapshot is ${ago(age)} old. Send /app in the chat for a fresh one.`);
@@ -603,8 +613,8 @@ if (snap) { render(snap); saveSnap(snap); } else {
   devGet('snap', j => {
     $('skel').hidden = true;
     const o = valid(parse(j));
-    if (!o) return void ($('empty').hidden = false);
-    delete o.x;
+    if (!o || typeof o.t !== 'number') return void ($('empty').hidden = false);
+    delete o.x; delete o.b;
     snap = o;
     render(o, true);
   });
