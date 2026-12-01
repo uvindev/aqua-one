@@ -240,6 +240,17 @@ object Logbook {
         return all.keys().asSequence().map { due(c, it, all.getJSONObject(it)) }.joinToString("\n")
     }
 
+    /** The soonest reminder's key ("oil"), for the Mini App's Mark done. */
+    fun nextReminderKey(c: Context): String? {
+        val all = obj(c, "reminders")
+        return all.keys().asSequence().minByOrNull { name ->
+            val r = all.getJSONObject(name)
+            val days = r.optLong("due", 0).takeIf { it > 0 }?.let { (it - System.currentTimeMillis()) / 86_400_000.0 } ?: Double.MAX_VALUE
+            val kmLeft = r.optDouble("at_km", Double.NaN).takeIf { !it.isNaN() }?.let { (it - km(c)) / 30.0 } ?: Double.MAX_VALUE
+            minOf(days, kmLeft)
+        }
+    }
+
     /** The soonest reminder, scored in days (km converted at the recent daily average, 30 km/day fallback). */
     fun nextReminder(c: Context, withinDays: Int? = null, withinKm: Int? = null): String? {
         val all = obj(c, "reminders")

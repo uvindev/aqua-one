@@ -433,7 +433,7 @@ class MainActivity : Activity() {
             if (date.text.toString() != d) date.text = d
             refreshGreeting()
             val el = SystemClock.elapsedRealtime()
-            if (speedKnown && el - speedAt > 3000) speedUnknown() // no fresh reading: "--", never a made-up 0
+            if (speedKnown && el - speedAt > 3000) speedUnknown() // no fresh reading: "—", never a made-up 0
             if (!speedKnown && kmh > 0f && el - speedAt > 60_000) { kmh = 0f; stage.moving = false; updateGlance() } // a long gap is a stop
             if (!gpsWarned && startedAt > 0 && fixAt < startedAt && el - startedAt >= 120_000 && !needsSetup()) {
                 gpsWarned = true
@@ -620,11 +620,11 @@ class MainActivity : Activity() {
         updateGlance()
     }
 
-    /** No fresh reading for 3 s: show "--", never 0 when the speed isn't known. */
+    /** No fresh reading for 3 s: show "—", never 0 when the speed isn't known. */
     private fun speedUnknown() {
         speedKnown = false
         // kmh and stage.moving keep the last real reading: a GPS dropout under a flyover is not a stop (rule 5 fails closed)
-        speed.text = "--"
+        speed.text = "—" // one dash: unknown, never a made-up 0
         bubble.setSpeed(null)
         gauge.setSpeed(0f)
         speedLabel.text = "KM/H"
@@ -1394,6 +1394,7 @@ class MainActivity : Activity() {
         val kpl = Logbook.kmPerLitre(this)
         if (cpk != null || kpl != null) j.put("fu", org.json.JSONArray().put(cpk?.let { (it * 10).roundToInt() } ?: 0).put(kpl?.let { (it * 10).roundToInt() } ?: 0))
         Logbook.nextReminder(this)?.let { j.put("rm", it.take(40)) }
+        Logbook.nextReminderKey(this)?.let { j.put("rk", it.take(24)) }
         places().keys().asSequence().sorted().take(8).map { it.take(16) }.toList().takeIf { it.isNotEmpty() }?.let { j.put("pl", org.json.JSONArray(it)) }
         j.put("sl", limit())
         Roads.road?.takeIf { System.currentTimeMillis() - it.at < 300_000 }?.let { r ->
@@ -1457,7 +1458,7 @@ class MainActivity : Activity() {
     /** startapp allows 512 characters of A-Z a-z 0-9 _ -: drop the longest optional fields until it fits. */
     private fun startSnapshot(): String {
         val x = cardNonce()
-        val order = listOf("pl", "nav", "d", "rm", "rd", "w", "tr", "n", "c", "fu", "p")
+        val order = listOf("pl", "nav", "d", "rm", "rk", "rd", "w", "tr", "n", "c", "fu", "p")
         return (0..order.size).asSequence().map { snapshot(order.take(it).toSet(), x) }.firstOrNull { it.length <= 512 }
             ?: snapshot(order.toSet(), x)
     }
