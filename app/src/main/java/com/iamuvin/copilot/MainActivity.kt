@@ -953,7 +953,7 @@ class MainActivity : Activity() {
         if (places().has(t)) { goTo(t); return }
         when (t) {
             "save this as home" -> {
-                val l = lastLoc?.takeIf { it.provider == LocationManager.GPS_PROVIDER } // a network fix can be far off
+                val l = lastLoc?.takeIf { satFix(it) } // a network fix can be far off
                 if (l == null) speak("I don't have a GPS fix yet.")
                 else { prefs.edit().putString("home", "${l.latitude},${l.longitude}").apply(); speak("Home saved.") }
             }
@@ -1174,7 +1174,19 @@ class MainActivity : Activity() {
         val g = if (speedKnown) roadLine() ?: "GPS · $satsUsed sats" else "No GPS · $satsInView sats"
         if (gpsLine.text.toString() != g) gpsLine.text = g
         val cm = getSystemService(ConnectivityManager::class.java)
-        online = cm.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+        val was = online
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork)
+        online = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+        netRoute = when {
+            caps == null || !online -> "none"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_BLUETOOTH) -> "Bluetooth"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "mobile"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "Ethernet"
+            else -> "other"
+        }
+        if (was && !online && Telegram.offlineSince == 0L) Telegram.offlineSince = System.currentTimeMillis()
+        if (!was && online) { Telegram.freshNow = true; updateHq(); pollTelegram() } // back online: card, menu, keyboard now
         stOffline.visibility = if (online) View.GONE else View.VISIBLE
         stTelegram.visibility = if (Telegram.linked(this)) View.VISIBLE else View.GONE
         stTelegram.imageTintList = c(if (online) R.color.text2 else R.color.text3) // dim while messages wait in the outbox
@@ -1244,7 +1256,7 @@ class MainActivity : Activity() {
     /** Names the current GPS position. Parked only: no keyboard while moving (CLAUDE.md rule 5). */
     private fun saveSpot() {
         if (!speedKnown || kmh >= MOVING_KMH) { speak("Save a place when the car is stopped with a GPS fix."); return }
-        val l = lastLoc?.takeIf { it.provider == LocationManager.GPS_PROVIDER && SystemClock.elapsedRealtime() - fixAt < 30_000 }
+        val l = lastLoc?.takeIf { satFix(it) && SystemClock.elapsedRealtime() - fixAt < 30_000 }
             ?: run { info("Save this spot", "No GPS fix yet. Places are saved from a GPS fix only, so navigation lands in the right place."); return }
         val field = EditText(this).apply {
             hint = "Name, for example office"
@@ -1581,7 +1593,7 @@ class MainActivity : Activity() {
     }
 
     private fun markHazard() {
-        val l = lastLoc?.takeIf { it.provider == LocationManager.GPS_PROVIDER } ?: run { speak("I don't have a GPS fix yet."); return }
+        val l = lastLoc?.takeIf { satFix(it) } ?: run { speak("I don't have a GPS fix yet."); return }
         Logbook.markHazard(this, l.latitude, l.longitude)
         warnedHazards.add(Logbook.hazardNear(this, l.latitude, l.longitude, 1f)) // no warning for the spot just marked
         speak("Hazard marked. I'll warn you here next time.")
@@ -1840,6 +1852,8 @@ class MainActivity : Activity() {
         private const val WEATHER_DRIVING = 15 * 60_000L
         private const val FUSED = "fused" // LocationManager.FUSED_PROVIDER is public from API 31; the provider exists on 30
         @Volatile var speedSources = listOf<String>()
+        /** The player's internet route for Diagnostics: Wi-Fi, Bluetooth, mobile, Ethernet, other or none. */
+        @Volatile var netRoute = "unknown"
 
         /**
          * Speed colour level: 0 under the limit, 1 amber (limit+1 to limit+9), 2 red (limit+10 and up). Rising is

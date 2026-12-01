@@ -88,7 +88,7 @@ echo "     card nonce: $X"
 push '{"chat":{"id":999,"type":"private"},"from":{"id":42},"text":"/start say_SGVsbG8gZnJvbSBhIHN0cmFuZ2Vy"}'
 push "{\"chat\":{\"id\":999,\"type\":\"private\"},\"from\":{\"id\":42},\"text\":\"/start go_${X}_R2FsbGUgRmFjZSBHcmVlbg\"}"
 push "{\"chat\":{\"id\":999,\"type\":\"private\"},\"from\":{\"id\":42},\"text\":\"/start nonsense_${X}\"}"
-wait_poll 13
+wait_poll
 check "forged link without the card's nonce refused" "q \"sys.exit(0 if any(x['p'].get('text','').startswith('That button has expired') for x in c) else 1)\" && ! $A logcat -d -s AquaOne:D | grep -q 'stranger'"
 check "/start go_<nonce>_<b64> asks for a Confirm tap, nothing done yet" "q \"sys.exit(0 if any(x['p'].get('text','').startswith('Send the car to: Galle Face Green?') and 'ok_' in x['p'].get('reply_markup','') for x in c) and not any(x['p'].get('text','').startswith('Sent to the car') for x in c) else 1)\""
 CB=$(q "import json; m=[x for x in c if x['p'].get('text','').startswith('Send the car to')][-1]; print(json.loads(m['p']['reply_markup'])['inline_keyboard'][0][0]['callback_data'])")
