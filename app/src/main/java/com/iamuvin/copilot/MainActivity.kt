@@ -1324,7 +1324,28 @@ class MainActivity : Activity() {
         val j = try { JSONObject(data) } catch (e: Exception) { null }
         val q = (j?.opt("q") as? String).orEmpty().filterNot { it.isISOControl() }.trim().take(200)
         when (j?.optString("a")) {
-            "go" -> if (q.isEmpty()) Telegram.send(this, "Type a place to go to.") else setDestination(q, q)
+            "go" -> when {
+                q.isEmpty() -> Telegram.send(this, "Type a place to go to.")
+                q.startsWith("@") -> exactPlace(q.drop(1))?.let { (at, name) -> setDestination(at, name) }
+                    ?: Telegram.send(this, "Those coordinates don't look right.")
+                places().has(q.lowercase(Locale.UK)) -> setDestination(places().getString(q.lowercase(Locale.UK)), q)
+                else -> setDestination(q, q)
+            }
+            "fuel" -> Telegram.send(this, Logbook.fuel(this, q), "Fuel & Costs")
+            "done" -> Telegram.send(this, Logbook.done(this, q), "Service & Reminders")
+            "lim" -> q.toIntOrNull()?.takeIf { it in listOf(50, 70, 100) }?.let { setLimit(it, spoken = false); Telegram.send(this, "Limit set to $it on the car.") }
+                ?: Telegram.send(this, "The limit can be 50, 70 or 100.")
+            "sp" -> {
+                val parts = q.split(',', limit = 3)
+                val at = exactPlace(parts.take(2).joinToString(",") + " x")?.first
+                val name = parts.getOrNull(2).orEmpty().lowercase(Locale.UK).filter { it.isLetter() || it == ' ' }.trim().replace(Regex(" +"), " ").take(24)
+                if (at == null || name.isEmpty()) Telegram.send(this, "Send a position and a name, for example the gym.")
+                else {
+                    if (name == "home") prefs.edit().putString("home", at).apply() else prefs.edit().putString("places", places().put(name, at).toString()).apply()
+                    val unknown = Ears.unknownWords(name)
+                    Telegram.send(this, "Saved \"$name\" on the car." + if (unknown.isEmpty()) " Say take me to $name." else " Pick it in Navigate: voice doesn't know \"${unknown.first()}\".")
+                }
+            }
             "home" -> {
                 Telegram.send(this, if (prefs.contains("home")) "Starting the route home." else "Home isn't saved on the car yet.")
                 handle("take me home")
@@ -1365,7 +1386,14 @@ class MainActivity : Activity() {
         j.put("g", gpsOk)
         if (pendingDest != null) j.put("d", pendingLabel.take(80))
         CarListener.turn?.let { j.put("nav", it.take(80)) }
-        Logbook.tripStats(this)?.let { (top, over) -> j.put("mx", top).put("ov", over) } // current trip, else the last one
+        Logbook.tripArray(this)?.let { j.put("tr", it) }
+        if (kmh < MOVING_KMH && !Logbook.tripRunning(this)) prefs.getLong("parked_at", 0L).takeIf { it > 0 }?.let { j.put("pt", it / 1000) }
+        val cpk = Logbook.costPerKm(this)
+        val kpl = Logbook.kmPerLitre(this)
+        if (cpk != null || kpl != null) j.put("fu", org.json.JSONArray().put(cpk?.let { (it * 10).roundToInt() } ?: 0).put(kpl?.let { (it * 10).roundToInt() } ?: 0))
+        Logbook.nextReminder(this)?.let { j.put("rm", it.take(40)) }
+        places().keys().asSequence().sorted().take(8).map { it.take(16) }.toList().takeIf { it.isNotEmpty() }?.let { j.put("pl", org.json.JSONArray(it)) }
+        j.put("sl", limit())
         Roads.road?.takeIf { System.currentTimeMillis() - it.at < 300_000 }?.let { r ->
             (r.name ?: r.ref)?.let { j.put("rd", it.take(40)) }
             r.limit?.let { j.put("lm", it) }
@@ -1374,6 +1402,15 @@ class MainActivity : Activity() {
         nonce?.let { j.put("x", it) } // group launches only: proves an action came from a card this car posted
         if (nonce != null) prefs.getString("tg_bot", null)?.takeIf { it.isNotBlank() }?.let { j.put("b", it) } // the app's t.me link
         return Base64.encodeToString(j.toString().toByteArray(), Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
+    }
+
+    /** "6.92710,79.86120 Gym" → ("6.9271,79.8612", "Gym"), only for real coordinates. */
+    private fun exactPlace(s: String): Pair<String, String>? {
+        val m = Regex("^\\s*(-?\\d{1,2}\\.\\d+)\\s*,\\s*(-?\\d{1,3}\\.\\d+)\\s*(.*)$").find(s) ?: return null
+        val la = m.groupValues[1].toDouble()
+        val lo = m.groupValues[2].toDouble()
+        if (la !in -90.0..90.0 || lo !in -180.0..180.0) return null
+        return "$la,$lo" to m.groupValues[3].trim().ifEmpty { "the pinned place" }.take(40)
     }
 
     private fun setDestination(q: String, label: String) {
@@ -1407,8 +1444,9 @@ class MainActivity : Activity() {
     /** startapp allows 512 characters of A-Z a-z 0-9 _ -: drop the longest optional fields until it fits. */
     private fun startSnapshot(): String {
         val x = cardNonce()
-        return listOf(emptySet(), setOf("nav"), setOf("nav", "d"), setOf("nav", "d", "w"), setOf("nav", "d", "w", "n", "c"))
-            .map { snapshot(it, x) }.firstOrNull { it.length <= 512 } ?: snapshot(setOf("nav", "d", "w", "n", "c", "p"), x)
+        val order = listOf("pl", "nav", "d", "rm", "rd", "w", "tr", "n", "c", "fu", "p")
+        return (0..order.size).asSequence().map { snapshot(order.take(it).toSet(), x) }.firstOrNull { it.length <= 512 }
+            ?: snapshot(order.toSet(), x)
     }
 
     // Nonces in the card's snapshot, one a minute, accepted for 30 min. A /start action without a live one is refused,
@@ -1550,8 +1588,10 @@ class MainActivity : Activity() {
         when (a) {
             "where" -> Telegram.send(this, lastLoc?.let { "${if (kmh >= MOVING_KMH) "Driving" else "Parked"}. ${mapLink(it)}" } ?: "No GPS fix yet.")
             "spin", "brief", "status" -> fromApp(JSONObject().put("a", a).toString())
+            // Checked values that move nothing: the card's nonce is enough.
+            "fuel", "done", "lim" -> fromApp(JSONObject().put("a", a).put("q", q).toString())
             // Anyone in HQ can see the card's link, so these wait for Uvin's own tap in the private chat.
-            "home", "go", "say" -> askConfirm(JSONObject().put("a", a).apply { if (a != "home") put("q", q) })
+            "home", "go", "say", "sp" -> askConfirm(JSONObject().put("a", a).apply { if (a != "home") put("q", q) })
             else -> Telegram.send(this, "That action isn't supported.")
         }
     }
@@ -1564,7 +1604,8 @@ class MainActivity : Activity() {
         val q = action.optString("q").filterNot { it.isISOControl() }.trim().take(200)
         val what = when (action.optString("a")) {
             "home" -> "Start the route home?"
-            "go" -> if (q.isEmpty()) { Telegram.send(this, "Type a place to go to."); return } else "Send the car to: $q?"
+            "go" -> if (q.isEmpty()) { Telegram.send(this, "Type a place to go to."); return } else "Send the car to: ${q.removePrefix("@")}?"
+            "sp" -> if (q.isEmpty()) { Telegram.send(this, "Send a position and a name."); return } else "Save this place on the car: ${q.substringAfter(',').substringAfter(',')}?"
             else -> if (q.isEmpty()) { Telegram.send(this, "Type something to say."); return } else "Say in the car: \"$q\"?"
         }
         val abc = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"

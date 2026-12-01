@@ -56,6 +56,16 @@ object Logbook {
         return t.optInt("max") to (t.optDouble("over", 0.0) / 60).roundToInt()
     }
 
+    /** The last finished trip for the Mini App: [km×10, min, top, avg, min over the limit, harsh brakes, harsh accels, end unix s]. */
+    fun tripArray(c: Context): org.json.JSONArray? {
+        val t = p(c).getString("last_trip", null)?.let { JSONObject(it) } ?: return null
+        val secs = t.optLong("secs")
+        val avg = if (secs > 0) (t.optDouble("m") / 1000 / (secs / 3600.0)).roundToInt() else 0
+        return org.json.JSONArray().put((t.optDouble("m") / 100).roundToInt()).put(secs / 60).put(t.optInt("max")).put(avg)
+            .put((t.optDouble("over", 0.0) / 60).roundToInt()).put(t.optDouble("hb", 0.0).toInt()).put(t.optDouble("ha", 0.0).toInt())
+            .put(t.optLong("t1") / 1000)
+    }
+
     fun currentTripLine(c: Context): String? {
         val t = p(c).getString("trip", null)?.let { JSONObject(it) } ?: return null
         val secs = ((t.optLong("t1") - t.optLong("t0")) / 1000).coerceAtLeast(0)
@@ -163,7 +173,7 @@ object Logbook {
     }
 
     /** km per litre from the latest two fills, only when the latest one has litres (full-to-full). */
-    private fun kmPerLitre(c: Context): Double? {
+    fun kmPerLitre(c: Context): Double? {
         val f = arr(c, "fuel")
         if (f.length() < 2) return null
         val last = f.getJSONObject(f.length() - 1)
