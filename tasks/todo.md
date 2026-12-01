@@ -1,0 +1,71 @@
+# todo
+
+Work top to bottom. Each milestone ends with its Verify box.
+
+## Inputs needed from Uvin
+
+- [ ] CarPlay check: any ZLINK / CarbitLink / Phone Link / TLink / AutoKit app on the player?
+- [ ] Colour code from the door pillar plate
+- [ ] Car stage images: 8 Nano Banana angles `car_000.png`…`car_315.png` + `_lights` for 000, 045, 090, 225 (`DESIGN.md` › Car stage). Walk-around video stays the smooth-spin upgrade.
+- [ ] Call sign: keep "Aqua One"?
+- [ ] Voice pack engine: Piper (free, ThinkPad) or ElevenLabs (paid)
+- [ ] OBD and CAN box: decide after the diagnostics results
+
+## M0: Foundation and diagnostics
+
+- [ ] Private repo `uvindev/aqua-one`. Commit these docs.
+- [ ] Gradle project: AGP 8.7.3, Kotlin 2.0.21, Gradle 8.11.1, no dependencies
+- [ ] Bundle fonts (`DESIGN.md` › Type) and `LICENSE-FONTS.txt`
+- [ ] `SystemActivity` with the diagnostics log (`HARDWARE.md` › Diagnostics)
+- [ ] Release keystore `~/.android/aqua-one.jks`, backed up off the Mac
+- [ ] `car.uvin.dev` on the ThinkPad: nginx compose via Coolify + download page (`ARCHITECTURE.md` › Release server)
+- [ ] First install: player browser → car.uvin.dev → Download
+- [ ] ADB over Wi-Fi for development (`README.md`)
+- [ ] Run the in-car test and fill in `HARDWARE.md` › Results
+- [ ] Verify: log photo saved, and headlight, reverse, steering and Bluetooth findings recorded
+
+## M1: First Light
+
+- [ ] HOME launcher + `BootReceiver` + overlay permission
+- [ ] Start-up sequence and spoken pre-flight check
+- [ ] Cockpit layout (`DESIGN.md` › Layout) with a static car cutout and the `CAC 7014` plate chip
+- [ ] GPS speed and heading, glance mode
+- [ ] Night cockpit by time
+- [ ] `CarListener`: Google Maps next turn and media card
+- [ ] Voice: TTS with ducking, `SpeechRecognizer`, M1 grammar, passenger welcome
+- [ ] CarPlay tile and command, apps drawer
+- [ ] First-run setup (name, plate, call sign); `tools/release.sh`; System › Check for update
+- [ ] System: setup actions, local hard reset, factory reset path, footer
+- [ ] Verify: every M1 acceptance check in SPEC, one real drive, cold start under 1.5 s
+
+## M2: Senses and the real car
+
+- [ ] `tools/spin/prepare.sh` → WebP frames in `assets/car/` (8 angles, decision 2026-12-01)
+- [ ] `CarStage` view: 8 angles, swipe with crossfade, start-up spin, lights state
+- [ ] Headlight signal from the M0 result
+- [ ] SQLite `Db`, trip log, landing report
+- [ ] Callouts: speed chime, B on descent, rain, arrival time slip, night check-in
+- [ ] Fuel by voice, km/l, range; reminders
+- [ ] Hazard memory; PIN and valet mode
+- [ ] Sinhala TTS and commands; premium voice pack playback
+- [ ] Verify: a week of daily drives, trips match the odometer within 3%
+
+## M3: Phone link and brain
+
+- [ ] FastAPI service, deployed on the ThinkPad as `aqua.uvin.dev`
+- [ ] Pairing, outbox sync, Telegram bot
+- [ ] Parked spot, send to car, live share, driver report, arrival ping, departure advisor
+- [ ] Ask the car (Claude Haiku + tools), voice notes
+- [ ] CarPlay overlay bubble, expressway mode, Aqua Wrapped, trip replay, eco ghost, range planner
+- [ ] Full hard reset (server + Telegram)
+- [ ] Verify: works with the player offline for a full day, then syncs
+
+## M4: Car data (hardware)
+
+- [ ] Bluetooth OBD → battery doctor, fuel, temperatures, EV mode, 12V, fault codes
+- [ ] Door signal → passenger greeting
+- [ ] Security box, TPMS
+
+## M5: Product
+
+- [ ] 3D car catalogue, licences, payments, three languages, ride-hailing mode, shared hazard map

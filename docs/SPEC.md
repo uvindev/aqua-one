@@ -1,0 +1,124 @@
+# SPEC: Aqua One
+
+Get in, and the car greets you by name, runs a pre-flight check out loud, and shows your own Aqua turning on a dark, quiet stage. While you drive, the screen stays calm and the co-pilot speaks only when something changes.
+
+**Core** means the feature works with no internet.
+
+## M0: Foundation and diagnostics
+
+| Feature | Acceptance |
+|---|---|
+| Gradle project per `CLAUDE.md`, with fonts bundled | `./gradlew assembleDebug` is green and installs over ADB Wi-Fi |
+| Diagnostics log on the System screen (see `HARDWARE.md`) | The in-car test is run and its results are written into `HARDWARE.md` |
+
+## M1: First Light (core)
+
+| # | Feature | Behaviour | Acceptance |
+|---|---|---|---|
+| 1 | Auto-launch | Aqua One is the default Home. A boot receiver starts it if "display over apps" is granted. | Cold boot reaches Aqua One within 3 s of Android home. An ACC off/on cycle returns to Aqua One. |
+| 2 | Start-up sequence | 1. The IAMUVIN mark fades in (2.3 s). 2. The car photo fades up. 3. The voice speaks the greeting and pre-flight check (see Voice). | It runs on boot and on wake after more than 2 min off. It never runs when you come back from another app. |
+| 3 | Cockpit home | Shows the greeting, date, spoken caption, car, plate chip (from setup: `CAC 7014`), clock, weather, speed card, next turn, music, tiles (Navigate · CarPlay · Music · Apps) and the voice bar. | Everything fits 1280×720 with no clipping, and touch targets are at least 44 dp. |
+| 4 | Glance mode | At 10 km/h or more, the date, caption, weather and tiles hide. They return after 5 s stopped. | Tested on a drive. |
+| 5 | Night cockpit | Between 18:15 and 06:15, the car shows lights on, the background goes deeper and text turns amber. | The switch happens at the boundary times. |
+| 6 | Voice commands | Tap the voice bar and speak. The offline grammar is in Voice. | Every command in the M1 grammar works with Wi-Fi off. |
+| 7 | Passenger welcome | "This is Nimal" or "Say hello to Nimal" gets a spoken welcome. The name is not stored. | The name is gone after a restart. |
+| 8 | CarPlay | The phone-link app (ZLINK, CarbitLink and so on) is found by label. It gets a tile and a voice command. If there's none, the tile is hidden. | Tested on the player. |
+| 9 | Apps drawer | A grid of every launchable app. | It opens in under 500 ms. |
+| 10 | System screen | Long-press the clock. It holds setup actions, diagnostics, hard reset, factory reset and the footer. | — |
+| 12 | Self-update | System › Check for update installs the newer APK from `car.uvin.dev` (see `ARCHITECTURE.md`). | A 0.1.0 → 0.1.1 update installs on the player with no ADB. |
+| 13 | First-run setup | Asks for the driver name, plate and call sign, and stores them in prefs. Nothing personal is built into the APK. | A fresh install asks. A hard reset asks again. |
+| 11 | Hard reset (local) | Hold, then confirm. It calls `ActivityManager.clearApplicationUserData()`. | Afterwards, the app starts as on first install. |
+
+## M2: Senses and the real car
+
+| # | Feature | Behaviour |
+|---|---|---|
+| 1 | Real car stage | Your own Aqua with plate CAC 7014: 8 studio angles at 45° from Nano Banana, swipe snaps between them with a crossfade (see `DESIGN.md`). It spins once at start-up. Say "show me the car" to spin it. A 72-frame walk-around spin is the later upgrade. |
+| 2 | Lights state | `_lights` frames for views 1, 2, 3 and 6. Shown when the headlights are on (by time until the M0 signal is known). |
+| 3 | Headlight signal | Uses the source found in M0. It drives the lights state and the night cockpit. The time rule becomes the fallback. |
+| 4 | Steering voice button | A steering key, if one reaches the app, starts listening. |
+| 5 | Trip log | SQLite. A trip starts at the first speed above 5 km/h after power-on. It ends at power-off or after 10 min stopped. A point is saved every 5 s. |
+| 6 | Landing report | Spoken at the end of a trip: "Welcome to Kandy. 116 km, 2 hours 41. Fuel about Rs 2,900. Parked spot saved." |
+| 7 | Callouts | Speed limit chime. Long descent → "Select B". Rain where you are. Arrival time slipped (read from the Google Maps notification). Night drive check-in every 15 min after 23:00. |
+| 8 | Fuel and money | Log fuel by voice: "Fuel, 5000 rupees". Real km/l from GPS distance, cost per km, estimated km left. |
+| 9 | Reminders | Revenue licence, insurance, emission test, and service by km. Spoken in the pre-flight check when due within 14 days or 500 km. |
+| 10 | Hazard memory | Say "mark hazard" or press and hold the car. You get a warning 300 m before the spot next time. |
+| 11 | Valet mode and PIN | A 4-digit PIN protects System. Valet mode hides history and home and locks System. |
+| 12 | Sinhala | Sinhala TTS voice and Sinhala commands (needs internet for recognition). |
+| 13 | Premium voice pack | Fixed lines pre-rendered with a neural voice and played offline (see Voice). |
+
+## M3: Phone link and brain (needs the ThinkPad server)
+
+| # | Feature | Behaviour |
+|---|---|---|
+| 1 | Pairing and sync | One-time code to pair the player and the server. The outbox flushes every 60 s when the player is online. |
+| 2 | Parked spot | The server marks the car parked when updates stop and sends a Telegram message with a map link. This works at home and at work too. |
+| 3 | Send to car | Share a place to the bot. At the next start, the screen asks "Go to X?" |
+| 4 | Live share | A link family can open in a browser to see the car's location and ETA. Expires after the trip. |
+| 5 | Driver report | When someone else drives, Telegram gets the route, top speed and harsh braking. |
+| 6 | Arrival ping and departure advisor | "Uvin is 5 min away." In the morning: "Leave by 7:50 to reach the office by 8:30." |
+| 7 | Ask the car | Free questions in English or Sinhala, answered by Claude with tools over the trip log, fuel, reminders, weather and traffic. |
+| 8 | Voice notes | "Note: call Kevin about the invoice." It's transcribed and sent to Telegram. |
+| 9 | CarPlay overlay | A floating co-pilot bubble over CarPlay showing speed and callouts. |
+| 10 | Expressway mode | Detects entry and exit, counts down to your exit, shows the toll. |
+| 11 | Aqua Wrapped | A monthly summary card with km, places, most-driven road, fuel cost and smoothest drive. |
+| 12 | Trip replay and eco ghost | Replay any trip on the map. Race your smoothest run on the same route. |
+| 13 | Range planner | On long trips, names the last fuel station on the route before the tank runs low. |
+| 14 | Hard reset (full) | Local wipe, then the server deletes the car's data and the Telegram link is removed. |
+
+## M4: Car data (needs add-on hardware, see `HARDWARE.md`)
+
+| # | Feature | Needs |
+|---|---|---|
+| 1 | Hybrid battery doctor: weekly block-voltage test, trend, early warning | Bluetooth OBD |
+| 2 | Exact fuel litres, engine and inverter temperatures, EV mode, 12V watchdog | Bluetooth OBD |
+| 3 | Fault codes read and explained in plain English or Sinhala, never cleared | Bluetooth OBD |
+| 4 | Passenger door opens → "Good morning, welcome aboard" | CAN box or OBD door data |
+| 5 | Theft alerts, live tracking, phone control while parked | ESP32 + 4G + GPS box |
+| 6 | Tyre pressures on the car stage | Bluetooth TPMS |
+
+## M5: Product
+
+- A car catalogue: one 3D model per car type, recoloured, with the customer's plate, rendered in 360°.
+- Licence keys, payment, and activation per player.
+- Sinhala, Tamil and English UI.
+- PickMe/Uber mode: daily km, fuel cost, profit after fuel.
+- A shared hazard map built from every user's marks.
+- A commercial weather licence (Open-Meteo paid tier).
+
+## Voice
+
+**Persona.** The call sign is Aqua One, and the owner can rename it. The voice is calm and British English, with a pilot's brevity: two short sentences at most while moving. It ducks the music and never talks over Google Maps. If a Maps notification changed in the last 3 s, it waits.
+
+**Start-up pre-flight check.** Each line is spoken only when it has content.
+
+> Good {morning|afternoon|evening}, {name}. It's {7:41 AM}, {Tuesday}.
+> Outside it's {29} degrees and {cloudy}. {Rain is likely in the next few hours.}
+> {Revenue licence is due in 9 days.} {About 210 km of range.}
+> All systems go. Cleared for departure.
+
+**M1 command grammar.** Offline. Match on the lowercase text.
+
+| Says | Does |
+|---|---|
+| "save this as home" | Saves the GPS position as home |
+| "take me home" | Starts Google Maps navigation home |
+| "navigate to / take me to / go to X" | Starts navigation to X |
+| "open CarPlay" / "phone link" | Launches the phone-link app |
+| "play" · "pause" · "next" · "previous" | Media keys |
+| "what time is it" · "how fast" · "weather" | Speaks the answer |
+| "this is X" · "my name is X" · "say hello to X" | Passenger welcome |
+| "status" · "good morning" | Repeats the pre-flight check |
+| "who are you" | "I'm Aqua One, your co-pilot. Designed by IAMUVIN." |
+| "open settings" | Opens System |
+| anything else | Lists what it can do (M1). From M3, it goes to Ask the car. |
+
+**Engines.**
+- **Text to speech:** Speech Services by Google, with an offline en-GB voice. It also has a Sinhala voice.
+- **Speech recognition:** Android `SpeechRecognizer` (Google), with English offline recognition downloaded. Sinhala and Tamil need internet.
+- **Wake word:** none in M1. Picovoice's free tier keys stopped working on 30 June 2026. Use push-to-talk or the steering key. Evaluate an open-source wake word in M3. [UNVERIFIED: whether the RK3326 has enough CPU headroom]
+- **Premium voice pack (M2):**
+  - The server renders the fixed lines (greetings, callouts, landing phrases) to OGG.
+  - The player plays the clip when it has one. Otherwise it falls back to Android TTS.
+  - Numbers and names always use TTS.
+  - Engine: Piper on the ThinkPad (free) or ElevenLabs (paid, best quality). **Open decision.**
