@@ -6,7 +6,7 @@ Designed and built by IAMUVIN · iamuvin.com
 
 ## Status
 
-The spec is complete and there's no code yet. Start at `tasks/todo.md`, milestone M0.
+M0 and M1 code builds and runs on the emulator; nothing is verified on the player yet. See `tasks/todo.md` › Progress.
 
 ## Docs
 
@@ -35,7 +35,7 @@ VS Code only edits the code. Gradle and the Android SDK do the build.
 ```bash
 # once per machine: point Gradle at a JDK and the Android SDK
 export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"   # any JDK 17+ works
-echo "sdk.dir=$HOME/Library/Android/sdk" > local.properties
+echo "sdk.dir=$HOME/Library/Android/sdk" > local.properties   # this Mac: ~/.cache/byd-toolchain/android-sdk
 
 ./gradlew assembleDebug
 ```
