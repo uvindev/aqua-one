@@ -388,7 +388,11 @@ class MainActivity : Activity() {
         val p = prefs.getString("plate", "").orEmpty()
         plate.text = p
         plate.visibility = if (p.isBlank()) View.INVISIBLE else View.VISIBLE
-        hint.text = if (listening) "Listening…" else "Tap to talk to ${callSign(this)}"
+        hint.text = when {
+            listening -> "Listening…"
+            !SpeechRecognizer.isRecognitionAvailable(this) -> "Install Google voice"
+            else -> "Tap to talk to ${callSign(this)}"
+        }
         refreshGreeting()
     }
 
@@ -575,8 +579,8 @@ class MainActivity : Activity() {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 2)
             return
         }
-        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            speak("Speech recognition isn't available on this player yet.")
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) { // no RecognitionService: the voice bar reads "Install Google voice"
+            if (!destination) installVoice() // a tap, never the automatic listen after the briefing
             return
         }
         tts.stop()
@@ -702,6 +706,13 @@ class MainActivity : Activity() {
         if (c == null) speak("I can't find a phone link app on this player.")
         else start(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setComponent(c)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    /** The Google app carries the speech recognition service. Opens its Play listing when stopped. */
+    private fun installVoice() {
+        if (kmh >= MOVING_KMH) { speak("Install Google voice when the car is stopped."); return }
+        if (!start(Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$GOOGLE_APP"))))
+            start(Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=$GOOGLE_APP")))
     }
 
     private fun openApps() = startActivity(Intent(this, AppsActivity::class.java))
@@ -1203,6 +1214,7 @@ class MainActivity : Activity() {
         const val MAPS = "com.google.android.apps.maps"
         const val MOVING_KMH = 5f
         const val GOOGLE_TTS = "com.google.android.tts"
+        const val GOOGLE_APP = "com.google.android.googlequicksearchbox"
         /** The player's headlight (ILL) signal, found in the in-car diagnostics run: 1 on, 0 off. */
         const val LIGHTS_KEY = "carletter_night_mode"
         private const val MINI_APP = "https://uvindev.github.io/aqua-one/app/#s="
