@@ -1760,7 +1760,7 @@ class MainActivity : Activity() {
         private val CARPLAY = ComponentName("com.imotor.phoneconnect", "com.imotor.phoneconnect.Carplay")
         /** The player's headlight (ILL) signal, found in the in-car diagnostics run: 1 on, 0 off. */
         const val LIGHTS_KEY = "carletter_night_mode"
-        private const val MINI_APP = "https://uvindev.github.io/aqua-one/app/#s="
+        private const val MINI_APP = "https://uvindev.github.io/aqua-one/app/?v=" + BuildConfig.VERSION_NAME + "#s=" // version: Telegram reloads the page after an update
         private const val ASK = "ask"
         private val NAV = Regex("^(?:navigate to|take me to|go to) (.+)")
         private val NOT_NOW = setOf("no", "nowhere", "not now", "no thanks", "no thank you", "nothing", "cancel", "not yet")
