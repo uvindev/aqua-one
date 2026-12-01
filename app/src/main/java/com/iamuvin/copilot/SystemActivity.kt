@@ -312,13 +312,15 @@ class SystemActivity : Activity() {
 
     private fun action(s: String, color: Int = R.color.text, onClick: () -> Unit) = TextView(this).apply {
         text = s
-        textSize = 15f
+        textSize = 18f
         typeface = resources.getFont(R.font.schibsted_500)
         setTextColor(getColor(color))
         gravity = Gravity.CENTER_VERTICAL
-        minHeight = dp(52)
-        setPadding(dp(18), 0, dp(18), 0)
+        minHeight = dp(64)
+        setPadding(dp(20), 0, dp(16), 0)
         setBackgroundResource(R.drawable.bg_tile)
+        // iOS Settings row: glass, a quiet chevron at the end
+        setCompoundDrawablesRelativeWithIntrinsicBounds(null, null, getDrawable(R.drawable.ic_chevron)?.mutate()?.apply { setTint(getColor(R.color.text3)) }, null)
         layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) }
         setOnClickListener { onClick() }
     }

@@ -32,7 +32,8 @@ class Bubble(private val c: Context, private val onTap: () -> Unit, private val 
     private val speed = TextView(c).apply {
         typeface = c.resources.getFont(R.font.schibsted_500)
         fontFeatureSettings = "tnum"
-        textSize = 22f
+        textSize = 26f
+        letterSpacing = -0.02f
         setTextColor(c.getColor(R.color.text))
         text = "0"
     }
@@ -53,9 +54,9 @@ class Bubble(private val c: Context, private val onTap: () -> Unit, private val 
     private val root = LinearLayout(c).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        background = c.getDrawable(R.drawable.bg_voice)
-        minimumHeight = (56 * d).toInt() // a touch target, not just a label
-        val p = (18 * d).toInt()
+        background = c.getDrawable(R.drawable.bg_island) // Dynamic Island-style capsule
+        minimumHeight = (60 * d).toInt() // a touch target, not just a label
+        val p = (22 * d).toInt()
         setPadding(p, 0, p, 0)
         addView(dot, LinearLayout.LayoutParams((12 * d).toInt(), (12 * d).toInt()))
         addView(speed, LinearLayout.LayoutParams(-2, -2).apply { marginStart = (12 * d).toInt() })

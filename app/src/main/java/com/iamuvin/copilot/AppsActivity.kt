@@ -27,16 +27,28 @@ class AppsActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val d = resources.displayMetrics.density
+        // iPhone home-screen feel: a large serif title, big rounded icons, generous spacing.
         val grid = GridView(this).apply {
             numColumns = GridView.AUTO_FIT
-            columnWidth = (128 * d).toInt()
+            columnWidth = (148 * d).toInt()
             stretchMode = GridView.STRETCH_COLUMN_WIDTH
-            verticalSpacing = (16 * d).toInt()
+            verticalSpacing = (20 * d).toInt()
             val p = (24 * d).toInt()
-            setPadding(p, p, p, p)
+            setPadding(p, 0, p, p)
             clipToPadding = false
+            selector = getDrawable(android.R.color.transparent)
         }
-        setContentView(grid)
+        setContentView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(TextView(context).apply {
+                text = "Apps"
+                textSize = 44f
+                typeface = resources.getFont(R.font.instrument_serif)
+                setTextColor(getColor(R.color.text))
+                setPadding((32 * d).toInt(), (20 * d).toInt(), 0, (12 * d).toInt())
+            })
+            addView(grid, LinearLayout.LayoutParams(-1, 0, 1f))
+        })
         Thread {
             val pm = packageManager
             val apps = MainActivity.launchables(pm)
@@ -62,11 +74,17 @@ class AppsActivity : Activity() {
             val cell = convert as? LinearLayout ?: LinearLayout(this@AppsActivity).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER_HORIZONTAL
-                minimumHeight = (96 * d).toInt()
+                minimumHeight = (128 * d).toInt()
                 setPadding(0, (8 * d).toInt(), 0, (8 * d).toInt())
-                addView(ImageView(context), LinearLayout.LayoutParams((56 * d).toInt(), (56 * d).toInt()))
+                addView(ImageView(context).apply {
+                    // Squircle-ish mask, like iOS icons; vendor icons vary, so they all get the same shape.
+                    background = getDrawable(R.drawable.bg_icon)
+                    clipToOutline = true
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                }, LinearLayout.LayoutParams((76 * d).toInt(), (76 * d).toInt()))
                 addView(TextView(context).apply {
-                    textSize = 14f
+                    textSize = 17f
+                    setTextColor(getColor(R.color.text))
                     gravity = Gravity.CENTER
                     maxLines = 1
                     ellipsize = TextUtils.TruncateAt.END
