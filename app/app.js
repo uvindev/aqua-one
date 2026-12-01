@@ -336,6 +336,7 @@ function render(s, ro) {
   // Keyboard launch: sendData. Any other launch inside Telegram (the HQ card): actions go via the private chat.
   trips(tripOk(s.tr));
   fuel(s);
+  places(s);
 
   // A cached snapshot is read-only: no action controls at all.
   document.body.classList.toggle('ro', !!ro);
@@ -622,6 +623,37 @@ $('fuel-f').addEventListener('submit', e => {
   if (l && !(/^\d{1,3}(\.\d{1,2})?$/.test(l) && +l > 0)) return toast('Litres: a number such as 12.3, or leave it empty.');
   send('fuel', l ? `${+a} ${+l}` : String(+a));
   e.target.reset();
+});
+
+// ---------- Saved places ----------
+// pl: names only, never coordinates. Go sends the name; the car matches its saved place.
+function places(s) {
+  const pl = (Array.isArray(s.pl) ? s.pl : []).slice(0, 8).map(x => str(x, 16)).filter(Boolean);
+  $('pl-list').replaceChildren(...pl.map(n => {
+    const el = document.createElement('li'), t = document.createElement('span'), b = document.createElement('button');
+    t.textContent = n; b.type = 'button'; b.className = 'button act'; b.textContent = 'Go';
+    b.setAttribute('aria-label', 'Go to ' + n);
+    b.addEventListener('click', () => send('go', n));
+    el.append(t, b); return el;
+  }));
+  $('pl-card').hidden = !pl.length; $('pl-none').hidden = !!pl.length;
+}
+// Two taps: the first fixes the phone's position and shows it, the second sends it (a tap, so openTelegramLink has its gesture).
+let spQ = '';
+const spReset = () => { spQ = ''; $('sp-at').hidden = true; $('sp-b').textContent = 'Use my location'; };
+$('sp-n').addEventListener('input', spReset);
+$('sp-f').addEventListener('submit', e => {
+  e.preventDefault();
+  if (spQ) { send('sp', spQ); e.target.reset(); return spReset(); }
+  const n = $('sp-n').value.trim().replace(/\s+/g, ' ');
+  if (!/^[\p{L}\p{M}\p{N} ]{1,16}$/u.test(n)) return toast('Name: up to 16 letters, digits or spaces.');
+  put($('sp-at'), 'Finding you…'); $('sp-at').hidden = false;
+  locate(me => {
+    if (!me || !Number.isFinite(me.lat) || !Number.isFinite(me.lng)) { spReset(); return toast('No location. Allow it for Telegram, then try again.'); }
+    spQ = `${me.lat.toFixed(5)},${me.lng.toFixed(5)},${n}`;
+    put($('sp-at'), `${me.lat.toFixed(5)}, ${me.lng.toFixed(5)}` + (num(me.acc) ? ` · within ${Math.round(me.acc)} m` : ''));
+    $('sp-b').textContent = `Save “${n}” on the car`;
+  });
 });
 
 // ---------- Home screen ----------
