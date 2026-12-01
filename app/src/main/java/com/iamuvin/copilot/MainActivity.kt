@@ -116,9 +116,7 @@ class MainActivity : Activity() {
     private var resumed = false
 
     private var gpsOn = false
-    private val bubble by lazy { Bubble(applicationContext, onTap = { listen() }, onOpen = {
-        startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
-    }) }
+    private val bubble: Bubble get() = pill(this)
     private var lastLoc: Location? = null
     private var fixAt = 0L
     private var heading = ""
@@ -145,6 +143,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+        current = java.lang.ref.WeakReference(this)
         signature()
         recordCrashes()
         prefs = prefs(this)
@@ -255,20 +254,23 @@ class MainActivity : Activity() {
 
     // The co-pilot pill shows whenever no Aqua One screen is visible (CarPlay, Maps, any app); see tick.
     private var visible = false
-    override fun onStart() { super.onStart(); visible = true; mapView?.onStart() }
-    override fun onStop() { visible = false; mapView?.onStop(); super.onStop() }
+    override fun onStart() { super.onStart(); visible = true; ownScreens++; mapView?.onStart() }
+    override fun onStop() { visible = false; ownScreens--; mapView?.onStop(); super.onStop() }
     override fun onPause() { resumed = false; mapView?.onPause(); super.onPause() }
     override fun onLowMemory() { super.onLowMemory(); mapView?.onLowMemory() }
     override fun onSaveInstanceState(out: Bundle) { super.onSaveInstanceState(out); mapView?.onSaveInstanceState(out) }
 
     override fun onDestroy() {
         mapView?.onDestroy()
-        bubble.hide()
+        if (current?.get() === this) { // a newer cockpit owns the shared pill and hooks otherwise
+            current = null
+            bubble.hide()
+            CarListener.onChange = null
+            Telegram.snapshotUrl = { null }
+        }
         ui.removeCallbacksAndMessages(null)
         unregisterReceiver(power)
         contentResolver.unregisterContentObserver(lightsWatch)
-        CarListener.onChange = null
-        Telegram.snapshotUrl = { null }
         media?.unregisterCallback(mediaCallback)
         getSystemService(LocationManager::class.java).run { if (gpsOn) removeUpdates(gps); removeUpdates(net) }
         recognizer?.destroy()
@@ -381,7 +383,7 @@ class MainActivity : Activity() {
             val home = if (mapView != null && prefs.contains("home")) View.VISIBLE else View.GONE
             if (mapHome.visibility != home) mapHome.visibility = home
             snapUrl = MINI_APP + snapshot()
-            if (!visible && ownScreens == 0) { bubble.setSpeed(kmh); bubble.show() } else bubble.hide()
+            if (ownScreens == 0) { bubble.setSpeed(kmh); bubble.show() } else bubble.hide() // any Aqua One screen hides it
             if (kmh < MOVING_KMH) {
                 if (stoppedSince == 0L) stoppedSince = SystemClock.elapsedRealtime()
                 else if (Logbook.tripRunning(this@MainActivity) && SystemClock.elapsedRealtime() - stoppedSince >= 10 * 60_000) endTrip()
@@ -1314,7 +1316,7 @@ class MainActivity : Activity() {
 
         /** Current GPS speed, shared with System for the no-keyboard-while-moving rule. */
         @Volatile var kmh = 0f
-        /** Aqua One's own System and Apps screens currently started; the pill stays hidden over them. */
+        /** Aqua One's own screens (cockpit, System, Apps) currently started; the pill stays hidden over them. */
         @Volatile var ownScreens = 0
         private var crashHook = false
         private var started = false
