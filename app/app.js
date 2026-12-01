@@ -42,21 +42,23 @@ function startParam() {
 }
 const inTelegram = () => { try { return !!tg && !!tg.platform && tg.platform !== 'unknown'; } catch { return false; } };
 
+let fromHash = false; // #s= is set only by the bot's own keyboard and menu buttons; startapp links can be forged by anyone
 function snapshot() {
   try {
     const m = /(?:^#|[&?])s=([A-Za-z0-9_-]+)/.exec(location.hash);
+    fromHash = !!m;
     const b = m ? m[1] : startParam();
     if (!b) return null;
     const b64 = b.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - b.length % 4) % 4);
     return valid(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(atob(b64), c => c.charCodeAt(0)))));
   } catch { return null; }
 }
-// A snapshot is also invalid when t is more than 5 min in the future or more than 7 days old: a crafted
+// A snapshot is also invalid when t is more than 2 min in the future (the skew when() allows) or more than 7 days old: a crafted
 // link with a far-future t would otherwise sit in the cache for good. No t at all: shown, never cached.
 const valid = o => {
   if (!o || typeof o !== 'object' || Array.isArray(o) || o.v !== 1) return null;
   const t = o.t, n = Date.now() / 1000;
-  return t === undefined || (typeof t === 'number' && t <= n + 300 && t >= n - 7 * 86400) ? o : null;
+  return t === undefined || (typeof t === 'number' && t <= n + 120 && t >= n - 7 * 86400) ? o : null;
 };
 const parse = j => { try { return JSON.parse(j); } catch { return null; } };
 
@@ -73,9 +75,9 @@ function devGet(k, cb) {
 function devSet(k, v) { local(k, v); run('9.0', t => t.DeviceStorage.setItem(k, v)); }
 const KEEP = 'v t c n p s k h la lo w tk td g d nav pt tr fu rm pl sl rd lm'.split(' ');
 function saveSnap(o) {
-  // Only launches inside Telegram (initData present), never a plain-browser #s= link. Needs a valid t.
+  // Only #s= snapshots (the bot's own buttons), never start_param, and only inside Telegram (initData present). Needs a valid t.
   let id = ''; try { id = tg.initData; } catch { /* no Telegram */ }
-  if (!id || typeof o.t !== 'number') return;
+  if (!fromHash || !id || typeof o.t !== 'number') return;
   const c = {};
   for (const k of KEEP) if (k in o) c[k] = o[k];
   // Replace only with a strictly newer t: keyboard-button snapshots can be older than the menu's.
