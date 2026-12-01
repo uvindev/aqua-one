@@ -54,7 +54,23 @@ Done when:
 - [ ] Voice pack engine: Piper (free, ThinkPad) or ElevenLabs (paid)
 - [ ] OBD and CAN box: decide after the diagnostics results
 
-## M0: Foundation and diagnostics
+## Now: Aqua One HQ (Telegram group with topics), 2026-12-01
+
+Goal: wire the car to @AquaOneHQ_bot and the "Aqua One HQ" forum group. Private chat stays as it is. No push until Uvin says so.
+
+- [ ] First-run setup takes the bot token (optional field, never committed)
+- [ ] `/link` in a topic: store chat_id + message_thread_id per topic name (from `reply_to_message.forum_topic_created.name`); only Uvin's user id (from the private link)
+- [ ] Outbox routes by topic; falls back to the private chat when a topic isn't linked
+- [ ] Launcher: car posts and pins a dashboard card (fuel estimate, parked spot, last trip, next reminder) with an inline URL button `t.me/AquaOneHQ_bot?startapp=<snapshot ≤512 chars>`; edits at most once a minute
+- [ ] Group actions: `/start <action>` in the private chat (home, spin, brief, status, where, go_/say_ + base64url) through the existing checks
+- [ ] Parked: live location while driving (sendLocation live_period → editMessageLiveLocation), stop at park, final pin
+- [ ] Routing: landing report → Trips; night start, speeding, hazard → Alerts; `/fuel 5000 [litres]` in Fuel & Costs; `/remind`, `/done oil` in Service & Reminders; version, update, error → System
+- [ ] Voice Notes: text posted there is spoken at the next start
+- [ ] System: `/wipe` → car shows a code → `/wipe <code>` within 2 min erases the app
+- [ ] Mini App (gh-pages, local commit only): read `start_param`; outside keyboard launch, actions via `openTelegramLink(...?start=...)`
+- [ ] Checks: `bash .claude/verify.sh` green; emulator + `tools/qa/fake_telegram.py` prove linking, routing, card edits throttle, live location start/stop, `/fuel`, `/done`, voice notes, `/wipe` two-step, and that other users are ignored; evaluator pass on the Telegram changes
+
+
 
 - [ ] Private repo `uvindev/aqua-one`. Commit these docs.
 - [ ] Gradle project: AGP 8.7.3, Kotlin 2.0.21, Gradle 8.11.1, no dependencies
