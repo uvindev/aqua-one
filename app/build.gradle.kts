@@ -11,8 +11,8 @@ android {
         applicationId = "com.iamuvin.copilot"
         minSdk = 26
         targetSdk = 34
-        versionCode = 7
-        versionName = "0.5.0"
+        versionCode = 8
+        versionName = "0.6.0"
         // Maps key lives outside the repo (~/.gradle/gradle.properties MAPS_API_KEY). Missing: builds anyway, map hidden.
         val mapsKey = providers.gradleProperty("MAPS_API_KEY").orNull.orEmpty()
         manifestPlaceholders["MAPS_API_KEY"] = mapsKey
