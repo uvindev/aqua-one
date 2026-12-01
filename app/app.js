@@ -335,6 +335,7 @@ function render(s, ro) {
   // 6 Actions: keyboard launch only, read-only otherwise
   // Keyboard launch: sendData. Any other launch inside Telegram (the HQ card): actions go via the private chat.
   trips(tripOk(s.tr));
+  fuel(s);
 
   // A cached snapshot is read-only: no action controls at all.
   document.body.classList.toggle('ro', !!ro);
@@ -598,6 +599,30 @@ function hist(list) {
     el.append(a, b); return el;
   }));
 }
+
+// ---------- Fuel & reminders ----------
+// fu: [rupees per km ×10, km per litre ×10], 0 = unknown. rm: free text such as "Oil in 420 km".
+let rmKey = '';
+function fuel(s) {
+  const f = Array.isArray(s.fu) ? s.fu : [], rs = upTo(f[0], 1e5), kml = upTo(f[1], 1e4);
+  put($('fu-rs'), rs ? `Rs ${(rs / 10).toFixed(1)}/km` : '—');
+  put($('fu-kml'), kml ? `${(kml / 10).toFixed(1)} km/l` : '—');
+  $('fu-none').hidden = !!(rs || kml);
+  const rm = str(s.rm, 40);
+  // The reminder's key for `done` is taken from the first word ("Oil in 420 km" -> oil): a guess, see the report.
+  rmKey = ((/^\p{L}+/u.exec(rm) || [''])[0]).toLowerCase().slice(0, 16);
+  put($('rm-t'), rm); $('rm-card').hidden = !rm;
+  $('rm-done').textContent = `Mark ${rmKey} done`; $('rm-done').hidden = !rmKey;
+}
+$('rm-done').addEventListener('click', () => { if (rmKey) send('done', rmKey); });
+$('fuel-f').addEventListener('submit', e => {
+  e.preventDefault();
+  const a = $('fu-a').value.trim(), l = $('fu-l').value.trim();
+  if (!/^\d{1,7}$/.test(a) || +a < 1) return toast('Enter the amount paid in rupees, digits only.');
+  if (l && !(/^\d{1,3}(\.\d{1,2})?$/.test(l) && +l > 0)) return toast('Litres: a number such as 12.3, or leave it empty.');
+  send('fuel', l ? `${+a} ${+l}` : String(+a));
+  e.target.reset();
+});
 
 // ---------- Home screen ----------
 // The home-screen icon opens the Main Mini App with no snapshot: the cache below answers it.

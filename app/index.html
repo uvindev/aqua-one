@@ -150,6 +150,30 @@
     </div>
   </section>
 
+  <section class="view" id="v-fuel" aria-labelledby="fuel-h" hidden>
+    <h2 class="serif" id="fuel-h">Fuel &amp; service</h2>
+    <section class="card" aria-label="Running costs">
+      <dl class="tgrid">
+        <div><dt>Cost</dt><dd id="fu-rs">—</dd></div>
+        <div><dt>Economy</dt><dd id="fu-kml">—</dd></div>
+      </dl>
+      <p class="sub" id="fu-none">No fuel data yet. Log a fill below, or send /fuel in the chat.</p>
+    </section>
+    <section class="card" id="rm-card" aria-labelledby="rm-h" hidden>
+      <h3 class="label" id="rm-h">Next service</h3>
+      <p class="big" id="rm-t"></p>
+      <button type="button" class="button act" id="rm-done" hidden>Mark done</button>
+    </section>
+    <form class="card form act" id="fuel-f" novalidate>
+      <h3 class="label">Log a fill</h3>
+      <div class="pair">
+        <label><span class="sub">Paid, rupees</span><input id="fu-a" inputmode="numeric" maxlength="7" placeholder="5000" autocomplete="off"></label>
+        <label><span class="sub">Litres, optional</span><input id="fu-l" inputmode="decimal" maxlength="6" placeholder="12.3" autocomplete="off"></label>
+      </div>
+      <button type="submit" class="button primary">Log fill</button>
+    </form>
+  </section>
+
   <footer>Designed and built by IAMUVIN · <a href="https://iamuvin.com" target="_blank" rel="noopener">iamuvin.com</a></footer>
 </main>
 
@@ -157,6 +181,7 @@
   <button type="button" data-v="car" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 15v-3l2-5h14l2 5v3M3 15h18v3h-3v-2H6v2H3zM7 12h10"/></svg>Car</button>
   <button type="button" data-v="find"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 6l3 9-3-2-3 2z"/></svg>Find</button>
   <button type="button" data-v="trips"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18l5-6 4 3 5-8 4 5"/></svg>Trips</button>
+  <button type="button" data-v="fuel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V5a1 1 0 011-1h7a1 1 0 011 1v15M4 20h11M5 10h9M14 8l3 2v7a1.5 1.5 0 003 0V9l-3-3"/></svg>Fuel</button>
 </nav>
 <p class="toast" id="toast" role="status" hidden></p>
 </body>

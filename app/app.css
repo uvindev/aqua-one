@@ -163,6 +163,18 @@ h1 { font: 400 44px/1.02 "Instrument Serif", serif; letter-spacing: -.015em; ove
 .hlist b { color: var(--text); font-weight: 500; }
 h3 { margin: 0; }
 
+/* Forms */
+.form { display: grid; gap: 12px; }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.form label { display: grid; gap: 6px; }
+.form input {
+  min-height: 52px; padding: 0 14px; border-radius: 16px; border: 1px solid transparent; width: 100%; min-width: 0;
+  background: rgba(11, 12, 14, .55); box-shadow: var(--rim); color: var(--text); font: 500 18px "Schibsted Grotesk", system-ui, sans-serif;
+}
+.form input::placeholder { color: var(--mark); }
+.form input:focus { outline: none; border-color: var(--champagne); }
+.big { font-size: 20px; font-weight: 500; letter-spacing: -.01em; overflow-wrap: anywhere; }
+
 /* Read-only (cached snapshot, or no way to send): no action controls. */
 .ro .act { display: none !important; }
 
