@@ -15,7 +15,7 @@ The player never needs the server. The server adds phone features when the playe
 
 | File | Job |
 |---|---|
-| `MainActivity` | HOME activity, `singleTask`, landscape. Runs the start-up sequence, the cockpit, GPS at 1 Hz (network position as a fallback), glance, night from the headlight key, the map, TTS, `SpeechRecognizer`, the command grammar and media keys. |
+| `MainActivity` | HOME activity, `singleTask`, landscape. Runs the start-up sequence, the cockpit, GPS at 1 Hz (network position as a fallback), glance, night from the headlight key, TTS, `SpeechRecognizer`, the command grammar and media keys. |
 | `CarStage` (M2) | Custom `View` drawing the spin frames, with swipe, inertia and the lights state. |
 | `CarListener` | `NotificationListenerService`. Reads the ongoing Google Maps notification (`android.title` / `android.text`) for the next turn and arrival time, and gives access to `MediaSessionManager` sessions. |
 | `SystemActivity` | Setup actions, diagnostics log, PIN, hard reset. |
@@ -23,15 +23,11 @@ The player never needs the server. The server adds phone features when the playe
 | `BootReceiver` | `BOOT_COMPLETED` → start `MainActivity` if `Settings.canDrawOverlays` is granted. Android 10+ blocks background activity starts unless the app has that permission. |
 | `Db` (M2) | One `SQLiteOpenHelper`. |
 
-## Map (0.6.0)
+## Map (removed in 0.7.0)
 
-- **Library:** `com.google.android.gms:play-services-maps`, the only dependency (reason in `tasks/lessons.md`). It brings AndroidX (fragment, collection) and play-services-base, so `gradle.properties` sets `android.useAndroidX=true`. Aqua One's own code still uses no AndroidX.
-- **Cost:** Maps SDK for Android dynamic maps without a map ID [UNVERIFIED: Uvin's reading of Google's pricing that they are free and unlimited on mobile]. No map ID is used; the style is local JSON (`res/raw/map_style.json`, Graphite & Champagne).
-- **View:** a `MapView` beside the car stage, built 3 s after start (after the start-up animation) so it never touches cold start. The lifecycle calls it missed are replayed (`onCreate`, then `onStart`/`onResume` if the activity is already there), and every later call is forwarded, including `onLowMemory` and `onSaveInstanceState`.
-- **Behaviour:** traffic layer, my-location dot, gestures off, camera follows the car with `moveCamera` (never `animateCamera`, rule 5). A tap opens Google Maps. With Home saved, a "Home · Go" chip starts `google.navigation:q=lat,lng`.
-- **Key:** `MAPS_API_KEY` in `~/.gradle/gradle.properties` (never in the repo) → `manifestPlaceholders` → `<meta-data android:name="com.google.android.geo.API_KEY">`. The key is restricted in Google Cloud to package `com.iamuvin.copilot` with the release SHA-1 (plus the debug SHA-1 for emulator builds) and to the Maps SDK for Android, so the copy every APK necessarily carries is useless elsewhere. `BuildConfig.MAPS` is false when the property is missing: the build still succeeds and the map stays hidden. The map also stays hidden when `GoogleApiAvailability` doesn't report SUCCESS (no or outdated Play services).
-- **Older Play services:** the manifest declares `uses-library org.apache.http.legacy` (not required). Play services 20.18's maps module loads Apache HTTP and otherwise crashes the app on its own thread, which no try/catch can stop.
-- **Gate:** `.claude/verify.sh` fails on a Telegram bot token in the repo or any APK, and on any Google API key in the repo. The Maps key in the APK is expected.
+The cockpit map (0.6.0, `play-services-maps`) is gone, with its AndroidX flag, `MAPS_API_KEY` placeholder, `BuildConfig.MAPS` and `org.apache.http.legacy`. Navigation still opens Google Maps with `google.navigation:q=…`, and the next-turn card still reads its notification.
+
+- **Gate:** `.claude/verify.sh` fails on a Telegram bot token in the repo or any APK, and on any Google API key in the repo.
 
 ## Car power lifecycle
 

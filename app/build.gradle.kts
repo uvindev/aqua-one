@@ -13,10 +13,6 @@ android {
         targetSdk = 34
         versionCode = 9
         versionName = "0.6.1"
-        // Maps key lives outside the repo (~/.gradle/gradle.properties MAPS_API_KEY). Missing: builds anyway, map hidden.
-        val mapsKey = providers.gradleProperty("MAPS_API_KEY").orNull.orEmpty()
-        manifestPlaceholders["MAPS_API_KEY"] = mapsKey
-        buildConfigField("boolean", "MAPS", mapsKey.isNotEmpty().toString())
     }
 
     // Release key lives outside the repo: ~/.gradle/gradle.properties holds AQUA_STORE_FILE etc.
@@ -43,10 +39,6 @@ android {
     }
     buildFeatures { buildConfig = true }
     androidResources { noCompress += "webp" }
-}
-
-dependencies {
-    implementation("com.google.android.gms:play-services-maps:20.1.0") // the only library: tasks/lessons.md
 }
 
 kotlin {
