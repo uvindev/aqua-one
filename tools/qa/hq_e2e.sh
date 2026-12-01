@@ -138,7 +138,8 @@ echo "== Card edits and repost"
 sleep 50
 check "card edited after 60 s (editMessageText)" "q \"sys.exit(0 if any(x['m']=='editMessageText' for x in c) else 1)\""
 id=$(q "print([x for x in c if x['m']=='pinChatMessage'][-1]['p']['message_id'])"); curl -s -X POST $F/forget/$id >/dev/null
-sleep 80 # one edit a minute, then the poll that notices
+# One edit a minute, then the poll that notices, then send + pin: wait for the pin rather than a fixed time.
+for i in $(seq 1 15); do sleep 10; q "sys.exit(0 if len([x for x in c if x['m']=='pinChatMessage'])>=2 else 1)" && break; done
 check "deleted card is reposted and pinned again" "q \"sys.exit(0 if len([x for x in c if x['m']=='pinChatMessage'])>=2 else 1)\""
 
 echo "== Briefing reads the voice note at the next start"
