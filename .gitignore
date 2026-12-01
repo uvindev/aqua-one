@@ -8,3 +8,4 @@ local.properties
 *.iml
 tools/spin/src/
 __pycache__/
+app/src/main/assets/model-en-us/

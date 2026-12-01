@@ -28,7 +28,6 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.speech.RecognitionService
-import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.util.Log
 import android.view.Gravity
@@ -345,7 +344,7 @@ class SystemActivity : Activity() {
         fun granted(p: String) = if (checkSelfPermission(p) == android.content.pm.PackageManager.PERMISSION_GRANTED) "granted" else "missing"
         log("Location ${granted(Manifest.permission.ACCESS_FINE_LOCATION)}, microphone ${granted(Manifest.permission.RECORD_AUDIO)}")
         log("Notification access ${if (notifyGranted()) "granted" else "missing"}, overlay ${if (Settings.canDrawOverlays(this)) "granted" else "missing"}")
-        log("SpeechRecognizer ${if (SpeechRecognizer.isRecognitionAvailable(this)) "available" else "NOT available"}")
+        log("Offline voice (Vosk): ${Ears.state}")
         diagTts?.shutdown()
         diagTts = TextToSpeech(this) { status ->
             val t = diagTts ?: return@TextToSpeech
@@ -442,6 +441,7 @@ class SystemActivity : Activity() {
             "Speech services: $recognisers",
             "voice_recognition_service: ${Settings.Secure.getString(contentResolver, "voice_recognition_service") ?: "(not set)"}",
             "Voice: ${MainActivity.voiceState}",
+            "Offline voice (Vosk): ${Ears.state}",
             "Microphone ${if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) "granted" else "missing"}",
             "Headlights ${MainActivity.LIGHTS_KEY}: ${lights ?: "(missing)"}${when (lights) { "1" -> " (on)"; "0" -> " (off)"; else -> "" }}",
             "Notification access ${if (notifyGranted()) "granted" else "missing"}",

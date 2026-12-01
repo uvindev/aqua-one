@@ -26,10 +26,13 @@ android {
         }
     }
     buildTypes {
+        // Native code (Vosk, JNA): the player is 32-bit (armeabi-v7a, HARDWARE.md); debug adds arm64 for the emulator.
+        debug { ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a") } }
         release {
+            ndk { abiFilters += "armeabi-v7a" }
             isMinifyEnabled = true
             isShrinkResources = true
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             if (store != null) signingConfig = signingConfigs.getByName("release")
         }
     }
@@ -39,6 +42,11 @@ android {
     }
     buildFeatures { buildConfig = true }
     androidResources { noCompress += "webp" }
+}
+
+dependencies {
+    // Offline speech (tasks/lessons.md, 2026-12-01): Google's recognizer is disabled below Android 12 on the player.
+    implementation("com.alphacephei:vosk-android:0.3.75")
 }
 
 kotlin {

@@ -1,0 +1,81 @@
+package com.iamuvin.copilot
+
+import android.content.Context
+import android.util.Log
+import org.json.JSONArray
+import org.json.JSONObject
+import org.vosk.LibVosk
+import org.vosk.LogLevel
+import org.vosk.Model
+import org.vosk.Recognizer
+import org.vosk.android.RecognitionListener
+import org.vosk.android.SpeechService
+import org.vosk.android.StorageService
+
+/**
+ * Offline speech: Vosk with the small en-US model (assets/model-en-us, unpacked once to filesDir), in grammar mode.
+ * Google's offline recognizer exists on the player but is disabled below Android 12 (HARDWARE.md › Speech).
+ * Each listen builds a grammar from the phrases the cockpit can act on, plus "[unk]" for anything else.
+ */
+object Ears {
+    /** "not loaded", "loading", "ready" or "failed: …", for System › Diagnostics. */
+    @Volatile var state = "not loaded"
+    private var model: Model? = null
+    private var service: SpeechService? = null
+    val ready get() = model != null
+
+    /** Unpacks (first run only) and loads the model off the main thread. Safe to call more than once. */
+    fun load(c: Context, then: () -> Unit = {}) {
+        if (model != null || state == "loading") return
+        state = "loading"
+        LibVosk.setLogLevel(LogLevel.WARNINGS)
+        StorageService.unpack(c.applicationContext, "model-en-us", "model", { m ->
+            model = m
+            state = "ready"
+            then()
+        }, { e ->
+            state = "failed: ${e.message?.take(80)}"
+            Log.w(MainActivity.TAG, "voice model: $e")
+        })
+    }
+
+    /**
+     * Listens once for up to [timeoutMs]. [onText] gets the recognised phrase, "" when only words outside the
+     * grammar were heard ("[unk]"), or null for silence, a timeout or an error. Callbacks arrive on the main thread.
+     */
+    fun listen(phrases: Collection<String>, timeoutMs: Int, onText: (String?) -> Unit): Boolean {
+        val m = model ?: return false
+        stop()
+        val grammar = JSONArray(phrases.map { it.lowercase() }.distinct() + "[unk]").toString()
+        return try {
+            val rec = Recognizer(m, 16000f, grammar)
+            var done = false
+            fun finish(json: String?) {
+                if (done) return
+                done = true
+                stop()
+                rec.close() // native memory: one recognizer per listen
+                val raw = json?.let { runCatching { JSONObject(it).optString("text") }.getOrNull() }.orEmpty().trim()
+                onText(if (raw.isEmpty()) null else raw.replace("[unk]", "").trim())
+            }
+            service = SpeechService(rec, 16000f).also {
+                it.startListening(object : RecognitionListener {
+                    override fun onPartialResult(hypothesis: String?) {}
+                    override fun onResult(hypothesis: String?) { finish(hypothesis) } // end of the first utterance
+                    override fun onFinalResult(hypothesis: String?) { finish(hypothesis) }
+                    override fun onError(e: Exception?) { Log.w(MainActivity.TAG, "listen: $e"); finish(null) }
+                    override fun onTimeout() { finish(null) }
+                }, timeoutMs)
+            }
+            true
+        } catch (e: Exception) {
+            Log.w(MainActivity.TAG, "listen failed: $e")
+            false
+        }
+    }
+
+    fun stop() {
+        service?.let { it.stop(); it.shutdown() }
+        service = null
+    }
+}
