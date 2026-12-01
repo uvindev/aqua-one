@@ -231,7 +231,7 @@ class MainActivity : Activity() {
         Telegram.snapshotUrl = { snapUrl }
         if (!started) { started = true; runStartup() }
         ui.post(tick)
-        ui.postDelayed({ showMap() }, 3000) // after the start-up animation (2.9 s), off the cold-start path
+        ui.postDelayed({ showMap() }, 5500) // after the start-up mark and car spin (done by 5.1 s), off the cold-start path
     }
 
     override fun onResume() {
