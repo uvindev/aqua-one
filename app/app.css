@@ -193,9 +193,9 @@ h1 { font: 400 46px/1.02 "Instrument Serif", serif; letter-spacing: -.02em; over
 .plist, .hlist { list-style: none; padding: 0; display: grid; margin: 0 -18px; }
 .plist li, .hlist li { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 0 18px; position: relative; }
 .plist li + li::before, .hlist li + li::before { content: ""; position: absolute; top: 0; left: 60px; right: 0; height: 1px; background: rgba(255, 255, 255, .07); }
-.plist span, .hlist span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.plist span { font-size: 17px; font-weight: 500; }
-.hlist span { color: var(--text2); font-size: 15px; }
+.plist li > span, .hlist li > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.plist li > span { font-size: 17px; font-weight: 500; }
+.hlist li > span { color: var(--text2); font-size: 15px; }
 .hlist b { color: var(--purple); font-weight: 600; font-size: 17px; }
 .plist .button { flex: none; min-width: 64px; min-height: 44px; padding: 0 16px; }
 
