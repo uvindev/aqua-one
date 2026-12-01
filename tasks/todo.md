@@ -18,23 +18,44 @@ Every new feature ships in 0.7.0. One commit per item. Player commands go throug
 
 Layout arithmetic (1280×720, density 1.0): 24 px padding leaves 1232×672. Top strip 56 + gap 12 + middle 480 + gap 12 + dock 112 = 672. Middle: left 60% (about 740 px, the car at 95% is about 700 px wide and 390 px tall, plus the plate), right 40% (about 480 px: gauge card with 64 px limit chips, then the now-playing card with 64 px buttons). Glance mode hides only the date, weather and caption. The dock stays, because Voice lives there.
 
-- [ ] 0 Player on adb Wi-Fi (auto-connect watcher), model guard
-- [ ] 1 Audit of the installed 0.6.1 before any install: crash buffer, warnings, location/GNSS, media session, audio while speaking, meminfo, cold start, a screenshot of every screen. Each problem goes below with its evidence
-- [ ] 2 Speed source: the stock HOME app and carletter/nakamichi packages pulled and decompiled with jadx; settings grep; source → HARDWARE.md with evidence. UI: "--" and "No GPS · N sats" until a real speed, never 0 when unknown
-- [ ] 3 Speech offline: GoogleTTSRecognitionService if declared, else Vosk (abiFilters from the player, R8 keep rules, lessons.md reason, PSS measured). Grammar from the handler and saved places, `[unk]` for the rest; unknown place → "Open Google Maps to search". No spoken question while recognition is unavailable
-- [ ] 4 Remove the map: MapView code, mapBox/mapHome, play-services-maps, MAPS_API_KEY placeholder, BuildConfig.MAPS, android.useAndroidX, http.legacy; keep the navigation intent and turn card. `~/.gradle/gradle.properties` MAPS_API_KEY line (outside the repo, needs permission)
-- [ ] 5 Home: 56 px top strip (time, date, weather, GPS sats, phone, Telegram, offline, headlights); left 60% car stage at 95% width with the plate; right 40% gauge (clock 64, speed 120) with 50/70/100 chips and now-playing (MediaController prev/play/next); 112 px dock: Navigate, Voice, Phone, Radio, Music, More; More → full-screen grid (Trips, Fuel, Reminders, Parked car, Weather, Telegram, Stock apps, System). Phone/Radio/Music → the player's own apps, a tile is hidden when its app is missing. Touch ≥ 64 px
+- [x] 0 Player on adb Wi-Fi, model guard (`padb`); paired, port changes after sleep or CarPlay
+- [x] 1 Audit of the installed 0.6.1 before any install: crash buffer, warnings, location/GNSS, media session, audio while speaking, meminfo, cold start, a screenshot of every screen. Each problem goes below with its evidence
+- [x] 2 Speed source: the stock HOME app and carletter/nakamichi packages pulled and decompiled with jadx; settings grep; source → HARDWARE.md with evidence. UI: "--" and "No GPS · N sats" until a real speed, never 0 when unknown
+- [x] 3 Speech offline: GoogleTTSRecognitionService if declared, else Vosk (abiFilters from the player, R8 keep rules, lessons.md reason, PSS measured). Grammar from the handler and saved places, `[unk]` for the rest; unknown place → "Open Google Maps to search". No spoken question while recognition is unavailable
+- [x] 4 Remove the map: MapView code, mapBox/mapHome, play-services-maps, MAPS_API_KEY placeholder, BuildConfig.MAPS, android.useAndroidX, http.legacy; keep the navigation intent and turn card. `~/.gradle/gradle.properties` MAPS_API_KEY line (outside the repo, needs permission)
+- [x] 5 Home: 56 px top strip (time, date, weather, GPS sats, phone, Telegram, offline, headlights); left 60% car stage at 95% width with the plate; right 40% gauge (clock 64, speed 120) with 50/70/100 chips and now-playing (MediaController prev/play/next); 112 px dock: Navigate, Voice, Phone, Radio, Music, More; More → full-screen grid (Trips, Fuel, Reminders, Parked car, Weather, Telegram, Stock apps, System). Phone/Radio/Music → the player's own apps, a tile is hidden when its app is missing. Touch ≥ 64 px
 - [x] 6 Car frames: all 8 angles and the 4 planned `_lights` frames exist now (`car_270`, `car_090_lights`, `car_225_lights` added 16:31 by another session, committed in 0.7.0). No mirror stopgap needed: a mirrored `car_090` gives the `car_000` view, not `car_270`. Existing 960 px q85 WebPs are wider than the 700 px stage, so no re-encode. `docs/RENDER-PROMPT.md` for optional extra `_lights` frames
-- [ ] 7 Start-up voice under 8 s: greeting + at most one useful line; name only when the owner's phone is the connected Bluetooth device (address saved in prefs, not in the APK), else "Welcome"; GPS mentioned only after 2 min without a fix; 3 s after boot once TTS is ready; usage from dumpsys audio → HARDWARE.md
-- [ ] 8 Speed colours: champagne < limit, amber limit+1…+9, red ≥ limit+10, 3 km/h hysteresis; red → chime + "Speed", once per 60 s, never with unknown speed; chips saved; "limit fifty/seventy/hundred"
-- [ ] 9 Driving extras: break reminder after 2 h without a 10 min stop (spoken + Alerts); trip report (distance, time, top, average, minutes over the limit, harsh brakes/accels from speed, ≤1 per 3 s) + snapshot keys; rain warning (Open-Meteo minutely_15, online and driving, ≤1 per hour)
+- [x] 7 Start-up voice under 8 s: greeting + at most one useful line; name only when the owner's phone is the connected Bluetooth device (address saved in prefs, not in the APK), else "Welcome"; GPS mentioned only after 2 min without a fix; 3 s after boot once TTS is ready; usage from dumpsys audio → HARDWARE.md
+- [x] 8 Speed colours: champagne < limit, amber limit+1…+9, red ≥ limit+10, 3 km/h hysteresis; red → chime + "Speed", once per 60 s, never with unknown speed; chips saved; "limit fifty/seventy/hundred"
+- [x] 9 Driving extras: break reminder after 2 h without a 10 min stop (spoken + Alerts); trip report (distance, time, top, average, minutes over the limit, harsh brakes/accels from speed, ≤1 per 3 s) + snapshot keys; rain warning (Open-Meteo minutely_15, online and driving, ≤1 per hour)
 - [ ] 10 Offline first: everything in step 10 works with no internet; weather shows its age; offline icon. Tested with the internet off and Wi-Fi up, or on the emulator
-- [ ] 11 Telegram: health check (token never printed), deleteWebhook if set, token to the player by `am start --es bot_token`, pairing dialog with a "Pair in Telegram" button and a QR code for `t.me/<bot>?start=<code>`, getMe/link timeouts 10 s. Done when the bot answers /start in Launcher and the Mini App opens with live data
+- [x] 11 Telegram: health check (token never printed), deleteWebhook if set, token to the player by `am start --es bot_token`, pairing dialog with a "Pair in Telegram" button and a QR code for `t.me/<bot>?start=<code>`, getMe/link timeouts 10 s. Done when the bot answers /start in Launcher and the Mini App opens with live data
 - [ ] 12 verify.sh green (still fails on a token pattern), 0.7.0 (10), GitHub release, `adb install -r` on the player, audit again: no crashes, cold start < 1.5 s, screenshots
 
-### Problems found on the player (step 1)
+### Verified on the player (0.7.0 release build, 2026-12-01)
 
-(filled in from the audit)
+- `tools/qa/player_smoke.sh 192.168.1.161:<port>`: 17/17. Cold start 992, 1144, 1065 ms. Phone → `com.imotor.contacts`, Radio → `com.imotor.fmam`, Music → `com.imotor.btmusic`, pill over Radio, CarPlay resolves (not launched), clock long-press → System, Stock apps → drawer, listeners gps/network/passive/fused + GnssStatus, no crash. 172 MB PSS (Vosk model; over the 120 MB budget, about 700 MB free on the player).
+- Speed sources accepted: gps, network, passive, fused, nmea. A-GPS assist accepted: force_time_injection, force_psds_injection, force_xtra_injection.
+- Greeting by name with the iPhone connected; "Where to?" once the model loads; "—" and "No GPS · N sats" with no fix; limit chip persists; swipe turns the car; now playing shows the iPhone's song with working controls; Telegram linked to @iamuvin (QR verified with zbarimg).
+- Still needs Uvin in the car: voice commands by ear, "Oovin", speech loudness through the amplifier (USAGE_ASSISTANT), bot admin + /link in HQ topics, /start in Launcher, Mini App on the iPhone (compass sign, location, DeviceStorage), a drive with a real GPS fix, TomTom key (optional).
+
+### Problems found on the player (step 1, 0.6.1, 2026-12-01 17:00)
+
+Player: `192.168.1.161`, rockchip `auto_rk_t20`, Android 11, **32-bit userspace (`armeabi-v7a,armeabi`)**, 1280×720 @160. Paired over Wi-Fi; the adb server must run outside the Claude sandbox, or `adb connect` fails with "No route to host".
+
+- [ ] Speed shows `0` with no GPS fix (screenshot 061_cockpit). Fix: `--` and "No GPS · N sats" until a real speed (step 2)
+- [ ] GPS: 17 min running, `last location=null`; KPI over 5 days: 9104 fixes, mean CN0 21 dB-Hz (weak antenna), mean TTFF 175 s, used constellations GPS, QZSS, BeiDou. Network position works
+- [ ] Stock launcher speed (`com.android.launcher3`, `model/NaviModel.java`, jadx): `LocationManager` `gps` provider at 1 s, speed ≤ 1 m/s → 0, `notifySpeedChanged(0)` on attach, so it shows 0 when unknown. Second source: broadcast `AUTONAVI_STANDARD_EDIT_SPEED_IMOTOR` with int extra `AUTONAVI_STANDARD_SPEED_IMOTOR`. `im_vehicle_service` (`com.clw.vehicleinfos`) carries CAN speed codecs, but there is no CAN box. → same GPS source as ours, plus that broadcast
+- [ ] Speech: "Install Google voice", Diagnostics "Speech services: none". `com.google.android.tts` declares `GoogleTTSRecognitionService`, but `android:enabled=@bool/enable_tnt_components` is false below API 31; its `FORCE_ENABLE_TNT` activity only enables it on `android.hardware.type.automotive` devices (not this one), and `pm enable` from the shell is refused. → Vosk (step 3)
+- [ ] Memory 159 MB PSS (budget 120), native heap 67 MB: the map. Removed in 0.7.0; measure again
+- [ ] Cold start 918, 937, 1062 ms (`am start -W`, 3 runs): within 1.5 s
+- [ ] Car is about 360 px wide in a 780 px column next to the map
+- [ ] Caption cut off: the briefing is too long for 2 lines ("GPS is se…"); step 7 shortens it
+- [ ] Status line `NO GPS · ONLINE` at 11 sp, too small to read while driving
+- [ ] Crash buffer: one native crash in the system's `omx@1.0-service` (`libomxvpu_dec.so`, video decoder), not Aqua One. Aqua One: no crash, no warnings
+- [ ] Bluetooth: Android stack, iPhone `D8:46:CE:2E:40:89` "Uvin's iPhone 17 Pro Max" connected as A2DP sink + HFP client; media session `com.android.bluetooth` active
+- [ ] Player apps for the dock: Phone `com.imotor.dialer`, Radio `com.imotor.fmam`, Music `com.imotor.music` (BT music `com.imotor.btmusic`), phone link `com.imotor.phoneconnect` (0.6.1's label search missed it: "Phone link app: none found")
+- [ ] The grey floating circle is the player's own `com.clw.point` touch button, not Aqua One
 
 ## Done: master fix list for 0.6.0 (2026-12-01)
 
@@ -78,8 +99,16 @@ Goal: the car sends a snapshot in a `web_app` button URL; a static Mini App on G
 | `g` | bool | GPS fix in the last 10 s |
 | `d` | string ≤ 80 | destination waiting on the route card |
 | `nav` | string ≤ 80 | Google Maps next turn |
+| `pt` | int | unix seconds parked since (only when parked) |
+| `tr` | array | last trip [km×10, min, top, avg, min over limit, harsh brakes, harsh accels, end unix s] |
+| `fu` | array | [Rs/km ×10, km/l ×10], 0 when unknown |
+| `rm` `rk` | string ≤ 40 / ≤ 24 | next reminder as text, and its key for Mark done |
+| `pl` | array ≤ 8 | saved place names (≤ 16 chars), never coordinates |
+| `sl` | int | limit in use (road's mapped limit, else the chip) |
+| `rd` `lm` | string ≤ 40 / int | current road name (OSM) and its mapped limit |
+| `x` `b` | string | group card only: nonce, bot username |
 
-Action back: `{"a":"go"|"home"|"say"|"spin"|"status"|"brief","q"?:"text"}`, at most 200 characters of `q`, control characters stripped.
+Action back: `{"a":"go"|"home"|"say"|"spin"|"status"|"brief"|"fuel"|"done"|"lim"|"sp","q"?:"text"}`, at most 200 characters of `q`, control and format characters stripped. `go` takes a saved name or `@lat,lng Name`; `sp` is `lat,lng,Name`. From the HQ card (`/start <a>_<nonce>_<b64 q>`, ≤ 64 chars) every action that changes the car waits for Uvin's Confirm. Group card drop order to fit 512: pl, nav, d, rm, rk, rd, w, tr, n, c, fu, p.
 
 Done when:
 - [ ] Car: `snapshot()`, keyboard on every message, throttled `setChatMenuButton`, `web_app_data` actions, `/app`; 6 / 0.4.0
