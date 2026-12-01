@@ -9,7 +9,8 @@ Code for M0 + M1 and the 8-angle car stage is written, builds clean (`assembleDe
 - Released v0.1.0 (release-signed, R8, 408 KB) at https://github.com/uvindev/aqua-one/releases. Download page: https://uvindev.github.io/aqua-one.
 - Added on request: female en-GB voice (measured pitch), Google Maps driving guidance, follow-the-finger car stage. Car frames: 7 of 8 views (`car_270` missing), lights for 000 and 045.
 - Key: `~/.android/aqua-one.jks` + `~/.gradle/gradle.properties`. Back both up off the Mac.
-- Not done here: player install and photo, in-car diagnostics, night/lights check at 18:15. M3 plan: `docs/M3-GUIDE.md`.
+- v0.2.1: welcome briefing + destination question, direct Telegram link (code-based linking), speed gauge, today stats, status line. QA on emulator: briefing in en-gb-x-gba, auto-listen, Telegram commands and attack cases (`tools/qa/fake_telegram.py`), guidance, route-card navigation, self-update 0.1.0 → 0.2.0 through GitHub.
+- Not done here: player install and photo, in-car diagnostics, real mic recognition, real bot token, night/lights check at 18:15. M3 plan: `docs/M3-GUIDE.md`.
 
 ## Inputs needed from Uvin
 

@@ -154,8 +154,8 @@ class SystemActivity : Activity() {
     }
 
     private fun telegramLabel() = when {
-        Telegram.linked(this) -> "Telegram: linked (hold to unlink)"
-        Telegram.token(this) != null -> "Telegram: send /start to your bot"
+        Telegram.linked(this) -> "Telegram: linked to ${Telegram.linkedName(this) ?: "you"} (hold to unlink)"
+        Telegram.token(this) != null -> "Telegram: waiting for /start and the code"
         else -> "Link Telegram"
     }
 
@@ -171,15 +171,20 @@ class SystemActivity : Activity() {
         val box = LinearLayout(this).apply { setPadding(pad, pad / 2, pad, 0); addView(field, LinearLayout.LayoutParams(-1, -2)) }
         AlertDialog.Builder(this, R.style.AquaDialog)
             .setTitle("Link Telegram")
-            .setMessage("Create a bot with @BotFather, paste its token here, then send /start to the bot from your own Telegram within 10 minutes.")
+            .setMessage("Create a bot with @BotFather and paste its token here. The next screen shows a code to send it.")
             .setView(box)
             .setPositiveButton("Link") { _, _ ->
                 val token = field.text.toString().trim()
                 Thread {
-                    val bot = Telegram.begin(this, token)
+                    val link = Telegram.begin(this, token)
                     runOnUiThread {
-                        toast(if (bot == null) "That token didn't work, or there's no internet." else "Now send /start to @$bot.")
                         telegramButton.text = telegramLabel()
+                        if (link == null) { toast("That token didn't work, or there's no internet."); return@runOnUiThread }
+                        AlertDialog.Builder(this, R.style.AquaDialog)
+                            .setTitle("Send this to @${link.first}")
+                            .setMessage("/start ${link.second}\n\nFrom your own Telegram, in a private chat with the bot, within 10 minutes. Only that account can then control the car.")
+                            .setPositiveButton("Done", null)
+                            .show()
                     }
                 }.start()
             }

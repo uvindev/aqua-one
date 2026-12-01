@@ -40,19 +40,28 @@ object Telegram {
         null
     }
 
-    /** Checks the token with getMe and starts a 10-minute window in which /start links the chat. */
-    fun begin(c: Context, token: String): String? {
+    /**
+     * Checks the token with getMe and opens a 10-minute window in which only `/start <code>`, sent from a
+     * private chat, links that account. Returns (bot username, code) for the screen, or null.
+     */
+    fun begin(c: Context, token: String): Pair<String, String>? {
         val me = call(token, "getMe") as? JSONObject ?: return null
+        val code = String.format(java.util.Locale.US, "%06d", java.security.SecureRandom().nextInt(1_000_000))
         MainActivity.prefs(c).edit()
             .putString("tg_token", token)
             .putLong("tg_chat", 0L)
+            .remove("tg_user").remove("tg_user_name")
+            .putString("tg_code", code)
             .putLong("tg_link_until", System.currentTimeMillis() + LINK_WINDOW_MS)
             .apply()
-        return me.optString("username")
+        return me.optString("username") to code
     }
 
+    fun linkedName(c: Context): String? = MainActivity.prefs(c).getString("tg_user_name", null)
+
     fun unlink(c: Context) = MainActivity.prefs(c).edit()
-        .remove("tg_token").remove("tg_chat").remove("tg_offset").remove("tg_out").remove("tg_link_until").apply()
+        .remove("tg_token").remove("tg_chat").remove("tg_user").remove("tg_user_name").remove("tg_code")
+        .remove("tg_offset").remove("tg_out").remove("tg_link_until").apply()
 
     // Guards only the prefs outbox, never a network call, so send() from the main thread never waits.
     private val outLock = Any()
@@ -82,15 +91,23 @@ object Telegram {
             val u = res.getJSONObject(i)
             p.edit().putLong("tg_offset", u.getLong("update_id")).apply()
             val msg = u.optJSONObject("message") ?: continue
-            val from = msg.getJSONObject("chat").getLong("id")
+            val chatObj = msg.getJSONObject("chat")
+            val chatId = chatObj.getLong("id")
+            val user = msg.optJSONObject("from") ?: continue
             if (chat(c) == 0L) {
-                if (msg.optString("text").startsWith("/start") && System.currentTimeMillis() < p.getLong("tg_link_until", 0L)) {
-                    p.edit().putLong("tg_chat", from).remove("tg_link_until").apply()
+                val code = p.getString("tg_code", null)
+                val ok = code != null && msg.optString("text").trim() == "/start $code" &&
+                    chatObj.optString("type") == "private" && System.currentTimeMillis() < p.getLong("tg_link_until", 0L)
+                if (ok) {
+                    val name = user.optString("username").takeIf { it.isNotBlank() }?.let { "@$it" } ?: user.optString("first_name", "you")
+                    p.edit().putLong("tg_chat", chatId).putLong("tg_user", user.getLong("id")).putString("tg_user_name", name)
+                        .remove("tg_code").remove("tg_link_until").apply()
                     send(c, "Linked to ${MainActivity.callSign(c)}. Try /status, /where, /say hello, or share a location to send it to the car.")
                 }
                 continue
             }
-            if (from == chat(c)) onMessage(msg)
+            // Same chat and same person as at linking; everyone else is dropped unread.
+            if (chatId == chat(c) && user.getLong("id") == p.getLong("tg_user", -1L)) onMessage(msg)
         }
         flush(c, t)
     }
