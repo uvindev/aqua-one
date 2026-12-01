@@ -12,7 +12,31 @@ Code for M0 + M1 and the 8-angle car stage is written, builds clean (`assembleDe
 - v0.2.2: System › Offline (voice ready check, Maps and speech shortcuts). v0.2.1: welcome briefing + destination question, direct Telegram link (code-based linking), speed gauge, today stats, status line. QA on emulator: briefing in en-gb-x-gba, auto-listen, Telegram commands and attack cases (`tools/qa/fake_telegram.py`), guidance, route-card navigation, self-update 0.1.0 → 0.2.0 through GitHub.
 - Not done here: player install and photo, in-car diagnostics, real mic recognition, real bot token, night/lights check at 18:15. M3 plan: `docs/M3-GUIDE.md`.
 
-## Now: master fix list for 0.6.0 (2026-12-01)
+## Now: 0.7.0, fix everything on the real player, bigger and richer home (2026-12-01)
+
+Every new feature ships in 0.7.0. One commit per item. Player commands go through a guarded adb wrapper that refuses anything that isn't `auto_rk_t20`. Only a release-signed APK goes on the player (`adb install -r`), never `installDebug`: 0.6.1 there is release-signed and its prefs hold the Telegram link.
+
+Layout arithmetic (1280×720, density 1.0): 24 px padding leaves 1232×672. Top strip 56 + gap 12 + middle 480 + gap 12 + dock 112 = 672. Middle: left 60% (about 740 px, the car at 95% is about 700 px wide and 390 px tall, plus the plate), right 40% (about 480 px: gauge card with 64 px limit chips, then the now-playing card with 64 px buttons). Glance mode hides only the date, weather and caption. The dock stays, because Voice lives there.
+
+- [ ] 0 Player on adb Wi-Fi (auto-connect watcher), model guard
+- [ ] 1 Audit of the installed 0.6.1 before any install: crash buffer, warnings, location/GNSS, media session, audio while speaking, meminfo, cold start, a screenshot of every screen. Each problem goes below with its evidence
+- [ ] 2 Speed source: the stock HOME app and carletter/nakamichi packages pulled and decompiled with jadx; settings grep; source → HARDWARE.md with evidence. UI: "--" and "No GPS · N sats" until a real speed, never 0 when unknown
+- [ ] 3 Speech offline: GoogleTTSRecognitionService if declared, else Vosk (abiFilters from the player, R8 keep rules, lessons.md reason, PSS measured). Grammar from the handler and saved places, `[unk]` for the rest; unknown place → "Open Google Maps to search". No spoken question while recognition is unavailable
+- [ ] 4 Remove the map: MapView code, mapBox/mapHome, play-services-maps, MAPS_API_KEY placeholder, BuildConfig.MAPS, android.useAndroidX, http.legacy; keep the navigation intent and turn card. `~/.gradle/gradle.properties` MAPS_API_KEY line (outside the repo, needs permission)
+- [ ] 5 Home: 56 px top strip (time, date, weather, GPS sats, phone, Telegram, offline, headlights); left 60% car stage at 95% width with the plate; right 40% gauge (clock 64, speed 120) with 50/70/100 chips and now-playing (MediaController prev/play/next); 112 px dock: Navigate, Voice, Phone, Radio, Music, More; More → full-screen grid (Trips, Fuel, Reminders, Parked car, Weather, Telegram, Stock apps, System). Phone/Radio/Music → the player's own apps, a tile is hidden when its app is missing. Touch ≥ 64 px
+- [x] 6 Car frames: all 8 angles and the 4 planned `_lights` frames exist now (`car_270`, `car_090_lights`, `car_225_lights` added 16:31 by another session, committed in 0.7.0). No mirror stopgap needed: a mirrored `car_090` gives the `car_000` view, not `car_270`. Existing 960 px q85 WebPs are wider than the 700 px stage, so no re-encode. `docs/RENDER-PROMPT.md` for optional extra `_lights` frames
+- [ ] 7 Start-up voice under 8 s: greeting + at most one useful line; name only when the owner's phone is the connected Bluetooth device (address saved in prefs, not in the APK), else "Welcome"; GPS mentioned only after 2 min without a fix; 3 s after boot once TTS is ready; usage from dumpsys audio → HARDWARE.md
+- [ ] 8 Speed colours: champagne < limit, amber limit+1…+9, red ≥ limit+10, 3 km/h hysteresis; red → chime + "Speed", once per 60 s, never with unknown speed; chips saved; "limit fifty/seventy/hundred"
+- [ ] 9 Driving extras: break reminder after 2 h without a 10 min stop (spoken + Alerts); trip report (distance, time, top, average, minutes over the limit, harsh brakes/accels from speed, ≤1 per 3 s) + snapshot keys; rain warning (Open-Meteo minutely_15, online and driving, ≤1 per hour)
+- [ ] 10 Offline first: everything in step 10 works with no internet; weather shows its age; offline icon. Tested with the internet off and Wi-Fi up, or on the emulator
+- [ ] 11 Telegram: health check (token never printed), deleteWebhook if set, token to the player by `am start --es bot_token`, pairing dialog with a "Pair in Telegram" button and a QR code for `t.me/<bot>?start=<code>`, getMe/link timeouts 10 s. Done when the bot answers /start in Launcher and the Mini App opens with live data
+- [ ] 12 verify.sh green (still fails on a token pattern), 0.7.0 (10), GitHub release, `adb install -r` on the player, audit again: no crashes, cold start < 1.5 s, screenshots
+
+### Problems found on the player (step 1)
+
+(filled in from the audit)
+
+## Done: master fix list for 0.6.0 (2026-12-01)
 
 Player: Nakamichi `auto_rk_t20`, RK3326, Android 11, 1280×720 @160 dpi, Play Store present. One commit per item.
 
