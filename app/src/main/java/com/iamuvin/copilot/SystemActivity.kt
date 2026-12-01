@@ -334,6 +334,8 @@ class SystemActivity : Activity() {
 
     private fun download(code: Int, sha: String) {
         // Versioned name: a CDN-cached copy of an older APK can never answer for this version.
+        // Clear any old copy so DownloadManager doesn't rename the new one beside it.
+        File(getExternalFilesDir(null), "aqua-one-$code.apk").delete()
         val id = getSystemService(DownloadManager::class.java).enqueue(
             DownloadManager.Request(Uri.parse("$RELEASES/aqua-one-$code.apk"))
                 .setTitle("Aqua One update")
@@ -355,19 +357,23 @@ class SystemActivity : Activity() {
         if (id < 0) return
         val dm = getSystemService(DownloadManager::class.java)
         // The broadcast can be spoofed; trust DownloadManager's own status, then the file itself.
+        var local: String? = null
         val status = dm.query(DownloadManager.Query().setFilterById(id)).use {
-            if (it.moveToFirst()) it.getInt(it.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)) else DownloadManager.STATUS_FAILED
+            if (!it.moveToFirst()) return@use DownloadManager.STATUS_FAILED
+            local = it.getString(it.getColumnIndexOrThrow(DownloadManager.COLUMN_LOCAL_URI))
+            it.getInt(it.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
         }
         if (status != DownloadManager.STATUS_SUCCESSFUL && status != DownloadManager.STATUS_FAILED) return // still running
         val code = p.getInt("upd_code", 0)
         val sha = p.getString("upd_sha", "").orEmpty()
         p.edit().remove("upd_id").remove("upd_sha").remove("upd_code").apply()
         if (status == DownloadManager.STATUS_FAILED) { updateStatus.text = "Download didn't finish. Check again on Wi-Fi."; return }
-        val file = File(getExternalFilesDir(null), "aqua-one-$code.apk")
+        // Verify the exact file DownloadManager wrote for this id, the same one its URI hands the installer.
+        val file = local?.let { Uri.parse(it).path }?.let(::File)
         Thread {
-            val ok = try { sha256(file) == sha && isAquaOne(file, code) } catch (e: Exception) { false }
+            val ok = file != null && try { sha256(file) == sha && isAquaOne(file, code) } catch (e: Exception) { false }
             runOnUiThread {
-                if (!ok) { updateStatus.text = "Download didn't verify. Not installed."; return@runOnUiThread }
+                if (!ok) { file?.delete(); updateStatus.text = "Download didn't verify. Not installed."; return@runOnUiThread }
                 updateStatus.text = "Installing…"
                 open(Intent(Intent.ACTION_VIEW).setDataAndType(dm.getUriForDownloadedFile(id), APK)
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))
