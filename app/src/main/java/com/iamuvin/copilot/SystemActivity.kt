@@ -58,6 +58,7 @@ class SystemActivity : Activity() {
     private lateinit var voiceButton: TextView
     private lateinit var offlineVoice: TextView
     private lateinit var telegramButton: TextView
+    private lateinit var notifyButton: TextView
     private var voiceTts: TextToSpeech? = null
     private var diagTts: TextToSpeech? = null
     private val d get() = resources.displayMetrics.density
@@ -88,13 +89,13 @@ class SystemActivity : Activity() {
         left.addView(action("Allow location and microphone") {
             requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.RECORD_AUDIO), 1)
         })
-        left.addView(action("Allow music and next-turn access") {
-            open(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-        })
+        notifyButton = action(notifyLabel()) { open(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+        left.addView(notifyButton)
         left.addView(action("Auto-launch on start-up") {
             open(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
         })
         left.addView(action("Make Aqua One the Home app") { open(Intent(Settings.ACTION_HOME_SETTINGS)) })
+        left.addView(action("Developer options") { open(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)) })
         left.addView(action("Allow updates to install") {
             open(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
         })
@@ -185,6 +186,8 @@ class SystemActivity : Activity() {
     override fun onStart() {
         super.onStart()
         telegramButton.text = telegramLabel()
+        notifyButton.text = notifyLabel() // back from the settings screen
+        notifyButton.setTextColor(getColor(if (notifyGranted()) R.color.text else R.color.signal))
         MainActivity.ownScreens++
         // System broadcast from the download provider, so it must be exported; finishUpdate() re-checks everything.
         registerReceiver(downloaded, IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE), RECEIVER_EXPORTED)
@@ -203,6 +206,12 @@ class SystemActivity : Activity() {
         Telegram.token(this) != null -> "Telegram: waiting for /start and the code"
         else -> "Link Telegram"
     }
+
+    private fun notifyGranted() =
+        packageName in Settings.Secure.getString(contentResolver, "enabled_notification_listeners").orEmpty()
+
+    private fun notifyLabel() =
+        if (notifyGranted()) "Music and next-turn access: granted" else "Music and next-turn access: missing, tap to allow"
 
     /** Paste the @BotFather token once; then /start from your own account links the chat. */
     private fun telegramAction() {
@@ -308,8 +317,7 @@ class SystemActivity : Activity() {
         log("Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}), ${Build.MANUFACTURER} ${Build.MODEL}")
         fun granted(p: String) = if (checkSelfPermission(p) == android.content.pm.PackageManager.PERMISSION_GRANTED) "granted" else "missing"
         log("Location ${granted(Manifest.permission.ACCESS_FINE_LOCATION)}, microphone ${granted(Manifest.permission.RECORD_AUDIO)}")
-        val listeners = Settings.Secure.getString(contentResolver, "enabled_notification_listeners").orEmpty()
-        log("Notification access ${if (packageName in listeners) "granted" else "missing"}, overlay ${if (Settings.canDrawOverlays(this)) "granted" else "missing"}")
+        log("Notification access ${if (notifyGranted()) "granted" else "missing"}, overlay ${if (Settings.canDrawOverlays(this)) "granted" else "missing"}")
         log("SpeechRecognizer ${if (SpeechRecognizer.isRecognitionAvailable(this)) "available" else "NOT available"}")
         diagTts?.shutdown()
         diagTts = TextToSpeech(this) { status ->
