@@ -166,6 +166,32 @@ Collected from the player at `192.168.1.161` with `logcat`, `dumpsys`, `pm` and 
 
 **Memory and start.** 0.6.1: 159 MB PSS (map). 0.7.0 with the speech model loaded: 153 to 169 MB PSS (native heap about 132 to 142 MB is the Vosk model), above the 120 MB budget, with about 700 MB still available on the player. Cold start (`am start -W`): 0.6.1 918 to 1062 ms; 0.7.0 923 to 1047 ms.
 
+### Internet in the car (decision 2026-12-01: "both, switchable")
+
+**Why wireless CarPlay means no internet:** the player has one Wi-Fi radio (Unisoc "Marlin3" driver, one interface `wlan0`, no p2p or second interface). Wireless CarPlay (`com.imotor.phoneconnect`) turns it into a 5 GHz hotspot for the iPhone (`dumpsys wifi`: SoftAP on 5220/5765 MHz, 1 client). It can't be a hotspot and a Wi-Fi client at once. Bluetooth tethering is out too: the stack has no PAN service (only A2DP sink, HFP client, PBAP client, AVRCP, HID, GATT), and there is no USB.
+
+**Default: Aqua One instead of CarPlay, internet from the iPhone's hotspot.**
+- Music and calls stay on Bluetooth: now playing with controls, the Phone tile (`com.imotor.contacts`).
+- Navigation is Google Maps on the player, with Google's live traffic for Sri Lanka; Aqua One speaks the turns.
+- The player joins the iPhone's Personal Hotspot over Wi-Fi, so Telegram, the Mini App, weather, roads and traffic are live while driving.
+- Setup, once:
+  1. iPhone: Settings › Personal Hotspot › Allow Others to Join on, Maximise Compatibility on.
+  2. Player: Settings › Wi-Fi › join the iPhone's hotspot (saved; Android rejoins it whenever it's visible).
+  3. iPhone: Shortcuts › Automation › Bluetooth › RK3326S connects › Run Immediately › Set Personal Hotspot: On. [UNVERIFIED: whether "Set Personal Hotspot" exists in Shortcuts on Uvin's iOS version]
+- **CarPlay on demand:** More › CarPlay (or "open car play") opens it. The tap first explains that the player goes offline until CarPlay ends; messages wait in the outbox.
+
+### Traffic sources (tested 1 Dec 2026)
+
+| Source | Sri Lanka | Use in Aqua One |
+|---|---|---|
+| OpenStreetMap Overpass | road names good, `maxspeed` sparse | road name and limit, every 250 m or 20 s while driving, online |
+| TomTom Traffic Flow | **no coverage** ("Point too far from nearest existing segment" on Galle Road; London works) | kept for covered regions; backs off 15 min on a missing segment |
+| TomTom Incident Details | 0 incidents in a central Colombo box | every 5 min while driving, spoken once if ahead |
+| TomTom Reverse Geocoding | works, rough (Galle Road returned "Deanston Place", no limit) | fallback for "what road is this" |
+| Google Routes API (`TRAFFIC_AWARE`) | live traffic | delay and ETA every 5 min on the way to Home, a saved place or a pinned spot; key over adb (`google_key`), restricted to package `com.iamuvin.copilot` + SHA-1 `E4:56:AA:B6:FA:FA:11:88:72:0B:3E:65:D5:19:23:86:43:10:F2:AF` |
+
+Keys live in the player's prefs only, sent with `adb shell am start -n com.iamuvin.copilot/.SystemActivity --es tomtom_key … / --es google_key …` from the Mac Keychain (`aqua-one-tomtom`, `aqua-one-google`), never in the APK, logs or git.
+
 ## Sources
 
 - Nakamichi NAM5230 manual (CarbitLink / ZLink): https://cdn.shopify.com/s/files/1/0259/6444/5749/files/NAM5230_Series--User_Manual-EN.pdf
