@@ -516,7 +516,9 @@ function fdraw() {
   $('f-retry').hidden = fx.why !== 'denied';
   if (!car) { put($('f-dist'), '—'); $('f-unit').textContent = ''; return put(note, 'This snapshot has no position for the car.'); }
   $('f-walk').href = `https://www.google.com/maps/dir/?api=1&destination=${car[0].toFixed(5)},${car[1].toFixed(5)}&travelmode=walking`;
-  $('f-walk').hidden = false;
+  $('f-walk').hidden = $('f-share').hidden = false;
+  // Share: Telegram's own share sheet with a maps link (core.telegram.org/api/links, share links).
+  $('f-share').href = `https://t.me/share/url?url=${encodeURIComponent(`https://maps.google.com/?q=${car[0].toFixed(5)},${car[1].toFixed(5)}`)}&text=${encodeURIComponent('My car is parked here')}`;
   if (!me) {
     arrow.classList.add('dim');
     return put(note, fx.why === 'denied' ? 'Location access is off for Telegram. Allow it, then try again.' : fx.why || 'Finding you…');
