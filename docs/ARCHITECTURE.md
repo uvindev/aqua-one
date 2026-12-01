@@ -115,7 +115,8 @@ The player has no USB port. Every install and update comes from `car.uvin.dev`, 
   compose.yaml
   public/
     index.html        download page (Graphite & Champagne, one button)
-    aqua-one.apk      latest signed release
+    aqua-one.apk      latest signed release (download page)
+    aqua-one-<code>.apk  same file, versioned, for the in-app updater (no stale CDN copy)
     version.json      {"versionCode": 3, "versionName": "0.1.2", "sha256": "…", "notes": "…"}
 ```
 
@@ -159,6 +160,6 @@ keytool -genkeypair -v -keystore ~/.android/aqua-one.jks -alias aqua -keyalg RSA
 The keystore path and passwords go in `~/.gradle/gradle.properties`, never in the repo.
 
 **In-app update (M1).**
-1. System › Check for update reads `version.json`. If `versionCode` is newer, it downloads the APK with `DownloadManager`.
+1. System › Check for update reads `version.json`. If `versionCode` is newer, it downloads `aqua-one-<versionCode>.apk` with `DownloadManager`, then checks the SHA-256, package name and version before opening the installer.
 2. It opens the installer through `DownloadManager.getUriForDownloadedFile` with the type `application/vnd.android.package-archive`. This needs no FileProvider or AndroidX.
 3. Permission: `REQUEST_INSTALL_PACKAGES`.

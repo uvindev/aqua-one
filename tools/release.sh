@@ -15,8 +15,9 @@ sha=$(shasum -a 256 "$apk" | cut -d' ' -f1)
 python3 -c 'import json,sys; print(json.dumps({"versionCode":int(sys.argv[1]),"versionName":sys.argv[2],"sha256":sys.argv[3],"notes":sys.argv[4]}))' \
   "$code" "$name" "$sha" "$notes" > app/build/version.json
 dest=/srv/storage/apps/car/public
-scp "$apk" "$THINKPAD:$dest/aqua-one.apk.new"
+scp "$apk" "$THINKPAD:$dest/aqua-one-$code.apk"
 scp app/build/version.json "$THINKPAD:$dest/version.json.new"
-# APK first, then version.json, so a player never sees a version without its file.
-ssh "$THINKPAD" "mv $dest/aqua-one.apk.new $dest/aqua-one.apk && mv $dest/version.json.new $dest/version.json"
+# Versioned APK for the in-app updater (no stale CDN copy can match a new version), aqua-one.apk for
+# the download page. APK first, then version.json, so a player never sees a version without its file.
+ssh "$THINKPAD" "cp $dest/aqua-one-$code.apk $dest/aqua-one.apk && mv $dest/version.json.new $dest/version.json"
 echo "released $name ($code) sha256 $sha"

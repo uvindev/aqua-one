@@ -11,6 +11,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.database.ContentObserver
 import android.net.Uri
@@ -18,7 +19,6 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.os.ParcelFileDescriptor
 import android.provider.Settings
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
@@ -31,6 +31,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import org.json.JSONObject
+import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
@@ -48,8 +49,6 @@ class SystemActivity : Activity() {
     private val stamp = SimpleDateFormat("HH:mm:ss", Locale.US)
     private val observers = mutableListOf<ContentObserver>()
     @Volatile private var running = false
-    private var downloadId = -1L
-    private var expectedSha = ""
 
     private val d get() = resources.displayMetrics.density
     private fun dp(v: Int) = (v * d).toInt()
@@ -130,17 +129,17 @@ class SystemActivity : Activity() {
     override fun onStart() {
         super.onStart()
         startDiagnostics()
+        // System broadcast from the download provider, so it must be exported; finishUpdate() re-checks everything.
+        registerReceiver(downloaded, IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE), RECEIVER_EXPORTED)
+        finishUpdate()
     }
 
     override fun onStop() {
         stopDiagnostics()
+        unregisterReceiver(downloaded)
         super.onStop()
     }
 
-    override fun onDestroy() {
-        if (downloadId >= 0) unregisterReceiver(downloaded)
-        super.onDestroy()
-    }
 
     // ---- UI helpers ---------------------------------------------------------------------------
 
@@ -302,8 +301,15 @@ class SystemActivity : Activity() {
     }
 
     // ---- Self-update from car.uvin.dev ---------------------------------------------------------
+    // The pending download lives in prefs, so leaving System mid-download doesn't lose it.
 
     private fun checkUpdate() {
+        if (!packageManager.canRequestPackageInstalls()) {
+            // Granting this on Android 11 restarts the app, so ask before downloading, not after.
+            updateStatus.text = "Allow updates to install, then check again."
+            open(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+            return
+        }
         updateStatus.text = "Checking…"
         Thread {
             val msg = try {
@@ -314,8 +320,8 @@ class SystemActivity : Activity() {
                 val code = j.getInt("versionCode")
                 if (code <= BuildConfig.VERSION_CODE) "Up to date (${BuildConfig.VERSION_NAME})."
                 else {
-                    expectedSha = j.getString("sha256").lowercase(Locale.ROOT)
-                    runOnUiThread { download(code) }
+                    val sha = j.getString("sha256").lowercase(Locale.ROOT)
+                    runOnUiThread { download(code, sha) }
                     "Downloading ${j.optString("versionName", "$code")}…"
                 }
             } catch (e: Exception) {
@@ -326,40 +332,61 @@ class SystemActivity : Activity() {
         }.start()
     }
 
-    private fun download(code: Int) {
-        val dm = getSystemService(DownloadManager::class.java)
-        if (downloadId < 0) {
-            registerReceiver(downloaded, IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE), RECEIVER_EXPORTED) // flag ignored below API 33
-        }
-        downloadId = dm.enqueue(DownloadManager.Request(Uri.parse("$RELEASES/aqua-one.apk"))
-            .setTitle("Aqua One update")
-            .setMimeType(APK)
-            .setDestinationInExternalFilesDir(this, null, "aqua-one-$code.apk"))
+    private fun download(code: Int, sha: String) {
+        // Versioned name: a CDN-cached copy of an older APK can never answer for this version.
+        val id = getSystemService(DownloadManager::class.java).enqueue(
+            DownloadManager.Request(Uri.parse("$RELEASES/aqua-one-$code.apk"))
+                .setTitle("Aqua One update")
+                .setMimeType(APK)
+                .setDestinationInExternalFilesDir(this, null, "aqua-one-$code.apk"))
+        MainActivity.prefs(this).edit().putLong("upd_id", id).putString("upd_sha", sha).putInt("upd_code", code).apply()
     }
 
     private val downloaded = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
-            if (i.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1) != downloadId) return
-            val dm = getSystemService(DownloadManager::class.java)
-            Thread {
-                // The broadcast can be spoofed; trust only DownloadManager's own status and the file's hash.
-                val done = dm.query(DownloadManager.Query().setFilterById(downloadId)).use {
-                    it.moveToFirst() && it.getInt(it.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)) == DownloadManager.STATUS_SUCCESSFUL
-                }
-                val ok = done && try { sha256(dm.openDownloadedFile(downloadId)) == expectedSha } catch (e: Exception) { false }
-                runOnUiThread {
-                    if (!ok) { updateStatus.text = "Download didn't match its checksum. Not installed."; return@runOnUiThread }
-                    updateStatus.text = "Installing…"
-                    open(Intent(Intent.ACTION_VIEW).setDataAndType(dm.getUriForDownloadedFile(downloadId), APK)
-                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))
-                }
-            }.start()
+            if (i.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1) == MainActivity.prefs(c).getLong("upd_id", -1)) finishUpdate()
         }
     }
 
-    private fun sha256(fd: ParcelFileDescriptor): String {
+    /** Runs on the completion broadcast, and on every visit in case it finished while System was closed. */
+    private fun finishUpdate() {
+        val p = MainActivity.prefs(this)
+        val id = p.getLong("upd_id", -1)
+        if (id < 0) return
+        val dm = getSystemService(DownloadManager::class.java)
+        // The broadcast can be spoofed; trust DownloadManager's own status, then the file itself.
+        val status = dm.query(DownloadManager.Query().setFilterById(id)).use {
+            if (it.moveToFirst()) it.getInt(it.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)) else DownloadManager.STATUS_FAILED
+        }
+        if (status != DownloadManager.STATUS_SUCCESSFUL && status != DownloadManager.STATUS_FAILED) return // still running
+        val code = p.getInt("upd_code", 0)
+        val sha = p.getString("upd_sha", "").orEmpty()
+        p.edit().remove("upd_id").remove("upd_sha").remove("upd_code").apply()
+        if (status == DownloadManager.STATUS_FAILED) { updateStatus.text = "Download didn't finish. Check again on Wi-Fi."; return }
+        val file = File(getExternalFilesDir(null), "aqua-one-$code.apk")
+        Thread {
+            val ok = try { sha256(file) == sha && isAquaOne(file, code) } catch (e: Exception) { false }
+            runOnUiThread {
+                if (!ok) { updateStatus.text = "Download didn't verify. Not installed."; return@runOnUiThread }
+                updateStatus.text = "Installing…"
+                open(Intent(Intent.ACTION_VIEW).setDataAndType(dm.getUriForDownloadedFile(id), APK)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+        }.start()
+    }
+
+    /** The hash proves the bytes arrived intact; this proves they are Aqua One at the promised version. */
+    private fun isAquaOne(file: File, code: Int): Boolean {
+        val pm = packageManager
+        val info = if (Build.VERSION.SDK_INT >= 33) pm.getPackageArchiveInfo(file.path, PackageManager.PackageInfoFlags.of(0))
+        else @Suppress("DEPRECATION") pm.getPackageArchiveInfo(file.path, 0)
+        val v = if (Build.VERSION.SDK_INT >= 28) info?.longVersionCode else @Suppress("DEPRECATION") info?.versionCode?.toLong()
+        return info?.packageName == packageName && v == code.toLong()
+    }
+
+    private fun sha256(file: File): String {
         val md = MessageDigest.getInstance("SHA-256")
-        ParcelFileDescriptor.AutoCloseInputStream(fd).use { s ->
+        file.inputStream().use { s ->
             val buf = ByteArray(64 * 1024)
             while (true) { val n = s.read(buf); if (n < 0) break; md.update(buf, 0, n) }
         }
