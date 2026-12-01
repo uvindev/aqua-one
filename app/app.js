@@ -26,18 +26,27 @@ const run = (v, f) => { if (has(v)) try { f(tg); } catch { /* unsupported on thi
 function keyboardLaunch() {
   try {
     return !!tg && typeof tg.sendData === 'function' && !!tg.platform && tg.platform !== 'unknown'
-      && !(tg.initDataUnsafe && tg.initDataUnsafe.query_id);
+      && !(tg.initDataUnsafe && tg.initDataUnsafe.query_id) && !startParam(); // a startapp launch is never a keyboard launch
   } catch { return false; }
 }
 
 // #s=<base64url UTF-8 JSON, no padding>. Anything bad -> null.
 // Clients add their tgWebApp* params to the fragment; whether after '&' or '?' is [UNVERIFIED]
 // (telegram-web-app.js parses both), so take s= wherever it sits and stop at the first non-base64url char.
+// Aqua One HQ: the pinned card opens t.me/<bot>?startapp=<snapshot>, which arrives as start_param (max 512, A-Za-z0-9_-).
+function startParam() {
+  try {
+    const sp = tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param;
+    return typeof sp === 'string' && /^[A-Za-z0-9_-]{1,512}$/.test(sp) ? sp : '';
+  } catch { return ''; }
+}
+const inTelegram = () => { try { return !!tg && !!tg.platform && tg.platform !== 'unknown'; } catch { return false; } };
+
 function snapshot() {
   try {
     const m = /(?:^#|[&?])s=([A-Za-z0-9_-]+)/.exec(location.hash);
-    if (!m) return null;
-    const b = m[1];
+    const b = m ? m[1] : startParam();
+    if (!b) return null;
     const b64 = b.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - b.length % 4) % 4);
     const o = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(atob(b64), c => c.charCodeAt(0))));
     return o && typeof o === 'object' && !Array.isArray(o) && o.v === 1 ? o : null;
@@ -258,7 +267,8 @@ function render(s) {
   $('route').hidden = !d && !nav;
 
   // 6 Actions: keyboard launch only, read-only otherwise
-  if (keyboardLaunch()) actions(); else $('hint').hidden = false;
+  // Keyboard launch: sendData. Any other launch inside Telegram (the HQ card): actions go via the private chat.
+  if (keyboardLaunch() || (inTelegram() && has('6.1'))) actions(); else $('hint').hidden = false;
 }
 
 const P = (cx, cy, r, a) => [cx + r * Math.cos(a * Math.PI / 180), cy + r * Math.sin(a * Math.PI / 180)].map(v => v.toFixed(2)).join(' ');
@@ -284,8 +294,23 @@ function rose(h) {
 }
 
 // ---------- 6 Actions ----------
+const BOT = 'AquaOneHQ_bot';
+const b64url = s => btoa(String.fromCharCode(...new TextEncoder().encode(s))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+
 function send(a, q) {
   run('6.1', t => t.HapticFeedback.notificationOccurred('success')); // before sendData: it closes the app
+  if (!keyboardLaunch()) {
+    // From the group, sendData isn't available: hand the action to the private chat as /start <action>.
+    // start allows 64 characters of A-Za-z0-9_-, so typed text is base64url and at most 45 bytes.
+    const p = q ? `${a}_${b64url(q)}` : a;
+    if (p.length > 64) {
+      $('hint').textContent = 'Too long to send from the group. Keep it under about 45 letters, or use Open Aqua One in your private chat with the bot.';
+      $('hint').hidden = false;
+      return;
+    }
+    run('6.1', t => t.openTelegramLink(`https://t.me/${BOT}?start=${p}`));
+    return;
+  }
   run('', t => t.sendData(JSON.stringify(q ? { a, q } : { a })));
   // sendData closes the app. Still open later means this client ignored it, so say where actions work.
   setTimeout(() => { $('hint').hidden = false; }, 1500);
