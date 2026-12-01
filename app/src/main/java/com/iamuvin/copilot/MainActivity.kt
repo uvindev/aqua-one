@@ -25,6 +25,8 @@ import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -65,6 +67,8 @@ class MainActivity : Activity() {
     private lateinit var tts: TextToSpeech
     private var ttsReady = false
     private var pendingSpeech: String? = null
+    private var pendingId = "aqua"
+    private var awaitingDest = false
     private var focus: AudioFocusRequest? = null
     private var recognizer: SpeechRecognizer? = null
     private var listening = false
@@ -80,6 +84,9 @@ class MainActivity : Activity() {
     private lateinit var weather: TextView
     private lateinit var speed: TextView
     private lateinit var speedLabel: TextView
+    private lateinit var gauge: SpeedGauge
+    private lateinit var today: TextView
+    private lateinit var status: TextView
     private lateinit var turn: TextView
     private lateinit var song: TextView
     private lateinit var playPause: ImageButton
@@ -115,6 +122,7 @@ class MainActivity : Activity() {
         setContentView(R.layout.activity_main)
         signature()
         prefs = prefs(this)
+        if (BuildConfig.DEBUG) prefs.getString("tg_api", null)?.let { Telegram.api = it }
         audio = getSystemService(AudioManager::class.java)
 
         root = findViewById(R.id.root)
@@ -127,6 +135,9 @@ class MainActivity : Activity() {
         weather = findViewById(R.id.weather)
         speed = findViewById(R.id.speed)
         speedLabel = findViewById(R.id.speedLabel)
+        gauge = findViewById(R.id.gauge)
+        today = findViewById(R.id.today)
+        status = findViewById(R.id.status)
         turn = findViewById(R.id.turn)
         song = findViewById(R.id.song)
         playPause = findViewById(R.id.playPause)
@@ -138,18 +149,21 @@ class MainActivity : Activity() {
         mark = findViewById(R.id.mark)
         markLine = findViewById(R.id.markLine)
 
-        tts = TextToSpeech(this) { status ->
+        tts = TextToSpeech(this, { status ->
             if (status == TextToSpeech.SUCCESS) {
                 tts.language = Locale.UK
                 applyVoice(tts, this)
                 tts.setAudioAttributes(speechAttrs)
                 ttsReady = true
-                pendingSpeech?.let { pendingSpeech = null; speak(it) }
+                pendingSpeech?.let { pendingSpeech = null; speak(it, id = pendingId) }
             } else Log.w(TAG, "TTS init failed: $status")
-        }
+        }, GOOGLE_TTS) // Google's engine carries the female en-GB voices; falls back to the default engine
         tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(id: String?) = runOnUiThread { setDot(Dot.SPEAKING) }
-            override fun onDone(id: String?) = runOnUiThread { doneSpeaking() }
+            override fun onDone(id: String?) = runOnUiThread {
+                doneSpeaking()
+                if (id == ASK && !listening) listen(destination = true) // "Where would you like to go?"
+            }
             override fun onStop(id: String?, interrupted: Boolean) = runOnUiThread { doneSpeaking() } // tts.stop() lands here, not onDone
             override fun onError(id: String?, code: Int) = runOnUiThread { doneSpeaking() }
             @Deprecated("Required by the abstract class")
@@ -157,6 +171,9 @@ class MainActivity : Activity() {
         })
 
         clock.setOnLongClickListener { openSystem(); true }
+        turn.setOnClickListener { pendingDest?.let { navigate(it); pendingDest = null; showTurn() } }
+        listOf(R.id.tileNav, R.id.tileCarPlay, R.id.tileMusic, R.id.tileApps, R.id.voice, R.id.prev, R.id.playPause, R.id.next, R.id.turn)
+            .forEach { press(findViewById(it)) }
         findViewById<View>(R.id.voice).setOnClickListener { listen() }
         findViewById<View>(R.id.tileNav).setOnClickListener { openMaps() }
         findViewById<View>(R.id.tileMusic).setOnClickListener {
@@ -221,10 +238,11 @@ class MainActivity : Activity() {
 
     private fun runStartup() {
         Log.i(TAG, "start-up sequence")
+        Telegram.send(this, "${callSign(this)} is on." + (lastLoc?.let { " " + mapLink(it) } ?: ""))
         ui.removeCallbacks(revealCar)
         if (kmh >= MOVING_KMH) { // never animate while moving
             startup.visibility = View.GONE
-            if (!needsSetup()) speak(preflight())
+            if (!needsSetup()) greetAndAsk()
             return
         }
         startup.animate().cancel()
@@ -242,7 +260,7 @@ class MainActivity : Activity() {
             }
             start()
         }
-        ui.postDelayed({ if (!needsSetup()) speak(preflight()) }, 900)
+        ui.postDelayed({ if (!needsSetup()) greetAndAsk() }, 900)
         ui.postDelayed(revealCar, 2300)
     }
 
@@ -253,13 +271,31 @@ class MainActivity : Activity() {
         }.start()
     }
 
-    private fun preflight(): String {
+    /** Start-up briefing: welcome, time, weather, what the car knows about itself, then the question. */
+    private fun preflight(ask: Boolean): String {
         val name = prefs.getString("name", "").orEmpty()
-        val day = SimpleDateFormat("EEEE", Locale.UK).format(Date())
-        val lines = mutableListOf("${greetWord()}${if (name.isBlank()) "" else ", $name"}. It's ${timeNow()}, $day.")
+        val plate = prefs.getString("plate", "").orEmpty()
+        val day = SimpleDateFormat("EEEE, d MMMM", Locale.UK).format(Date())
+        val lines = mutableListOf("Welcome to IAMUVIN Toyota Aqua.",
+            "${greetWord()}${if (name.isBlank()) "" else ", $name"}. It's ${timeNow()}, $day.")
         weatherLine?.let { lines += it }
-        lines += "All systems go. Cleared for departure."
+        val gps = if (fixAt > 0 && SystemClock.elapsedRealtime() - fixAt < 10_000) "GPS is locked" else "GPS is searching"
+        val link = if (Telegram.linked(this)) ", and Telegram is connected" else ""
+        lines += "Your Aqua${if (plate.isBlank()) "" else ", $plate,"} is ready. $gps$link."
+        if (todayMetres >= 500) lines += "You've driven ${String.format(Locale.UK, "%.0f", todayMetres / 1000f)} kilometres today."
+        lines += "All systems go."
+        lines += if (ask) "Where would you like to go?" else "Cleared for departure."
         return lines.joinToString(" ")
+    }
+
+    /** Waits up to 3 s for the weather so the briefing can include it, then speaks and listens for a destination. */
+    private fun greetAndAsk() {
+        val deadline = SystemClock.elapsedRealtime() + 3000
+        fun go() {
+            if (weatherLine == null && SystemClock.elapsedRealtime() < deadline) ui.postDelayed({ go() }, 250)
+            else speak(preflight(ask = true), id = ASK)
+        }
+        go()
     }
 
     private fun greetWord(): String {
@@ -276,22 +312,33 @@ class MainActivity : Activity() {
         override fun run() {
             val now = Date()
             val t = timeNow()
-            if (clock.text.toString() != t) clock.text = t
+            if (clock.text.toString() != t) clock.text = proportionalColon(t)
             val d = SimpleDateFormat("EEEE · d MMMM", Locale.UK).format(now).uppercase(Locale.UK)
             if (date.text.toString() != d) date.text = d
             refreshGreeting()
             if (kmh > 0 && SystemClock.elapsedRealtime() - fixAt > 10_000) onSpeed(0f) // GPS lost
             updateGlance()
             applyNight()
+            updateStatus()
+            if (++ticks % 10 == 0) { pollTelegram(); saveToday() }
             if (needsSetup() && setupDialog == null && startup.visibility == View.GONE && kmh < MOVING_KMH) {
                 setupDialog = showSetup(this@MainActivity, first = true) {
                     setupDialog = null
                     refreshIdentity()
-                    speak(preflight())
+                    greetAndAsk()
                 }
             }
             ui.postDelayed(this, 1000)
         }
+    }
+
+    /** Tabular digits keep the clock still, but a tabular colon reads "10 : 18"; set the colon proportional. */
+    private fun proportionalColon(t: String): CharSequence = android.text.SpannableString(t).apply {
+        val i = t.indexOf(':')
+        if (i >= 0) setSpan(object : android.text.style.MetricAffectingSpan() {
+            override fun updateMeasureState(p: android.text.TextPaint) { p.fontFeatureSettings = null }
+            override fun updateDrawState(p: android.text.TextPaint) { p.fontFeatureSettings = null }
+        }, i, i + 1, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
     }
 
     private fun needsSetup() = !prefs.contains("name")
@@ -341,12 +388,18 @@ class MainActivity : Activity() {
         val main = getColor(if (n) R.color.amber else R.color.text)
         listOf(greeting, clock, speed, turn, song).forEach { it.setTextColor(main) }
         stage.lights = n
+        gauge.setNight(n)
     }
 
     // ---- GPS and weather ----------------------------------------------------------------------
 
     private val gps = object : LocationListener {
         override fun onLocationChanged(l: Location) {
+            val prev = lastLoc
+            if (prev != null && l.hasSpeed() && l.speed * 3.6f > 3f) {
+                todayMetres += prev.distanceTo(l)
+                todaySeconds += ((l.time - prev.time) / 1000L).coerceIn(0L, 5L)
+            }
             lastLoc = l
             fixAt = SystemClock.elapsedRealtime()
             val v = if (l.hasSpeed()) l.speed * 3.6f else 0f
@@ -363,6 +416,7 @@ class MainActivity : Activity() {
     private fun onSpeed(v: Float) {
         kmh = v
         speed.text = v.roundToInt().toString()
+        gauge.setSpeed(v)
         speedLabel.text = if (heading.isEmpty()) "KM/H" else "KM/H · $heading"
         stage.moving = v >= MOVING_KMH
         if (stage.moving) pulse?.cancel()
@@ -415,15 +469,23 @@ class MainActivity : Activity() {
 
     // ---- Voice out --------------------------------------------------------------------------
 
-    private fun speak(text: String, guidance: Boolean = false) {
+    private fun speak(text: String, guidance: Boolean = false, id: String = "aqua") {
         caption.text = text
-        if (BuildConfig.DEBUG) Log.d(TAG, "say: $text")
+        if (BuildConfig.DEBUG) Log.d(TAG, "say: ${spoken(text)}")
         val wait = CarListener.mapsChangedAt + 3000 - SystemClock.elapsedRealtime()
-        if (!guidance && wait > 0) { ui.postDelayed({ speak(text) }, wait); return } // let Google Maps finish
-        if (!ttsReady) { pendingSpeech = text; return }
+        if (!guidance && wait > 0) { ui.postDelayed({ speak(text, id = id) }, wait); return } // let Google Maps finish
+        if (!ttsReady) { pendingSpeech = text; pendingId = id; return }
         focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
             .setAudioAttributes(speechAttrs).build().also { audio.requestAudioFocus(it) }
-        tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "aqua")
+        tts.speak(spoken(text), TextToSpeech.QUEUE_FLUSH, null, id)
+    }
+
+    /** Caption text → what the voice says: the brand as words, the plate letter by letter. */
+    private fun spoken(text: String): String {
+        var say = text.replace("IAMUVIN", "I am Uvin")
+        val plate = prefs.getString("plate", "").orEmpty()
+        if (plate.isNotBlank()) say = say.replace(plate, plate.map { if (it.isWhitespace()) "," else it.toString() }.joinToString(" "))
+        return say
     }
 
     private fun doneSpeaking() {
@@ -454,8 +516,9 @@ class MainActivity : Activity() {
 
     // ---- Voice in ---------------------------------------------------------------------------
 
-    private fun listen() {
+    private fun listen(destination: Boolean = false) {
         if (listening) { recognizer?.stopListening(); return }
+        awaitingDest = destination
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 2)
             return
@@ -474,12 +537,14 @@ class MainActivity : Activity() {
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-GB")
             .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true))
         listening = true
+        if (BuildConfig.DEBUG) Log.d(TAG, "listening (destination=$destination)")
         setDot(Dot.LISTENING)
-        hint.text = "Listening…"
+        hint.text = if (destination) "Where to? Say a place, home, or not now." else "Listening…"
     }
 
     private fun stopListening() {
         listening = false
+        if (awaitingDest) ui.postDelayed({ awaitingDest = false }, 500) // let onResults read it first
         setDot(Dot.IDLE)
         refreshIdentity()
     }
@@ -497,7 +562,14 @@ class MainActivity : Activity() {
         override fun onEndOfSpeech() {}
         override fun onError(error: Int) {
             stopListening()
-            hint.text = "Didn't catch that. Tap to try again."
+            hint.text = when (error) {
+                SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Didn't catch that. Tap and speak after the tone."
+                SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT, SpeechRecognizer.ERROR_SERVER ->
+                    "Speech needs the offline English pack, or internet."
+                SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Microphone is off. System › Allow location and microphone."
+                SpeechRecognizer.ERROR_AUDIO -> "No signal from the microphone."
+                else -> "Didn't catch that. Tap to try again."
+            }
         }
         override fun onResults(results: Bundle?) {
             stopListening()
@@ -511,8 +583,14 @@ class MainActivity : Activity() {
     private fun handle(said: String) {
         val t = said.lowercase(Locale.UK).trim().trimEnd('.', '?', '!')
         if (BuildConfig.DEBUG) Log.d(TAG, "heard: $t") // transcripts can hold a passenger's name
-        Regex("^(?:navigate to|take me to|go to) (.+)").find(t)?.let { navigate(it.groupValues[1]); return }
-        Regex("^(?:this is|my name is|say hello to) (\\p{L}+)").find(t)?.let {
+        if (awaitingDest) { // answer to "Where would you like to go?"
+            awaitingDest = false
+            if (t in NOT_NOW) { speak("Okay. I'm here when you need me."); return }
+            if (t == "home" || t == "go home") { handle("take me home"); return }
+            if (!isCommand(t)) { speak("Setting a course for $t."); navigate(t); return }
+        }
+        NAV.find(t)?.let { navigate(it.groupValues[1]); return }
+        WELCOME.find(t)?.let {
             // Passenger name lives only in this sentence. It is never stored.
             val n = it.groupValues[1].replaceFirstChar { c -> c.titlecase(Locale.UK) }
             speak("Welcome aboard, $n. Good to have you with us.")
@@ -536,7 +614,7 @@ class MainActivity : Activity() {
             t.startsWith("what time") -> speak("It's ${timeNow()}.")
             t.startsWith("how fast") -> speak("We're doing ${kmh.roundToInt()} kilometres an hour.")
             "weather" in t -> speak(weatherLine ?: "I don't have the weather right now.")
-            t == "status" || t == "good morning" -> speak(preflight())
+            t == "status" || t == "good morning" -> speak(preflight(ask = false))
             t == "who are you" -> speak("I'm ${callSign(this)}, your co-pilot. Designed by IAMUVIN.")
             t == "open settings" -> openSystem()
             t == "show me the car" -> stage.spin()
@@ -544,6 +622,9 @@ class MainActivity : Activity() {
                 "and tell you the time, speed and weather.")
         }
     }
+
+    private fun isCommand(t: String) = t in EXACT_COMMANDS || NAV.containsMatchIn(t) || WELCOME.containsMatchIn(t) ||
+        listOf("carplay", "car play", "phone link", "weather").any { it in t } || t.startsWith("what time") || t.startsWith("how fast")
 
     // ---- Actions ----------------------------------------------------------------------------
 
@@ -617,7 +698,7 @@ class MainActivity : Activity() {
     }
 
     private fun showTurn() {
-        turn.text = CarListener.turn ?: "No active route"
+        turn.text = CarListener.turn ?: pendingDest?.let { "From Telegram: $pendingLabel. Tap to go." } ?: "No active route"
     }
 
     // ---- Driving guidance: Aqua One speaks Google Maps' next manoeuvre --------------------------
@@ -649,6 +730,101 @@ class MainActivity : Activity() {
         if (m < 1000) "In ${(m + 5) / 10 * 10} metres"
         else "In ${String.format(Locale.UK, "%.1f", m / 1000f).removeSuffix(".0")} kilometres"
 
+    // ---- Today, status line, press feedback -------------------------------------------------
+
+    private var todayMetres = 0f
+    private var todaySeconds = 0L
+    private var todayKey = ""
+    private var ticks = 0
+
+    private fun saveToday() {
+        val key = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+        if (todayKey != key) { // first run or a new day: load, or start from zero
+            val same = prefs.getString("today_date", null) == key
+            todayMetres = if (same) prefs.getFloat("today_m", 0f) else 0f
+            todaySeconds = if (same) prefs.getLong("today_s", 0L) else 0L
+            todayKey = key
+        }
+        prefs.edit().putString("today_date", key).putFloat("today_m", todayMetres).putLong("today_s", todaySeconds).apply()
+    }
+
+    private fun todayText(): String {
+        val km = String.format(Locale.UK, "%.1f", todayMetres / 1000f)
+        return "Today $km km · ${todaySeconds / 3600}:${String.format(Locale.US, "%02d", todaySeconds / 60 % 60)}"
+    }
+
+    private fun updateStatus() {
+        if (todayKey.isEmpty()) saveToday()
+        val t = todayText()
+        if (today.text.toString() != t) today.text = t
+        val gpsOk = SystemClock.elapsedRealtime() - fixAt < 10_000 && fixAt > 0
+        val cm = getSystemService(ConnectivityManager::class.java)
+        val online = cm.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+        val parts = mutableListOf(if (gpsOk) "GPS locked" else "No GPS", if (online) "Online" else "Offline")
+        if (Telegram.linked(this)) parts += "Telegram"
+        val s = parts.joinToString(" · ")
+        if (status.text.toString() != s) status.text = s
+    }
+
+    /** Press feedback on cards and tiles. Skipped while moving (rule 5). */
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    private fun press(v: View) = v.setOnTouchListener { view, e ->
+        if (!stage.moving) when (e.actionMasked) {
+            android.view.MotionEvent.ACTION_DOWN -> view.animate().scaleX(0.97f).scaleY(0.97f).setDuration(90).start()
+            android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL ->
+                view.animate().scaleX(1f).scaleY(1f).setDuration(180).setInterpolator(android.view.animation.OvershootInterpolator(2f)).start()
+        }
+        false
+    }
+
+    // ---- Telegram (direct Bot API, see Telegram.kt) --------------------------------------------
+
+    private var polling = false
+    private var pendingDest: String? = null
+    private var pendingLabel = ""
+
+    private fun pollTelegram() {
+        if (polling || Telegram.token(this) == null) return
+        polling = true
+        Thread {
+            Telegram.poll(this) { m -> runOnUiThread { onTelegram(m) } }
+            runOnUiThread { polling = false }
+        }.start()
+    }
+
+    private fun onTelegram(m: JSONObject) {
+        val loc = m.optJSONObject("location")
+        if (loc != null) {
+            val title = m.optJSONObject("venue")?.optString("title").orEmpty().ifBlank { "a shared location" }
+            setDestination("${loc.getDouble("latitude")},${loc.getDouble("longitude")}", title)
+            return
+        }
+        val t = m.optString("text").trim()
+        when {
+            t.startsWith("/where") -> Telegram.send(this, lastLoc?.let { "${if (kmh >= MOVING_KMH) "Driving ${kmh.roundToInt()} km/h" else "Parked"}. ${mapLink(it)}" } ?: "No GPS fix yet.")
+            t.startsWith("/status") -> Telegram.send(this, listOfNotNull(
+                if (kmh >= MOVING_KMH) "Driving ${kmh.roundToInt()} km/h" else "Parked",
+                weather.text.toString().takeIf { it.isNotBlank() },
+                todayText(), status.text.toString()).joinToString("\n"))
+            t.startsWith("/say ") -> {
+                speak("Message from Telegram. " + t.removePrefix("/say ").trim().take(200))
+                Telegram.send(this, "Said it in the car.")
+            }
+            t.startsWith("/go ") -> t.removePrefix("/go ").trim().takeIf { it.isNotEmpty() }?.let { setDestination(it, it) }
+            else -> Telegram.send(this, "Commands: /status, /where, /say <text>, /go <place>. Or share a location to send it to the car.")
+        }
+    }
+
+    private fun setDestination(q: String, label: String) {
+        pendingDest = q
+        pendingLabel = label.take(60)
+        showTurn()
+        speak("New destination from Telegram: $pendingLabel. Tap the route card to go.")
+        Telegram.send(this, "Sent to the car: $pendingLabel. It's waiting on the route card.")
+    }
+
+    private fun mapLink(l: Location) = String.format(Locale.US, "https://maps.google.com/?q=%.5f,%.5f", l.latitude, l.longitude)
+
     // ---- Car power ---------------------------------------------------------------------------
 
     private val power = object : BroadcastReceiver() {
@@ -656,6 +832,9 @@ class MainActivity : Activity() {
             when (i.action) {
                 Intent.ACTION_SCREEN_OFF -> {
                     prefs.edit().putLong("screen_off_at", System.currentTimeMillis()).apply()
+                    saveToday()
+                    lastLoc?.let { Telegram.send(c, "Parked. ${mapLink(it)}") }
+                    pollTelegram() // try to deliver before the player sleeps
                     recognizer?.cancel()
                     tts.stop()
                 }
@@ -685,6 +864,13 @@ class MainActivity : Activity() {
         const val TAG = "AquaOne"
         const val MAPS = "com.google.android.apps.maps"
         const val MOVING_KMH = 5f
+        private const val GOOGLE_TTS = "com.google.android.tts"
+        private const val ASK = "ask"
+        private val NAV = Regex("^(?:navigate to|take me to|go to) (.+)")
+        private val WELCOME = Regex("^(?:this is|my name is|say hello to) (\\p{L}+)")
+        private val NOT_NOW = setOf("no", "nowhere", "not now", "no thanks", "no thank you", "nothing", "cancel", "not yet")
+        private val EXACT_COMMANDS = setOf("save this as home", "take me home", "play", "pause", "next", "previous",
+            "status", "good morning", "who are you", "open settings", "show me the car")
         private const val WEATHER_EVERY = 30 * 60_000L
         private val COMPASS = arrayOf("N", "NE", "E", "SE", "S", "SW", "W", "NW")
         private val PHONE_LINK = listOf("zlink", "carbit", "phone link", "phonelink", "tlink", "autokit", "carplay")

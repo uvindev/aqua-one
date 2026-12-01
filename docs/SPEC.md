@@ -92,10 +92,14 @@ Get in, and the car greets you by name, runs a pre-flight check out loud, and sh
 
 **Start-up pre-flight check.** Each line is spoken only when it has content.
 
-> Good {morning|afternoon|evening}, {name}. It's {7:41 AM}, {Tuesday}.
+> Welcome to IAMUVIN Toyota Aqua. Good {morning|afternoon|evening}, {name}. It's {7:41 AM}, {Tuesday, 1 December}.
 > Outside it's {29} degrees and {cloudy}. {Rain is likely in the next few hours.}
-> {Revenue licence is due in 9 days.} {About 210 km of range.}
-> All systems go. Cleared for departure.
+> Your Aqua, {plate}, is ready. GPS is {locked|searching}{, and Telegram is connected}. {You've driven 12 kilometres today.}
+> All systems go. Where would you like to go?
+
+Then it listens: a place navigates there, "home" goes home, "not now" ends it. It waits up to 3 s for the weather. The voice says "I am Uvin" for IAMUVIN and spells the plate. Fuel and battery lines arrive with OBD (M4); nothing is spoken that the car can't measure.
+
+**Telegram, direct (added 2026-12-01).** No server needed: paste the @BotFather token in System › Link Telegram, then send /start within 10 minutes. Only that chat is obeyed. `/status`, `/where`, `/say <text>` (spoken in the car), `/go <place>` or a shared location (waits on the route card, tap to go). The car sends "is on" at start-up and "Parked" with a map link at power-off, queued while offline. The M3 server adds the Mini App later.
 
 **Voice.** A female en-GB Google TTS voice, chosen by measured pitch: `en-gb-x-gba` (230 Hz), then `fis`, then `gbc`. System › Co-pilot voice cycles them with a sample line. Speech rate 0.95 for road noise.
 

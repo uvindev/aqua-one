@@ -161,6 +161,26 @@ class CarStage(context: Context, attrs: AttributeSet?) : View(context, attrs) {
         }
         canvas.drawRect(dst, mask) // feather the edges so the studio backdrop melts into the cockpit
         canvas.restoreToCount(layer)
+        drawDial(canvas)
+    }
+
+    private val dot = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val dotOn = context.getColor(R.color.champagne)
+    private val dotOff = context.getColor(R.color.hairline)
+
+    /** One dot per angle under the car; the lit one is where you are in the turn. */
+    private fun drawDial(c: Canvas) {
+        if (available.size < 2) return
+        val d = resources.displayMetrics.density
+        val gap = 14 * d
+        val y = height - 6 * d
+        var x = width / 2f - gap * (available.size - 1) / 2f
+        val showing = if (next >= 0 && t > 0.5f) next else index
+        for (i in available) {
+            dot.color = if (i == showing) dotOn else dotOff
+            c.drawCircle(x, y, if (i == showing) 3.5f * d else 2.5f * d, dot)
+            x += gap
+        }
     }
 
     // Smoothstep over the middle half: each angle stays solid at the ends, so the swap reads as a turn, not a double image.

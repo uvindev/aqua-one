@@ -100,39 +100,70 @@
                     android:textColor="@color/text2"
                     android:textSize="16sp" />
 
-                <LinearLayout
+                <TextView
+                    android:id="@+id/status"
+                    style="@style/Label"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:gravity="end"
+                    android:maxLines="1"
+                    android:textSize="11sp" />
+
+                <FrameLayout
                     android:layout_width="match_parent"
                     android:layout_height="0dp"
                     android:layout_marginTop="12dp"
                     android:layout_weight="1"
-                    android:background="@drawable/bg_card"
-                    android:gravity="center"
-                    android:orientation="vertical"
-                    android:padding="12dp">
+                    android:background="@drawable/bg_card">
 
-                    <TextView
-                        android:id="@+id/speed"
+                    <com.iamuvin.copilot.SpeedGauge
+                        android:id="@+id/gauge"
                         android:layout_width="match_parent"
-                        android:layout_height="0dp"
-                        android:layout_weight="1"
-                        android:autoSizeMaxTextSize="140sp"
-                        android:autoSizeMinTextSize="32sp"
-                        android:autoSizeTextType="uniform"
-                        android:fontFamily="@font/schibsted_500"
-                        android:fontFeatureSettings="tnum"
-                        android:gravity="center"
-                        android:includeFontPadding="false"
-                        android:maxLines="1"
-                        android:text="0"
-                        android:textColor="@color/text" />
+                        android:layout_height="match_parent" />
 
-                    <TextView
-                        android:id="@+id/speedLabel"
-                        style="@style/Label"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="KM/H" />
-                </LinearLayout>
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:gravity="center_horizontal"
+                        android:orientation="vertical"
+                        android:paddingHorizontal="56dp"
+                        android:paddingTop="44dp"
+                        android:paddingBottom="10dp">
+
+                        <TextView
+                            android:id="@+id/speed"
+                            android:layout_width="match_parent"
+                            android:layout_height="0dp"
+                            android:layout_weight="1"
+                            android:autoSizeMaxTextSize="120sp"
+                            android:autoSizeMinTextSize="28sp"
+                            android:autoSizeTextType="uniform"
+                            android:fontFamily="@font/schibsted_500"
+                            android:fontFeatureSettings="tnum"
+                            android:gravity="center"
+                            android:includeFontPadding="false"
+                            android:maxLines="1"
+                            android:text="0"
+                            android:textColor="@color/text" />
+
+                        <TextView
+                            android:id="@+id/speedLabel"
+                            style="@style/Label"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="KM/H" />
+
+                        <TextView
+                            android:id="@+id/today"
+                            style="@style/Label"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:fontFeatureSettings="tnum"
+                            android:textColor="@color/text2" />
+                    </LinearLayout>
+                </FrameLayout>
 
                 <TextView
                     android:id="@+id/turn"
@@ -142,7 +173,6 @@
                     android:background="@drawable/bg_card"
                     android:ellipsize="end"
                     android:fontFamily="@font/schibsted_500"
-                    android:fontFeatureSettings="tnum"
                     android:maxLines="2"
                     android:minHeight="56dp"
                     android:gravity="center_vertical"

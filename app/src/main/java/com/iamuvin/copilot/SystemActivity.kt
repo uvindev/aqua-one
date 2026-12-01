@@ -51,6 +51,7 @@ class SystemActivity : Activity() {
     @Volatile private var running = false
 
     private lateinit var voiceButton: TextView
+    private lateinit var telegramButton: TextView
     private var voiceTts: TextToSpeech? = null
     private var diagTts: TextToSpeech? = null
     private val d get() = resources.displayMetrics.density
@@ -70,8 +71,14 @@ class SystemActivity : Activity() {
         left.addView(action("Driver, plate and call sign") {
             MainActivity.showSetup(this, first = false) { toast("Saved.") }
         })
-        voiceButton = action("Co-pilot voice") { nextVoice() }
+        voiceButton = action("Co-pilot voice: tap to hear the next one") { nextVoice() }
         left.addView(voiceButton)
+        telegramButton = action(telegramLabel()) { telegramAction() }
+        left.addView(telegramButton)
+        telegramButton.setOnLongClickListener {
+            if (Telegram.token(this) != null) { Telegram.unlink(this); telegramButton.text = telegramLabel(); toast("Telegram unlinked.") }
+            true
+        }
         left.addView(action("Allow location and microphone") {
             requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.RECORD_AUDIO), 1)
         })
@@ -133,6 +140,7 @@ class SystemActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
+        telegramButton.text = telegramLabel()
         startDiagnostics()
         // System broadcast from the download provider, so it must be exported; finishUpdate() re-checks everything.
         registerReceiver(downloaded, IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE), RECEIVER_EXPORTED)
@@ -143,6 +151,40 @@ class SystemActivity : Activity() {
         voiceTts?.shutdown()
         diagTts?.shutdown()
         super.onDestroy()
+    }
+
+    private fun telegramLabel() = when {
+        Telegram.linked(this) -> "Telegram: linked (hold to unlink)"
+        Telegram.token(this) != null -> "Telegram: send /start to your bot"
+        else -> "Link Telegram"
+    }
+
+    /** Paste the @BotFather token once; then /start from your own account links the chat. */
+    private fun telegramAction() {
+        if (MainActivity.kmh >= MainActivity.MOVING_KMH) { toast("Available when the car is stopped."); return }
+        val field = android.widget.EditText(this).apply {
+            hint = "Bot token from @BotFather"
+            isSingleLine = true
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        val pad = dp(24)
+        val box = LinearLayout(this).apply { setPadding(pad, pad / 2, pad, 0); addView(field, LinearLayout.LayoutParams(-1, -2)) }
+        AlertDialog.Builder(this, R.style.AquaDialog)
+            .setTitle("Link Telegram")
+            .setMessage("Create a bot with @BotFather, paste its token here, then send /start to the bot from your own Telegram within 10 minutes.")
+            .setView(box)
+            .setPositiveButton("Link") { _, _ ->
+                val token = field.text.toString().trim()
+                Thread {
+                    val bot = Telegram.begin(this, token)
+                    runOnUiThread {
+                        toast(if (bot == null) "That token didn't work, or there's no internet." else "Now send /start to @$bot.")
+                        telegramButton.text = telegramLabel()
+                    }
+                }.start()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     /** Each tap moves to the next offline en-GB voice, saves it and plays a sample line. */
@@ -159,7 +201,7 @@ class SystemActivity : Activity() {
         p.edit().putString("voice", v.name).apply()
         t.voice = v
         t.setSpeechRate(0.95f)
-        voiceButton.text = "Co-pilot voice ${vs.indexOf(v) + 1} of ${vs.size}"
+        voiceButton.text = "Co-pilot voice ${vs.indexOf(v) + 1} of ${vs.size}${if (v.name in MainActivity.FEMALE_GB) ", female" else ""}"
         t.speak("Hello, I'm ${MainActivity.callSign(this)}. In 200 metres, turn left.", TextToSpeech.QUEUE_FLUSH, null, "sample")
     }
 
