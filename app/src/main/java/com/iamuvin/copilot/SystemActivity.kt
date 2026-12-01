@@ -51,6 +51,7 @@ class SystemActivity : Activity() {
     @Volatile private var running = false
 
     private lateinit var voiceButton: TextView
+    private lateinit var offlineVoice: TextView
     private lateinit var telegramButton: TextView
     private var voiceTts: TextToSpeech? = null
     private var diagTts: TextToSpeech? = null
@@ -92,6 +93,19 @@ class SystemActivity : Activity() {
         left.addView(action("Allow updates to install") {
             open(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
         })
+
+        left.addView(label("Offline", top = 20))
+        offlineVoice = action("Offline voice: checking…") {
+            val i = Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA)
+            try { startActivity(Intent(i).setPackage(MainActivity.GOOGLE_TTS)) } catch (e: Exception) { open(i) }
+        }
+        left.addView(offlineVoice)
+        left.addView(action("Offline maps: download Sri Lanka") {
+            packageManager.getLaunchIntentForPackage(MainActivity.MAPS)?.let { open(it) } ?: toast("Google Maps isn't installed.")
+        })
+        left.addView(note("In Google Maps: profile picture › Offline maps › Select your own map, cover Sri Lanka, Download. Navigation then works with no signal."))
+        left.addView(action("Offline speech recognition") { open(Intent(Settings.ACTION_VOICE_INPUT_SETTINGS)) })
+        left.addView(note("Choose Google › Offline speech recognition › English (UK). Without it, voice commands need internet."))
 
         left.addView(label("Update", top = 20))
         left.addView(action("Check for update") { checkUpdate() })
@@ -242,6 +256,13 @@ class SystemActivity : Activity() {
         setOnClickListener { onClick() }
     }
 
+    private fun note(s: String) = TextView(this).apply {
+        text = s
+        setTextColor(getColor(R.color.text3))
+        textSize = 13f
+        setPadding(dp(4), dp(6), dp(4), 0)
+    }
+
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
 
     private fun open(i: Intent) {
@@ -275,6 +296,12 @@ class SystemActivity : Activity() {
             val t = diagTts ?: return@TextToSpeech
             if (status == TextToSpeech.SUCCESS) {
                 val offline = MainActivity.gbVoices(t)
+                val female = offline.firstOrNull { it.name in MainActivity.FEMALE_GB }
+                ui.post {
+                    offlineVoice.text = if (female != null) "Offline voice: ready, female en-GB (${female.name.removePrefix("en-gb-x-").removeSuffix("-local")})"
+                    else "Offline voice: tap to install English (UK)"
+                    offlineVoice.setTextColor(getColor(if (female != null) R.color.text else R.color.signal))
+                }
                 log("TTS engine ${t.defaultEngine}, offline en-GB voices: ${offline.joinToString { it.name }.ifEmpty { "none" }}")
                 // Debug only: one sample per voice in cache/, to check pitch (which voices are female) off-device.
                 if (BuildConfig.DEBUG) offline.forEach { v ->

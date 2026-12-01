@@ -864,7 +864,7 @@ class MainActivity : Activity() {
         const val TAG = "AquaOne"
         const val MAPS = "com.google.android.apps.maps"
         const val MOVING_KMH = 5f
-        private const val GOOGLE_TTS = "com.google.android.tts"
+        const val GOOGLE_TTS = "com.google.android.tts"
         private const val ASK = "ask"
         private val NAV = Regex("^(?:navigate to|take me to|go to) (.+)")
         private val WELCOME = Regex("^(?:this is|my name is|say hello to) (\\p{L}+)")
