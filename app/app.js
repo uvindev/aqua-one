@@ -278,6 +278,21 @@ function li(text, dot) {
   return el;
 }
 
+// "Live" under 2 min old, else when the car went quiet (CarPlay holds its Wi-Fi). Re-checked every 30 s.
+const LIVE_S = 120;
+let shown = null;
+function freshness() {
+  if (!shown) return;
+  const el = $('stale'), tt = when(shown.s.t);
+  if (tt === null) { el.hidden = true; return; }
+  const live = !shown.ro && nowS() - tt < LIVE_S;
+  const at = new Date(tt * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  put(el, live ? 'Live' : `Car offline since ${at} · last known state${shown.ro ? ', read-only' : ''}`);
+  el.classList.toggle('live', live);
+  el.hidden = false;
+}
+setInterval(freshness, 30_000);
+
 function render(s, ro) {
   $('empty').hidden = true;
   const call = str(s.c, 40), name = str(s.n, 40), plate = str(s.p, 24);
@@ -287,7 +302,7 @@ function render(s, ro) {
 
   // t must be a real time no more than 2 min ahead of this phone (car clock skew); otherwise no as-of line.
   const tt = when(s.t);
-  const age = tt === null ? 0 : nowS() - tt, stale = age > 600;
+  const age = tt === null ? 0 : nowS() - tt, stale = age > LIVE_S;
   const k0 = upTo(s.k, 400), k = k0 === null ? null : Math.round(k0);
   const h = num(s.h), hd = h !== null && h >= 0 && h < 360 ? h : null, deg = hd === null ? 0 : Math.round(hd) % 360;
   const driving = s.s === 'driving', parked = s.s === 'parked';
@@ -304,13 +319,8 @@ function render(s, ro) {
   else if (s.g === false) items.push(li('No GPS fix'));
   if (tt !== null) items.push(li(`as of ${new Date(tt * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`));
   strip.append(...items);
-  if (ro) {
-    put($('stale'), `Last seen from the car · ${ago(Math.max(0, nowS() - s.t))} ago. Read-only: open Aqua One from the chat for live data and actions.`);
-    $('stale').hidden = false;
-  } else if (stale) {
-    put($('stale'), `This snapshot is ${ago(age)} old. Send /app in the chat for a fresh one.`);
-    $('stale').hidden = false;
-  }
+  shown = { s, ro };
+  freshness();
   $('live').hidden = !items.length;
 
   // 3 Instruments: 270° arc from SpeedGauge.kt (start 135°, max 140, ticks every 20, champagne fill)
