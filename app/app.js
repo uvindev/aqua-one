@@ -73,11 +73,11 @@ function devGet(k, cb) {
   fin(local(k));
 }
 function devSet(k, v) { local(k, v); run('9.0', t => t.DeviceStorage.setItem(k, v)); }
+// Persist only #s= snapshots (the bot's own buttons), never start_param, and only inside Telegram (initData present).
+const trusted = () => { try { return fromHash && !!tg.initData; } catch { return false; } };
 const KEEP = 'v t c n p s k h la lo w tk td g d nav pt tr fu rm pl sl rd lm'.split(' ');
 function saveSnap(o) {
-  // Only #s= snapshots (the bot's own buttons), never start_param, and only inside Telegram (initData present). Needs a valid t.
-  let id = ''; try { id = tg.initData; } catch { /* no Telegram */ }
-  if (!fromHash || !id || typeof o.t !== 'number') return;
+  if (!trusted() || typeof o.t !== 'number') return;
   const c = {};
   for (const k of KEEP) if (k in o) c[k] = o[k];
   // Replace only with a strictly newer t: keyboard-button snapshots can be older than the menu's.
@@ -596,7 +596,7 @@ function trips(r) {
     $('tr-counts').replaceChildren(li(plural(r[5], 'harsh brake')), li(plural(r[6], 'harsh start')), li(`${r[4]} min over the limit`));
     $('trip').hidden = false; $('trips-empty').hidden = true;
   }
-  tripStore(r, hist);
+  tripStore(trusted() ? r : null, hist); // a forged startapp trip is shown, never stored
 }
 // History: CloudStorage (6.9, synced, key t<end unix>, the tr array only), else localStorage. Last 50 trips.
 function tripStore(r, cb) {
