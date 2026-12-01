@@ -567,6 +567,7 @@ class MainActivity : Activity() {
         if (mps != null) onSpeed(v)
         watchRoad(l, v)
         Roads.check(this, l.latitude, l.longitude, kmh >= MOVING_KMH, online) { runOnUiThread { if (!isDestroyed) onRoad() } }
+        if (kmh >= MOVING_KMH) Roads.traffic(this, l.latitude, l.longitude, bearing, online) { runOnUiThread { if (!isDestroyed) onRoad() } }
         if (fixAt - weatherAt > (if (kmh >= MOVING_KMH) WEATHER_DRIVING else WEATHER_EVERY)) fetchWeather()
     }
 
@@ -640,8 +641,15 @@ class MainActivity : Activity() {
     private fun onRoad() {
         showLimit()
         if (speedKnown) colourSpeed(kmh)
-        val t = Roads.traffic?.takeIf { System.currentTimeMillis() - it.at < 120_000 } ?: return
         val now = SystemClock.elapsedRealtime()
+        Roads.incident?.takeIf { kmh >= MOVING_KMH && it.metres <= 3000 && saidIncidents.add(it.id) }?.let { inc ->
+            val where = if (inc.metres < 1000) "${(inc.metres + 50) / 100 * 100} metres" else "${String.format(Locale.UK, "%.1f", inc.metres / 1000f)} kilometres"
+            val delay = if (inc.delaySec >= 120) ", about ${inc.delaySec / 60} minutes of delay" else ""
+            speak("${inc.text} ahead in $where${inc.road?.let { " on $it" }.orEmpty()}$delay.")
+            trafficSaidAt = now
+            return
+        }
+        val t = Roads.traffic?.takeIf { System.currentTimeMillis() - it.at < 120_000 } ?: return
         if (kmh < MOVING_KMH || now - trafficSaidAt < 5 * 60_000) return
         when {
             t.closed -> { trafficSaidAt = now; speak("The road ahead is reported closed.") }
@@ -650,6 +658,20 @@ class MainActivity : Activity() {
                 speak("Slow traffic here: ${t.kmh} kilometres an hour, usually ${t.freeKmh}.")
             }
         }
+    }
+
+    /** On demand: the OpenStreetMap road when it has a name (better than TomTom in Sri Lanka), else TomTom Reverse Geocoding. */
+    private fun whatRoad() {
+        val l = lastLoc
+        val osm = Roads.road?.takeIf { System.currentTimeMillis() - it.at < 120_000 && (it.name != null || it.ref != null) }
+        if (osm != null || l == null || !online || !prefs.contains("tomtom_key")) { handle("__osm_road"); return }
+        Thread {
+            val r = try { Roads.reverse(this, l.latitude, l.longitude) } catch (e: Exception) { null }
+            runOnUiThread {
+                if (r == null || (r.name == null && r.ref == null)) handle("__osm_road")
+                else speak(listOfNotNull(r.name?.let { "This is $it" } ?: "This is the ${r.ref}", r.limit?.let { "the limit is $it" }).joinToString(", ") + ".")
+            }
+        }.start()
     }
 
     private fun roadLine(): String? = Roads.road?.takeIf { System.currentTimeMillis() - it.at < 300_000 }?.let { r ->
@@ -948,7 +970,8 @@ class MainActivity : Activity() {
             "open settings" -> openSystem()
             "show me the car" -> stage.spin()
             "mark hazard" -> markHazard()
-            "what road is this", "which road" -> speak(Roads.road?.let { r ->
+            "what road is this", "which road" -> whatRoad()
+            "__osm_road" -> speak(Roads.road?.let { r ->
                 listOfNotNull(r.name?.let { "This is $it" } ?: r.ref?.let { "This is the $it" } ?: "This road has no name on the map",
                     r.limit?.let { "the limit is $it" } ?: "no speed limit is mapped").joinToString(", ") + "."
             } ?: "I haven't read the road yet. It needs a GPS fix and internet.")
@@ -1722,6 +1745,7 @@ class MainActivity : Activity() {
     private var assistAt = 0L
     private var askWhenReady = false
     private var trafficSaidAt = -300_000L
+    private val saidIncidents = mutableSetOf<String>() // each incident is said once
     private var keyDialog: AlertDialog? = null
     private var speedAt = 0L
     private var satsInView = 0

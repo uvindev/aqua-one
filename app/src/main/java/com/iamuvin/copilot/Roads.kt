@@ -15,17 +15,24 @@ import kotlin.math.roundToInt
 /**
  * The road under the car, online only (offline the last answer stays, marked by its age):
  * - OpenStreetMap (Overpass API, free, no key): road name, ref and legal speed limit (`maxspeed`).
- * - TomTom Traffic Flow (optional, free tier with a key provisioned over adb, never in the APK): live speed against
- *   free-flow speed, and closures.
+ * - TomTom (optional, free tier, key provisioned over adb into prefs, never in the APK): Traffic Flow on the current
+ *   road every 60 s and Incident Details in a box around the car every 5 min, both only while driving and online;
+ *   Reverse Geocoding only when the driver asks "what road is this". About 75 calls an hour of driving.
  * Calls run on their own thread with 3 s timeouts (CLAUDE.md rule 3); results land on [onUpdate] on that thread.
  */
 object Roads {
     data class Road(val name: String?, val ref: String?, val limit: Int?, val at: Long)
     data class Traffic(val kmh: Int, val freeKmh: Int, val closed: Boolean, val at: Long)
+    /** A traffic incident ahead: TomTom iconCategory, description, metres away, road, delay in seconds. */
+    data class Incident(val id: String, val category: Int, val text: String, val metres: Int, val road: String?, val delaySec: Int)
 
     @Volatile var road: Road? = null
     @Volatile var traffic: Traffic? = null
+    @Volatile var incident: Incident? = null
     @Volatile private var busy = false
+    @Volatile private var tBusy = false
+    private var flowAt = -60_000L
+    private var incidentsAt = -300_000L
     private var lastLa = 0.0
     private var lastLo = 0.0
     private var lastAt = -600_000L
@@ -40,11 +47,9 @@ object Roads {
         lastAt = now
         lastLa = la
         lastLo = lo
-        val key = MainActivity.prefs(c).getString("tomtom_key", null)?.takeIf { it.isNotBlank() }
         Thread {
             try {
                 osm(la, lo)?.let { road = it }
-                if (key != null && moving) tomtom(la, lo, key)?.let { traffic = it }
                 onUpdate()
             } catch (e: Exception) {
                 Log.i(MainActivity.TAG, "roads skipped: ${e.javaClass.simpleName}") // offline or slow: keep the last answer
@@ -81,6 +86,85 @@ object Roads {
         return Road(tags.optString("name").ifBlank { null }, tags.optString("ref").ifBlank { null },
             parseMaxspeed(tags.optString("maxspeed")), System.currentTimeMillis())
     }
+
+    private fun key(c: Context) = MainActivity.prefs(c).getString("tomtom_key", null)?.takeIf { it.isNotBlank() }
+
+    /** Live traffic while driving and online: flow every 60 s, incidents ahead (by [bearing]) every 5 minutes. */
+    fun traffic(c: Context, la: Double, lo: Double, bearing: Int, online: Boolean, onUpdate: () -> Unit) {
+        val k = key(c) ?: return
+        val now = SystemClock.elapsedRealtime()
+        val flowDue = now - flowAt >= 60_000
+        val incDue = now - incidentsAt >= 300_000
+        if (!online || tBusy || !(flowDue || incDue)) return
+        tBusy = true
+        if (flowDue) flowAt = now
+        if (incDue) incidentsAt = now
+        Thread {
+            try {
+                // No flow segment here (all of Sri Lanka, 1 Dec 2026: TomTom has no live flow there): back off 15 min.
+                if (flowDue) try { tomtom(la, lo, k)?.let { traffic = it } } catch (e: java.io.IOException) { flowAt = SystemClock.elapsedRealtime() + 14 * 60_000L }
+                if (incDue) incident = incidents(la, lo, bearing, k)
+                onUpdate()
+            } catch (e: Exception) {
+                Log.i(MainActivity.TAG, "traffic skipped: ${e.javaClass.simpleName}") // offline: say nothing
+            } finally { tBusy = false }
+        }.start()
+    }
+
+    /**
+     * Incident Details in a box of about 3 km around the car. Keeps the nearest one ahead (within 60° of the
+     * heading, or any direction before the car has a heading) that matters: accidents, jams, closures, roadworks,
+     * or a delay of moderate magnitude and up.
+     */
+    private fun incidents(la: Double, lo: Double, bearing: Int, key: String): Incident? {
+        val dLa = 0.027
+        val dLo = 0.027 / cos(Math.toRadians(la))
+        val fields = "{incidents{type,geometry{type,coordinates},properties{id,iconCategory,magnitudeOfDelay,events{description},from,roadNumbers,delay}}}"
+        val url = String.format(Locale.US, "https://api.tomtom.com/traffic/services/5/incidentDetails?bbox=%.5f,%.5f,%.5f,%.5f&fields=%s" +
+            "&language=en-GB&timeValidityFilter=present&key=%s", lo - dLo, la - dLa, lo + dLo, la + dLa,
+            URLEncoder.encode(fields, "UTF-8"), URLEncoder.encode(key, "UTF-8"))
+        val list = JSONObject(get(url)).optJSONArray("incidents") ?: return null
+        var best: Incident? = null
+        for (i in 0 until list.length()) {
+            val inc = list.getJSONObject(i)
+            val pr = inc.optJSONObject("properties") ?: continue
+            val cat = pr.optInt("iconCategory")
+            if (cat !in IMPORTANT && pr.optInt("magnitudeOfDelay") < 2) continue
+            val first = firstPoint(inc.optJSONObject("geometry")) ?: continue
+            val d = FloatArray(2).also { android.location.Location.distanceBetween(la, lo, first.first, first.second, it) }
+            if (bearing >= 0 && angle(bearing.toFloat(), d[1]) > 60f) continue // behind or beside the car
+            if (best != null && d[0] >= best.metres) continue
+            val text = pr.optJSONArray("events")?.optJSONObject(0)?.optString("description").orEmpty().ifBlank { CATEGORY[cat] ?: "Traffic" }
+            val road = pr.optJSONArray("roadNumbers")?.optString(0)?.ifBlank { null } ?: pr.optString("from").ifBlank { null }
+            best = Incident(pr.optString("id", "$cat@${first.first},${first.second}"), cat, text, d[0].roundToInt(), road, pr.optInt("delay"))
+        }
+        return best
+    }
+
+    /** "What road is this", on demand: TomTom Reverse Geocoding (street and its speed limit), else null. Blocking. */
+    fun reverse(c: Context, la: Double, lo: Double): Road? {
+        val k = key(c) ?: return null
+        val url = String.format(Locale.US, "https://api.tomtom.com/search/2/reverseGeocode/%.5f,%.5f.json?returnSpeedLimit=true&radius=50&key=%s",
+            la, lo, URLEncoder.encode(k, "UTF-8"))
+        val a = JSONObject(get(url)).optJSONArray("addresses")?.optJSONObject(0)?.optJSONObject("address") ?: return null
+        val limit = Regex("^(\\d+(?:\\.\\d+)?)(KPH|MPH)").find(a.optString("speedLimit"))?.let {
+            val n = it.groupValues[1].toDouble()
+            (if (it.groupValues[2] == "MPH") n * 1.609 else n).roundToInt()
+        }
+        return Road(a.optString("streetName").ifBlank { null }, a.optString("routeNumbers").ifBlank { null }?.trim('[', ']', '"'), limit, System.currentTimeMillis())
+    }
+
+    private fun firstPoint(g: JSONObject?): Pair<Double, Double>? {
+        val co = g?.optJSONArray("coordinates") ?: return null
+        val p = if (g.optString("type") == "Point") co else co.optJSONArray(0) ?: return null
+        return p.optDouble(1) to p.optDouble(0) // GeoJSON is lon, lat
+    }
+
+    private fun angle(a: Float, b: Float): Float { val d = ((b - a) % 360 + 360) % 360; return if (d > 180) 360 - d else d }
+
+    // TomTom iconCategory: 1 accident, 6 jam, 7 lane closed, 8 road closed, 9 road works, 14 broken-down vehicle.
+    private val IMPORTANT = setOf(1, 6, 7, 8, 9, 14)
+    private val CATEGORY = mapOf(1 to "Accident", 6 to "Traffic jam", 7 to "Lane closed", 8 to "Road closed", 9 to "Road works", 14 to "Broken-down vehicle")
 
     private fun tomtom(la: Double, lo: Double, key: String): Traffic? {
         val url = String.format(Locale.US,
