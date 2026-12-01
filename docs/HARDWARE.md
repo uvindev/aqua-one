@@ -6,14 +6,14 @@
 |---|---|
 | Brand / model string | Nakamichi / `auto_rk_t20` |
 | SoC | Rockchip RK3326 (config `RK3326_001_250907_V1.0.001`) |
-| Android | 11 (API 30) |
+| Android | 11 (API 30), build `V1.09.01-20250907` |
 | RAM / storage | 2 GB / 32 GB, 20 GB free |
-| Screen | 9" MIPI panel `720x1280`, used as 1280×720 landscape. Density [UNVERIFIED]: read it from diagnostics |
+| Screen | 9" MIPI panel `720x1280`, used as 1280×720 landscape at 160 dpi |
 | MCU | `IAP90\|CM06.21.03.1M_250605` |
 | CAN box | none (CAN version: Unknown) |
 | Vehicle settings | Lamp detection on, Brake detection on, External amplifier on, Video input AV IN |
 | Ports | no USB |
-| Apps seen | Google Maps, Play Store, YouTube, Themes, USBTvOut |
+| Apps seen | Google Maps, Play Store (so Google Play services), YouTube, Themes, USBTvOut |
 | CarPlay app | [UNVERIFIED] Check every app page for ZLINK, CarbitLink, Phone Link, TLink, AutoKit or CarPlay |
 
 ## Car
@@ -29,7 +29,7 @@
 | Signal | Source today | Status | Plan |
 |---|---|---|---|
 | Speed, heading, altitude | GPS | available | M1 |
-| Headlights | ILL wire into the player (lamp detection on) | [UNVERIFIED] how apps see it | Diagnostics |
+| Headlights | ILL wire → `Settings.System carletter_night_mode` (1 on, 0 off) | available (in-car diagnostics) | 0.6.0: night cockpit and lights-on car |
 | Reverse | Reverse trigger for AV IN | [UNVERIFIED] | Diagnostics |
 | Steering buttons | Player's steering-wheel learning | [UNVERIFIED] whether the keys reach apps | Diagnostics |
 | Car power on/off | Player sleep and wake → `SCREEN_OFF` and `SCREEN_ON` | likely | Diagnostics |
@@ -120,7 +120,16 @@ The System screen shows a live log. It runs only while that screen is open.
 
 ### Results
 
-_Pending: run the test._
+**Headlights (in-car run, 1 Dec 2026).** The ILL signal shows up as the `Settings.System` key `carletter_night_mode`: `1` with the headlights on, `0` with them off. `screen_brightness_float` also moves with the lights but is the dimmer, not the signal, so it is ignored. From 0.6.0, `MainActivity` reads the key with `Settings.System.getInt(cr, "carletter_night_mode", -1)` and watches it with a `ContentObserver`: `1` gives the night cockpit and the lights-on car frames, `0` the day look. The 18:15 to 06:15 clock rule only applies when the key is missing (`-1`), for example on the emulator.
+
+**Speech ("Speech recognition isn't available on this player yet").** `SpeechRecognizer.isRecognitionAvailable()` returned false, which means no service answered the `android.speech.RecognitionService` intent for Aqua One.
+- Working root cause (Uvin): with targetSdk 34 on Android 11, package visibility hides the recognition and TTS services. 0.6.0 declares `<queries>` for `RecognitionService` and `TTS_SERVICE`.
+- [UNVERIFIED] The manifest already holds `QUERY_ALL_PACKAGES`, a normal permission granted at install, which makes every package visible. So the other candidates stay open: no recognition service installed (the Google app, `com.google.android.googlequicksearchbox`, carries it), or `Settings.Secure voice_recognition_service` unset.
+- How to settle it: System › Diagnostics now shows "Speech services" (every package answering `RecognitionService`) and `voice_recognition_service`. If the list reads `none`, the voice bar says "Install Google voice" and a tap opens the Google app in Play.
+
+**GPS ("No GPS").** Cause [UNVERIFIED]: no fix seen in the car. From 0.6.0 the position falls back to Wi-Fi and cell (`NETWORK_PROVIDER`) after 10 s without a GPS fix; speed, distance and trips stay GPS-only. Diagnostics shows the provider flags, satellites in view and used in fix, and the age of the last fix per provider: satellites in view but none used points at the antenna or sky view; none in view points at the GPS module or its antenna lead.
+
+Still to photograph: the 0.6.0 Diagnostics summary card, plus reverse, steering-key and Bluetooth results from the in-car steps above.
 
 ## Sources
 
