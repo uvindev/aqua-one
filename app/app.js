@@ -463,11 +463,12 @@ function locate(cb) {
   const LM = has('8.0') && tg.LocationManager;
   if (LM) {
     try {
-      LM.init(() => {
+      const go = () => {
         if (!LM.isLocationAvailable) return cb(null, 'Location is not available on this phone.');
         LM.getLocation(d => d ? cb({ lat: d.latitude, lng: d.longitude, acc: d.horizontal_accuracy, course: d.course, speed: d.speed })
           : cb(null, LM.isAccessRequested && !LM.isAccessGranted ? 'denied' : 'No fix yet.'));
-      });
+      };
+      LM.isInited ? go() : LM.init(go); // init never calls back once inited (telegram-web-app.js)
     } catch { cb(null, 'Location is not available here.'); }
     return;
   }
@@ -488,13 +489,14 @@ function bearing(a, b) {
   return (Math.atan2(y, x) / R + 360) % 360;
 }
 
-const fx = { on: false, timer: 0, me: null, head: null, why: '', rot: 0, ring: 0, near: false };
+const fx = { on: false, gen: 0, timer: 0, me: null, head: null, why: '', rot: 0, ring: 0, near: false };
 // Turn by the shortest way: 359° -> 1° is +2°, not -358°.
 const turn = (from, to) => from + ((to - from) % 360 + 540) % 360 - 180;
 
 function poll() {
+  const g = fx.gen;
   locate((me, why) => {
-    if (!fx.on) return;
+    if (!fx.on || g !== fx.gen) return; // a stop/start since this call began owns the chain now
     if (me && Number.isFinite(me.lat) && Number.isFinite(me.lng)) { fx.me = me; fx.why = ''; } else fx.why = why;
     fdraw();
     if (fx.why !== 'denied') fx.timer = setTimeout(poll, 2000); // the next poll only after this one answered
@@ -518,7 +520,7 @@ function findStart() {
 }
 function findStop() {
   if (!fx.on) return;
-  fx.on = false; clearTimeout(fx.timer);
+  fx.on = false; fx.gen++; clearTimeout(fx.timer);
   run('8.0', t => { t.offEvent('deviceOrientationChanged', onOri); t.DeviceOrientation.stop(); });
   run('7.7', t => t.enableVerticalSwipes());
 }
