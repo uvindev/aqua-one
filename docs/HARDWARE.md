@@ -46,6 +46,27 @@
 - While wireless CarPlay runs, the player's Wi-Fi works as a hotspot for the iPhone, so the player has no internet. Core features keep working and online ones queue. Bluetooth tethering from the iPhone during CarPlay is [UNVERIFIED]. The diagnostics run shows whether the Android Bluetooth stack is even present.
 - If no phone-link app is found: ask the Nakamichi dealer whether `auto_rk_t20` has CarPlay firmware.
 
+### Under CarPlay (built 2026-12-01)
+
+Research: ZLink is middleware built into the head unit, and while its CarPlay runs the head unit's Wi-Fi shows "No Internet". No source covers drawing over ZLink or how it ducks other audio, so both are tested in the car.
+
+What Aqua One does:
+- `CopilotService` (foreground, location + microphone) keeps GPS, voice, guidance, trip stats and Telegram running under CarPlay. It's started while Aqua One is visible, as Android 11 requires.
+- A co-pilot pill (`Bubble`) floats over CarPlay: speed, voice dot, a 6 s caption. Tap to talk, hold to return, drag to move.
+- Split brain: the iPhone plays music and calls through CarPlay, and navigation runs in Google Maps on the player underneath, offline maps plus the player's GPS. Aqua One speaks the turns over the music.
+- Internet bridge: iPhone Personal Hotspot over Bluetooth (PAN) while the Wi-Fi serves CarPlay. [UNVERIFIED] whether this player's Bluetooth stack supports PAN.
+- Telegram messages queue with no internet and send when it returns.
+
+Emulator-verified: service in the foreground, pill over another app, guidance spoken from the background, tap-to-talk, hold-to-return, pill hidden over System.
+
+**In-car CarPlay test** (add to the steps above): open System, then connect the iPhone so ZLink takes the screen. Diagnostics keep logging behind it.
+1. Check the pill is on top of CarPlay. Tap it and say "what time is it".
+2. Play music on the iPhone, then send `/say test` from Telegram. Does the music duck under her voice?
+3. Turn on the Bluetooth bridge and check the log for `network bluetooth, internet yes`.
+4. Close CarPlay and read the log: `audio playing: usage …`, `notification <zlink package>: …`, `media sessions: …` show what ZLink exposes.
+
+[Sources](https://cartechstudio.com/blogs/in-vehicle-apps/zlink-carplay) · [Wireless CarPlay needs Bluetooth + Wi-Fi AP (Apple WWDC 2017)](https://developer.apple.com/videos/play/wwdc2017/717/) · [Android 11 foreground service rules](https://developer.android.com/about/versions/11/privacy/foreground-services)
+
 ## Door detection options (M4)
 
 1. **Toyota CAN decoder box** behind the player. The player already has a CAN setting. Confirm with the installer that the Aqua NHP10 box reports doors. [UNVERIFIED]

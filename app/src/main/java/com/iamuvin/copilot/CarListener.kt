@@ -13,6 +13,7 @@ class CarListener : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
+        diag?.invoke(sbn.packageName, sbn.notification.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString(), sbn.isOngoing)
         if (!fromMaps(sbn)) return
         val e = sbn.notification.extras
         val t = listOfNotNull(e.getCharSequence(Notification.EXTRA_TITLE), e.getCharSequence(Notification.EXTRA_TEXT))
@@ -44,6 +45,9 @@ class CarListener : NotificationListenerService() {
             val metres = when (m.groupValues[2].lowercase()) { "km" -> n * 1000; "mi" -> n * 1609; "ft" -> n * 0.3048; else -> n }
             return metres.toInt() to raw.substring(m.range.last + 1).trim()
         }
+
+        /** Set by System › Diagnostics during the in-car test: (package, title, ongoing). */
+        @Volatile var diag: ((String, String?, Boolean) -> Unit)? = null
 
         @Volatile var turn: String? = null
         @Volatile var mapsChangedAt = 0L

@@ -99,6 +99,9 @@ class MainActivity : Activity() {
     private lateinit var markLine: View
 
     private var gpsOn = false
+    private val bubble by lazy { Bubble(applicationContext, onTap = { listen() }, onOpen = {
+        startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+    }) }
     private var lastLoc: Location? = null
     private var fixAt = 0L
     private var heading = ""
@@ -201,6 +204,9 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        // Started while visible (Android 11 rule) so GPS and the mic keep working under CarPlay.
+        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED)
+            try { startForegroundService(Intent(this, CopilotService::class.java)) } catch (e: Exception) { Log.w(TAG, "service: $e") }
         if (ttsReady) applyVoice(tts, this) // picked in System › Co-pilot voice
         refreshIdentity()
         startGps()
@@ -215,7 +221,13 @@ class MainActivity : Activity() {
         }.start()
     }
 
+    // The co-pilot pill shows whenever no Aqua One screen is visible (CarPlay, Maps, any app); see tick.
+    private var visible = false
+    override fun onStart() { super.onStart(); visible = true }
+    override fun onStop() { visible = false; super.onStop() }
+
     override fun onDestroy() {
+        bubble.hide()
         ui.removeCallbacksAndMessages(null)
         unregisterReceiver(power)
         CarListener.onChange = null
@@ -320,6 +332,7 @@ class MainActivity : Activity() {
             updateGlance()
             applyNight()
             updateStatus()
+            if (!visible && ownScreens == 0) { bubble.setSpeed(kmh); bubble.show() } else bubble.hide()
             if (++ticks % 10 == 0) { pollTelegram(); saveToday() }
             if (needsSetup() && setupDialog == null && startup.visibility == View.GONE && kmh < MOVING_KMH) {
                 setupDialog = showSetup(this@MainActivity, first = true) {
@@ -416,6 +429,7 @@ class MainActivity : Activity() {
     private fun onSpeed(v: Float) {
         kmh = v
         speed.text = v.roundToInt().toString()
+        bubble.setSpeed(v)
         gauge.setSpeed(v)
         speedLabel.text = if (heading.isEmpty()) "KM/H" else "KM/H · $heading"
         stage.moving = v >= MOVING_KMH
@@ -471,6 +485,7 @@ class MainActivity : Activity() {
 
     private fun speak(text: String, guidance: Boolean = false, id: String = "aqua") {
         caption.text = text
+        bubble.say(text)
         if (BuildConfig.DEBUG) Log.d(TAG, "say: ${spoken(text)}")
         val wait = CarListener.mapsChangedAt + 3000 - SystemClock.elapsedRealtime()
         if (!guidance && wait > 0) { ui.postDelayed({ speak(text, id = id) }, wait); return } // let Google Maps finish
@@ -501,8 +516,9 @@ class MainActivity : Activity() {
         dot.alpha = 1f
         dot.scaleX = 1f
         dot.scaleY = 1f
-        (dot.background.mutate() as GradientDrawable)
-            .setColor(getColor(if (state == Dot.IDLE) R.color.champagne else R.color.signal))
+        val color = if (state == Dot.IDLE) R.color.champagne else R.color.signal
+        (dot.background.mutate() as GradientDrawable).setColor(getColor(color))
+        bubble.setDot(color)
         if (state == Dot.SPEAKING && !stage.moving) {
             pulse = ValueAnimator.ofFloat(1f, 0.35f).apply {
                 duration = 520
@@ -877,6 +893,8 @@ class MainActivity : Activity() {
 
         /** Current GPS speed, shared with System for the no-keyboard-while-moving rule. */
         @Volatile var kmh = 0f
+        /** Aqua One's own System and Apps screens currently started; the pill stays hidden over them. */
+        @Volatile var ownScreens = 0
         private var started = false
 
         private const val NOW_METRES = 120

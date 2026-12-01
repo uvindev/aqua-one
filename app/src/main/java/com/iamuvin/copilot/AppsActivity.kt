@@ -19,6 +19,9 @@ import java.util.Locale
 /** Grid of every launchable app. Labels load off the main thread; icons load as cells appear. */
 class AppsActivity : Activity() {
 
+    override fun onStart() { super.onStart(); MainActivity.ownScreens++ }
+    override fun onStop() { MainActivity.ownScreens--; super.onStop() }
+
     private class App(val label: String, val info: ResolveInfo, var icon: Drawable? = null)
 
     override fun onCreate(savedInstanceState: Bundle?) {

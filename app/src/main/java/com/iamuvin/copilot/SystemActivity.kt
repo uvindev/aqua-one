@@ -14,6 +14,11 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.database.ContentObserver
+import android.media.AudioManager
+import android.media.AudioPlaybackConfiguration
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -107,6 +112,11 @@ class SystemActivity : Activity() {
         left.addView(action("Offline speech recognition") { open(Intent(Settings.ACTION_VOICE_INPUT_SETTINGS)) })
         left.addView(note("Choose Google › Offline speech recognition › English (UK). Without it, voice commands need internet."))
 
+        left.addView(label("Under CarPlay", top = 20))
+        left.addView(action("Internet under CarPlay: Bluetooth bridge") { open(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) })
+        left.addView(note("CarPlay takes the Wi-Fi. On the iPhone, turn on Personal Hotspot. Here, open the iPhone in Bluetooth and turn on Internet access. Diagnostics shows \"network bluetooth, internet yes\" when it works."))
+        left.addView(note("While CarPlay is on screen, the co-pilot pill floats on top: tap to talk, hold to come back. Navigation from Aqua One runs in Google Maps underneath, offline, and she speaks every turn over your music."))
+
         left.addView(label("Update", top = 20))
         left.addView(action("Check for update") { checkUpdate() })
         updateStatus = TextView(this).apply { setTextColor(getColor(R.color.text2)); textSize = 14f }
@@ -150,18 +160,20 @@ class SystemActivity : Activity() {
             addView(right, LinearLayout.LayoutParams(0, -1, 1.25f).apply { marginStart = dp(24) })
         }
         setContentView(row)
+        startDiagnostics()
     }
 
     override fun onStart() {
         super.onStart()
         telegramButton.text = telegramLabel()
-        startDiagnostics()
+        MainActivity.ownScreens++
         // System broadcast from the download provider, so it must be exported; finishUpdate() re-checks everything.
         registerReceiver(downloaded, IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE), RECEIVER_EXPORTED)
         finishUpdate()
     }
 
     override fun onDestroy() {
+        stopDiagnostics()
         voiceTts?.shutdown()
         diagTts?.shutdown()
         super.onDestroy()
@@ -224,8 +236,9 @@ class SystemActivity : Activity() {
         t.speak("Hello, I'm ${MainActivity.callSign(this)}. In 200 metres, turn left.", TextToSpeech.QUEUE_FLUSH, null, "sample")
     }
 
+    // Diagnostics run from open until System is closed, so they keep logging while CarPlay covers the screen.
     override fun onStop() {
-        stopDiagnostics()
+        MainActivity.ownScreens--
         unregisterReceiver(downloaded)
         super.onStop()
     }
@@ -335,14 +348,59 @@ class SystemActivity : Activity() {
         }
         registerReceiver(events, f)
         Thread(::pollProps).start()
+        watchUnderCarPlay()
         log("Watching settings, properties, keys and broadcasts…")
     }
 
     private fun stopDiagnostics() {
         running = false
+        CarListener.diag = null
+        net?.let { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it) }
+        net = null
+        audioCb?.let { getSystemService(AudioManager::class.java).unregisterAudioPlaybackCallback(it) }
+        audioCb = null
         observers.forEach { contentResolver.unregisterContentObserver(it) }
         observers.clear()
         try { unregisterReceiver(events) } catch (e: IllegalArgumentException) { /* never registered */ }
+    }
+
+    private var net: ConnectivityManager.NetworkCallback? = null
+    private var audioCb: AudioManager.AudioPlaybackCallback? = null
+
+    /**
+     * What CarPlay changes on this player: internet, audio streams, and what the phone-link app exposes
+     * (notifications, media session). Other apps' notifications log the package only, never their text.
+     */
+    private fun watchUnderCarPlay() {
+        val link = MainActivity.findPhoneLink(packageManager)?.activityInfo?.packageName
+        CarListener.diag = { pkg, title, ongoing ->
+            log("notification $pkg${if (ongoing) " (ongoing)" else ""}${if (pkg == link && title != null) ": $title" else ""}")
+        }
+        val cm = getSystemService(ConnectivityManager::class.java)
+        net = object : ConnectivityManager.NetworkCallback() {
+            override fun onCapabilitiesChanged(n: Network, caps: NetworkCapabilities) {
+                val kind = when {
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_BLUETOOTH) -> "bluetooth"
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "cellular"
+                    else -> "other"
+                }
+                log("network $kind, internet ${if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) "yes" else "no"}")
+            }
+            override fun onLost(n: Network) = log("network lost")
+        }.also { cm.registerDefaultNetworkCallback(it) }
+        audioCb = object : AudioManager.AudioPlaybackCallback() {
+            override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>) {
+                log("audio playing: ${configs.joinToString { "usage ${it.audioAttributes.usage}" }.ifEmpty { "none" }}")
+            }
+        }.also { getSystemService(AudioManager::class.java).registerAudioPlaybackCallback(it, ui) }
+        try {
+            val msm = getSystemService(android.media.session.MediaSessionManager::class.java)
+            val sessions = msm.getActiveSessions(android.content.ComponentName(this, CarListener::class.java))
+            log("media sessions: ${sessions.joinToString { it.packageName }.ifEmpty { "none" }}")
+        } catch (e: SecurityException) {
+            log("media sessions: needs music and next-turn access")
+        }
     }
 
     private fun watch(uri: Uri, table: String, read: (String) -> String?) {

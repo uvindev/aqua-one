@@ -105,6 +105,8 @@ Then it listens: a place navigates there, "home" goes home, "not now" ends it. I
 
 **Driving guidance (added 2026-12-01).** While Google Maps navigates, Aqua One speaks each new manoeuvre once ("In 800 metres, turn right onto Galle Road"), then "Turn right now" inside 120 m, then "You've arrived". Mute Maps' own voice so the two don't overlap. Guidance skips the 3 s Maps wait; other speech waits only after a new manoeuvre, not after distance updates.
 
+**Under CarPlay (added 2026-12-01).** Aqua One keeps working when the iPhone connects. A foreground service holds GPS and the voice, a co-pilot pill floats over CarPlay (tap to talk, hold to return), Google Maps navigates underneath on offline maps, and she speaks the turns over the music. Details and the in-car test: `HARDWARE.md` › Under CarPlay.
+
 **M1 command grammar.** Offline. Match on the lowercase text.
 
 | Says | Does |
