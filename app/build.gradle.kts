@@ -11,8 +11,8 @@ android {
         applicationId = "com.iamuvin.copilot"
         minSdk = 26
         targetSdk = 34
-        versionCode = 9
-        versionName = "0.6.1"
+        versionCode = 10
+        versionName = "0.7.0"
     }
 
     // Release key lives outside the repo: ~/.gradle/gradle.properties holds AQUA_STORE_FILE etc.
@@ -47,6 +47,7 @@ android {
 dependencies {
     // Offline speech (tasks/lessons.md, 2026-12-01): Google's recognizer is disabled below Android 12 on the player.
     implementation("com.alphacephei:vosk-android:0.3.75")
+    testImplementation("junit:junit:4.13.2") // JVM tests only; nothing ships in the APK
 }
 
 kotlin {

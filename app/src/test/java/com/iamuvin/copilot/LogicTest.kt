@@ -1,0 +1,49 @@
+package com.iamuvin.copilot
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** The numbers the driver reads: speed colour, road limits, road matching, NMEA speed. */
+class LogicTest {
+    private fun level(cur: Int, kmh: Int) = MainActivity.speedLevel(cur, kmh, 70)
+
+    @Test fun colourThresholds() {
+        assertEquals(0, level(0, 70))   // at the limit: champagne
+        assertEquals(1, level(0, 71))   // limit+1: amber
+        assertEquals(1, level(0, 79))   // limit+9: amber
+        assertEquals(2, level(0, 80))   // limit+10: red
+        assertEquals(2, level(1, 95))   // rising is immediate
+    }
+
+    @Test fun colourHysteresis() {
+        assertEquals(2, level(2, 77))   // red holds until 3 under 80
+        assertEquals(1, level(2, 76))
+        assertEquals(1, level(1, 68))   // amber holds until 3 under 71
+        assertEquals(0, level(1, 67))
+        assertEquals(0, level(2, 50))   // a big drop goes straight to champagne
+    }
+
+    @Test fun maxspeed() {
+        assertEquals(50, Roads.parseMaxspeed("50"))
+        assertEquals(48, Roads.parseMaxspeed("30 mph"))
+        assertEquals(60, Roads.parseMaxspeed("60;80"))
+        assertNull(Roads.parseMaxspeed("LK:urban"))
+        assertNull(Roads.parseMaxspeed(""))
+    }
+
+    @Test fun distanceToRoad() {
+        // A road running east along latitude 6.9 (Colombo); the car 10 m north of it.
+        val road = listOf(6.9 to 79.85, 6.9 to 79.86)
+        val d = Roads.distanceToLine(6.9 + 10 / 110_540.0, 79.855, road)
+        assertTrue("10 m expected, got $d", d in 9.5..10.5)
+        assertTrue(Roads.distanceToLine(6.9, 79.87, road) > 1000) // past the end: distance to the end point
+    }
+
+    @Test fun nmeaSpeed() {
+        assertEquals(37.04f, MainActivity.rmcKmh("\$GNRMC,123519,A,0654.000,N,07951.000,E,20.0,084.4,011226,,,A*6A")!!, 0.01f)
+        assertNull(MainActivity.rmcKmh("\$GNRMC,123519,V,,,,,,,011226,,,N*00")) // no fix
+        assertNull(MainActivity.rmcKmh("\$GPGGA,123519,0654.000,N,07951.000,E,1,08,0.9,545.4,M,46.9,M,,*47"))
+    }
+}
