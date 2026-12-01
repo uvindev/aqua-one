@@ -300,7 +300,7 @@ class SystemActivity : Activity() {
         return super.dispatchKeyEvent(event)
     }
 
-    // ---- Self-update from car.uvin.dev ---------------------------------------------------------
+    // ---- Self-update from GitHub Releases ---------------------------------------------------------
     // The pending download lives in prefs, so leaving System mid-download doesn't lose it.
 
     private fun checkUpdate() {
@@ -326,7 +326,7 @@ class SystemActivity : Activity() {
                 }
             } catch (e: Exception) {
                 Log.i(MainActivity.TAG, "update check: $e")
-                "No connection to car.uvin.dev right now."
+                "No connection to the update server right now."
             }
             runOnUiThread { updateStatus.text = msg }
         }.start()
@@ -411,7 +411,8 @@ class SystemActivity : Activity() {
     }
 
     companion object {
-        private const val RELEASES = "https://car.uvin.dev"
+        // GitHub Releases: "latest" always points at the newest release's version.json and APKs.
+        private const val RELEASES = "https://github.com/uvindev/aqua-one/releases/latest/download"
         private const val APK = "application/vnd.android.package-archive"
     }
 }

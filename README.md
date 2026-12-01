@@ -44,7 +44,7 @@ Both paths are the Android Studio defaults on macOS. Change them if your SDK liv
 
 ## Install on the player
 
-**Normal path:** open `car.uvin.dev` in the player's browser, tap Download and allow "Install unknown apps" once. After that, updates install from System › Check for update. Publishing a release is covered in `docs/ARCHITECTURE.md` › Release server.
+**Normal path:** open `uvindev.github.io/aqua-one` in the player's browser, tap Download and allow "Install unknown apps" once. After that, updates install from System › Check for update. Publish a release with `tools/release.sh "notes"` (see `docs/ARCHITECTURE.md` › Releases).
 
 **Developer path, ADB over Wi-Fi.** Use this for fast iteration while building.
 

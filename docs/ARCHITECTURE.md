@@ -104,7 +104,16 @@ SharedPreferences hold `name`, `home` (lat,lng), `call_sign`, `pin_hash`, `car_t
 | CPU at idle | under 3% |
 | Main-thread work per frame | under 16 ms |
 
-## Release server: car.uvin.dev
+## Releases: GitHub (now)
+
+Decision 2026-12-01: the repo is public, so releases live on GitHub and need no server.
+- Download page: https://uvindev.github.io/aqua-one (`gh-pages` branch, one button).
+- APK: `releases/latest/download/aqua-one.apk`. The updater reads `releases/latest/download/version.json`, then `aqua-one-<versionCode>.apk`.
+- `tools/release.sh "notes"` builds, signs and runs `gh release create`. Bump `versionCode`/`versionName` first.
+- Key: `~/.android/aqua-one.jks`, passwords in `~/.gradle/gradle.properties`. Back both up off the Mac.
+- car.uvin.dev can later point at the Pages site with a CNAME. The ThinkPad plan below is no longer needed for releases.
+
+## Release server: car.uvin.dev (superseded)
 
 The player has no USB port. Every install and update comes from `car.uvin.dev`, served by the ThinkPad.
 
