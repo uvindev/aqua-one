@@ -126,6 +126,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
         signature()
+        recordCrashes()
         prefs = prefs(this)
         if (BuildConfig.DEBUG) prefs.getString("tg_api", null)?.let { Telegram.api = it }
         audio = getSystemService(AudioManager::class.java)
@@ -135,6 +136,7 @@ class MainActivity : Activity() {
         date = findViewById(R.id.date)
         caption = findViewById(R.id.caption)
         stage = findViewById(R.id.stage)
+        stage.onHold = { markHazard() }
         plate = findViewById(R.id.plate)
         clock = findViewById(R.id.clock)
         weather = findViewById(R.id.weather)
@@ -255,6 +257,9 @@ class MainActivity : Activity() {
     private fun runStartup() {
         Log.i(TAG, "start-up sequence")
         Telegram.send(this, "${callSign(this)} is on." + (lastLoc?.let { " " + mapLink(it) } ?: ""))
+        val h = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        if (h >= 23 || h < 5) Telegram.send(this, "Started at night, ${timeNow()}." + (lastLoc?.let { " " + mapLink(it) } ?: ""), "Alerts")
+        reportVersionAndCrash()
         ui.removeCallbacks(revealCar)
         if (kmh >= MOVING_KMH) { // never animate while moving
             startup.visibility = View.GONE
@@ -299,6 +304,11 @@ class MainActivity : Activity() {
         val link = if (Telegram.linked(this)) ", and Telegram is connected" else ""
         lines += "Your Aqua${if (plate.isBlank()) "" else ", $plate,"} is ready. $gps$link."
         if (todayMetres >= 500) lines += "You've driven ${String.format(Locale.UK, "%.0f", todayMetres / 1000f)} kilometres today."
+        Logbook.nextReminder(this, withinDays = 14, withinKm = 500)?.let { lines += "Reminder: $it." }
+        if (ask) Logbook.takeNotes(this).takeIf { it.isNotEmpty() }?.let { notes ->
+            lines += (if (notes.size == 1) "A voice note from Telegram: " else "${notes.size} voice notes from Telegram. ") +
+                notes.joinToString(" Next note: ") { it.trimEnd('.', '!', '?') + "." }
+        }
         lines += "All systems go."
         lines += if (ask) "Where would you like to go?" else "Cleared for departure."
         return lines.joinToString(" ")
@@ -338,7 +348,11 @@ class MainActivity : Activity() {
             updateStatus()
             snapUrl = MINI_APP + snapshot()
             if (!visible && ownScreens == 0) { bubble.setSpeed(kmh); bubble.show() } else bubble.hide()
-            if (++ticks % 10 == 0) { pollTelegram(); saveToday() }
+            if (kmh < MOVING_KMH) {
+                if (stoppedSince == 0L) stoppedSince = SystemClock.elapsedRealtime()
+                else if (Logbook.tripRunning(this@MainActivity) && SystemClock.elapsedRealtime() - stoppedSince >= 10 * 60_000) endTrip()
+            } else stoppedSince = 0L
+            if (++ticks % 10 == 0) { updateHq(); pollTelegram(); saveToday() }
             if (needsSetup() && setupDialog == null && startup.visibility == View.GONE && kmh < MOVING_KMH) {
                 setupDialog = showSetup(this@MainActivity, first = true) {
                     setupDialog = null
@@ -416,6 +430,7 @@ class MainActivity : Activity() {
             val prev = lastLoc
             if (prev != null && l.hasSpeed() && l.speed * 3.6f > 3f) {
                 todayMetres += prev.distanceTo(l)
+                Logbook.onMove(this@MainActivity, prev.distanceTo(l), l.speed * 3.6f, l.latitude, l.longitude)
                 todaySeconds += ((l.time - prev.time) / 1000L).coerceIn(0L, 5L)
             }
             lastLoc = l
@@ -426,6 +441,7 @@ class MainActivity : Activity() {
                 bearing = l.bearing.roundToInt() % 360
             }
             onSpeed(v)
+            watchRoad(l, v)
             if (fixAt - weatherAt > WEATHER_EVERY) fetchWeather()
         }
         override fun onProviderEnabled(provider: String) {}
@@ -642,6 +658,7 @@ class MainActivity : Activity() {
             t == "who are you" -> speak("I'm ${callSign(this)}, your co-pilot. Designed by IAMUVIN.")
             t == "open settings" -> openSystem()
             t == "show me the car" -> stage.spin()
+            t == "mark hazard" -> markHazard()
             else -> speak("I can navigate, take you home, open your phone link, control music, " +
                 "and tell you the time, speed and weather.")
         }
@@ -812,7 +829,7 @@ class MainActivity : Activity() {
         if (polling || Telegram.token(this) == null) return
         polling = true
         Thread {
-            Telegram.poll(this) { m -> runOnUiThread { onTelegram(m) } }
+            Telegram.poll(this, { m -> runOnUiThread { onTelegram(m) } }, { topic, m -> runOnUiThread { onTopic(topic, m) } })
             runOnUiThread { polling = false }
         }.start()
     }
@@ -826,6 +843,7 @@ class MainActivity : Activity() {
         }
         m.optJSONObject("web_app_data")?.let { fromApp(it.optString("data")); return } // has no text
         val t = m.optString("text").trim()
+        if (t.startsWith("/start ")) { startAction(t.removePrefix("/start ").trim()); return }
         when {
             t.startsWith("/app") -> Telegram.send(this, "Here's your car.") // the reply carries the Open Aqua One button
             t.startsWith("/where") -> Telegram.send(this, lastLoc?.let { "${if (kmh >= MOVING_KMH) "Driving ${kmh.roundToInt()} km/h" else "Parked"}. ${mapLink(it)}" } ?: "No GPS fix yet.")
@@ -876,7 +894,7 @@ class MainActivity : Activity() {
      * Fields without a value are left out. Worst case (24-char names, 80-char route text) is about 570 URL characters in
      * Latin script and about 1,130 in Sinhala, under the 1,500 the Mini App allows.
      */
-    private fun snapshot(): String {
+    private fun snapshot(drop: Set<String> = emptySet(), nonce: String? = null): String {
         val gpsOk = fixAt > 0 && SystemClock.elapsedRealtime() - fixAt < 10_000
         val j = JSONObject().put("v", 1).put("t", System.currentTimeMillis() / 1000).put("c", callSign(this))
         prefs.getString("name", null)?.takeIf { it.isNotBlank() }?.let { j.put("n", it) }
@@ -890,6 +908,8 @@ class MainActivity : Activity() {
         j.put("g", gpsOk)
         if (pendingDest != null) j.put("d", pendingLabel.take(80))
         CarListener.turn?.let { j.put("nav", it.take(80)) }
+        drop.forEach { j.remove(it) }
+        nonce?.let { j.put("x", it) } // group launches only: proves an action came from a card this car posted
         return Base64.encodeToString(j.toString().toByteArray(), Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
     }
 
@@ -903,6 +923,187 @@ class MainActivity : Activity() {
 
     private fun mapLink(l: Location) = String.format(Locale.US, "https://maps.google.com/?q=%.5f,%.5f", l.latitude, l.longitude)
 
+    // ---- Aqua One HQ (Telegram group with topics, see Hq.kt) ------------------------------------
+
+    private var stoppedSince = 0L
+    private var overSince = 0L
+    private var speedAlerted = false
+    private val warnedHazards = mutableSetOf<Int>()
+    private var wipeCode: String? = null
+    private var wipeUntil = 0L
+
+    /** Hands the poll thread what it posts: the Launcher card, its Mini App link, and the live-location state. */
+    private fun updateHq() {
+        Hq.cardText = cardText()
+        Hq.cardUrl = "https://t.me/" + prefs.getString("tg_bot", "AquaOneHQ_bot") + "?startapp=" + startSnapshot()
+        Hq.driving = Logbook.tripRunning(this)
+        Hq.la = lastLoc?.latitude
+        Hq.lo = lastLoc?.longitude
+    }
+
+    /** startapp allows 512 characters of A-Z a-z 0-9 _ -: drop the longest optional fields until it fits. */
+    private fun startSnapshot(): String {
+        val x = cardNonce()
+        return listOf(emptySet(), setOf("nav"), setOf("nav", "d"), setOf("nav", "d", "w"), setOf("nav", "d", "w", "n", "c"))
+            .map { snapshot(it, x) }.firstOrNull { it.length <= 512 } ?: snapshot(setOf("nav", "d", "w", "n", "c", "p"), x)
+    }
+
+    // Nonces in the card's snapshot, one a minute, accepted for 30 min. A /start action without a live one is refused,
+    // so a crafted t.me/<bot>?start=say_... link can't make the car speak or navigate.
+    private val nonces = ArrayDeque<Pair<String, Long>>()
+
+    private fun cardNonce(): String {
+        val now = SystemClock.elapsedRealtime()
+        while (nonces.isNotEmpty() && now - nonces.first().second > 30 * 60_000) nonces.removeFirst()
+        if (nonces.isEmpty() || now - nonces.last().second >= 60_000) {
+            val abc = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+            val r = java.security.SecureRandom()
+            nonces.addLast(String(CharArray(8) { abc[r.nextInt(abc.length)] }) to now)
+        }
+        return nonces.last().first
+    }
+
+    private fun liveNonce(x: String?) =
+        x != null && nonces.any { it.first == x && SystemClock.elapsedRealtime() - it.second <= 30 * 60_000 }
+
+    private fun cardText(): String {
+        val plate = prefs.getString("plate", "").orEmpty()
+        return listOf(
+            callSign(this) + if (plate.isBlank()) "" else " · $plate",
+            if (kmh >= MOVING_KMH) "Driving ${kmh.roundToInt()} km/h" else "Parked" + (lastLoc?.let { " · ${mapLink(it)}" } ?: ""),
+            "Fuel: " + (Logbook.fuelLine(this) ?: "send /fuel 5000 in Fuel & Costs after a fill"),
+            "Last trip: " + (Logbook.lastTripLine(this) ?: "none yet"),
+            "Next: " + (Logbook.nextReminder(this) ?: "no reminders yet; /remind oil 5000km in Service & Reminders"),
+            "Updated ${SimpleDateFormat("HH:mm", Locale.UK).format(Date())}",
+        ).joinToString("\n")
+    }
+
+    private fun endTrip() {
+        Logbook.endTrip(this)?.let { Telegram.send(this, it, "Trips") }
+        speedAlerted = false
+        warnedHazards.clear()
+        Hq.driving = false
+    }
+
+    /** Speeding above the alert speed for 10 s (once a trip) and marked hazards within 300 m go to Alerts. */
+    private fun watchRoad(l: Location, v: Float) {
+        val now = SystemClock.elapsedRealtime()
+        val limit = prefs.getInt("speed_alert", 100)
+        if (v > limit) {
+            if (overSince == 0L) overSince = now
+            if (!speedAlerted && now - overSince >= 10_000) {
+                speedAlerted = true
+                Telegram.send(this, "Speeding: ${v.roundToInt()} km/h, alert set at $limit. ${mapLink(l)}", "Alerts")
+            }
+        } else overSince = 0L
+        if (v < MOVING_KMH) return
+        val h = Logbook.hazardNear(this, l.latitude, l.longitude)
+        if (h >= 0 && warnedHazards.add(h)) {
+            speak("Hazard ahead.", guidance = true)
+            Telegram.send(this, "Hazard warning: a marked hazard is within 300 m. ${mapLink(l)}", "Alerts")
+        }
+    }
+
+    private fun markHazard() {
+        val l = lastLoc ?: run { speak("I don't have a GPS fix yet."); return }
+        Logbook.markHazard(this, l.latitude, l.longitude)
+        warnedHazards.add(Logbook.hazardNear(this, l.latitude, l.longitude, 1f)) // no warning for the spot just marked
+        speak("Hazard marked. I'll warn you here next time.")
+    }
+
+    /** A message in an HQ topic from Uvin. Replies go back to the same topic. */
+    private fun onTopic(topic: String, m: JSONObject) {
+        val t = m.optString("text").trim()
+        val cmd = t.substringBefore(' ').substringBefore('@').lowercase(Locale.ROOT)
+        val args = t.substringAfter(' ', "")
+        val to = topic.ifEmpty { null }
+        when {
+            cmd == "/status" -> Telegram.send(this, statusText(), to)
+            cmd == "/where" -> Telegram.send(this, lastLoc?.let { "${if (kmh >= MOVING_KMH) "Driving ${kmh.roundToInt()} km/h" else "Parked"}. ${mapLink(it)}" } ?: "No GPS fix yet.", to)
+            cmd == "/fuel" -> Telegram.send(this, Logbook.fuel(this, args), to)
+            cmd == "/remind" -> Telegram.send(this, Logbook.remind(this, args), to)
+            cmd == "/done" -> Telegram.send(this, Logbook.done(this, args), to)
+            cmd == "/version" -> Telegram.send(this, "${callSign(this)} ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}).", to)
+            cmd == "/wipe" && topic == "System" -> wipe(args.trim())
+            topic == "Voice Notes" && t.isNotEmpty() && !t.startsWith("/") -> {
+                Logbook.addNote(this, t)
+                Telegram.send(this, "Saved. I'll read it out at the next start.", to)
+            }
+        }
+    }
+
+    /**
+     * Remote erase, two steps: /wipe shows a one-time code on the car screen only (never spoken, never sent);
+     * /wipe <code> within 2 minutes erases. A wrong code cancels it.
+     */
+    private fun wipe(arg: String) {
+        if (arg.isEmpty()) {
+            wipeCode = String.format(Locale.US, "%06d", java.security.SecureRandom().nextInt(1_000_000))
+            wipeUntil = SystemClock.elapsedRealtime() + 120_000
+            val shown = "Remote erase requested. Code: $wipeCode. Ignore this if it wasn't you."
+            caption.text = shown
+            bubble.say(shown)
+            if (BuildConfig.DEBUG) Log.d(TAG, "wipe code $wipeCode")
+            Telegram.send(this, "To erase ${callSign(this)}, reply /wipe <code> with the 6-digit code on the car screen within 2 minutes.", "System")
+            return
+        }
+        val ok = wipeCode != null && arg == wipeCode && SystemClock.elapsedRealtime() < wipeUntil
+        wipeCode = null
+        if (!ok) { Telegram.send(this, "That code didn't match or has expired. Send /wipe to start again.", "System"); return }
+        caption.text = "Erasing Aqua One."
+        val token = Telegram.token(this)
+        val group = Hq.group(this)
+        val thread = Hq.thread(this, "System")
+        Thread {
+            if (token != null && thread != null) Hq.post(token, group, thread, "Erasing ${callSign(this)} now. It will start as a fresh install.")
+            runOnUiThread { getSystemService(android.app.ActivityManager::class.java).clearApplicationUserData() }
+        }.start()
+    }
+
+    /**
+     * /start <action>_<nonce>[_<base64url text>] in the private chat, sent by the Mini App opened from the HQ card
+     * (openTelegramLink). The nonce must be one the car put on its card in the last 30 minutes.
+     */
+    private fun startAction(p: String) {
+        val parts = p.split('_', limit = 3)
+        val a = parts[0]
+        if (!liveNonce(parts.getOrNull(1))) {
+            Telegram.send(this, "That button has expired. Open Aqua One from the card in Launcher again.")
+            return
+        }
+        val raw = parts.getOrNull(2).orEmpty()
+        val q = if (raw.isEmpty()) "" else try {
+            String(Base64.decode(raw, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP), Charsets.UTF_8)
+        } catch (e: IllegalArgumentException) { "" }
+        when (a) {
+            "where" -> Telegram.send(this, lastLoc?.let { "${if (kmh >= MOVING_KMH) "Driving" else "Parked"}. ${mapLink(it)}" } ?: "No GPS fix yet.")
+            "home", "spin", "brief", "status" -> fromApp(JSONObject().put("a", a).toString())
+            "go", "say" -> fromApp(JSONObject().put("a", a).put("q", q).toString())
+            else -> Telegram.send(this, "That action isn't supported.")
+        }
+    }
+
+    /** Uncaught crashes are kept (synchronously, the process is dying) and reported to System at the next start. */
+    private fun recordCrashes() {
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { th, e ->
+            prefs.edit().putString("last_crash", "${e.javaClass.simpleName}: ${e.message?.take(160)} at ${e.stackTrace.firstOrNull()}").commit()
+            previous?.uncaughtException(th, e)
+        }
+    }
+
+    private fun reportVersionAndCrash() {
+        val was = prefs.getString("last_version", null)
+        if (was != BuildConfig.VERSION_NAME) {
+            Telegram.send(this, "${callSign(this)} ${BuildConfig.VERSION_NAME} installed" + (was?.let { ", was $it." } ?: "."), "System")
+            prefs.edit().putString("last_version", BuildConfig.VERSION_NAME).apply()
+        }
+        prefs.getString("last_crash", null)?.let {
+            Telegram.send(this, "Recovered after a crash: $it", "System")
+            prefs.edit().remove("last_crash").apply()
+        }
+    }
+
     // ---- Car power ---------------------------------------------------------------------------
 
     private val power = object : BroadcastReceiver() {
@@ -911,7 +1112,11 @@ class MainActivity : Activity() {
                 Intent.ACTION_SCREEN_OFF -> {
                     prefs.edit().putLong("screen_off_at", System.currentTimeMillis()).apply()
                     saveToday()
-                    lastLoc?.let { Telegram.send(c, "Parked. ${mapLink(it)}") }
+                    val wasLive = prefs.getLong("hq_live", 0L) != 0L
+                    endTrip()
+                    // The live location's stop leaves its own final pin in Parked; otherwise post the spot once.
+                    if (!wasLive) lastLoc?.let { Telegram.send(c, "Parked. ${mapLink(it)}", "Parked") }
+                    updateHq()
                     pollTelegram() // try to deliver before the player sleeps
                     recognizer?.cancel()
                     tts.stop()
@@ -949,7 +1154,7 @@ class MainActivity : Activity() {
         private val WELCOME = Regex("^(?:this is|my name is|say hello to) (\\p{L}+)")
         private val NOT_NOW = setOf("no", "nowhere", "not now", "no thanks", "no thank you", "nothing", "cancel", "not yet")
         private val EXACT_COMMANDS = setOf("save this as home", "take me home", "play", "pause", "next", "previous",
-            "status", "good morning", "who are you", "open settings", "show me the car")
+            "status", "good morning", "who are you", "open settings", "show me the car", "mark hazard")
         private const val WEATHER_EVERY = 30 * 60_000L
         private val COMPASS = arrayOf("N", "NE", "E", "SE", "S", "SW", "W", "NW")
         private val PHONE_LINK = listOf("zlink", "carbit", "phone link", "phonelink", "tlink", "autokit", "carplay")
@@ -1008,6 +1213,22 @@ class MainActivity : Activity() {
         }
 
         /** First-run setup and later edits. Nothing personal is built into the APK. */
+        /** Checks the token, then shows the /start code to send from Uvin's own Telegram. Used by setup and System. */
+        fun linkTelegram(a: Activity, token: String, after: () -> Unit = {}) {
+            Thread {
+                val link = Telegram.begin(a, token)
+                a.runOnUiThread {
+                    after()
+                    if (link == null) { Toast.makeText(a, "That token didn't work, or there's no internet.", Toast.LENGTH_LONG).show(); return@runOnUiThread }
+                    AlertDialog.Builder(a, R.style.AquaDialog)
+                        .setTitle("Send this to @${link.first}")
+                        .setMessage("/start ${link.second}\n\nFrom your own Telegram, in a private chat with the bot, within 10 minutes. Only that account can then control the car.")
+                        .setPositiveButton("Done", null)
+                        .show()
+                }
+            }.start()
+        }
+
         fun showSetup(a: Activity, first: Boolean, onDone: () -> Unit): AlertDialog? {
             if (kmh >= MOVING_KMH) {
                 Toast.makeText(a, "Available when the car is stopped.", Toast.LENGTH_SHORT).show()
@@ -1027,6 +1248,12 @@ class MainActivity : Activity() {
             val name = field("Driver's first name", "name", "", InputType.TYPE_TEXT_FLAG_CAP_WORDS)
             val plate = field("Number plate", "plate", "", InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS)
             val call = field("Call sign", "call_sign", "Aqua One", InputType.TYPE_TEXT_FLAG_CAP_WORDS)
+            val token = EditText(a).apply { // optional; the token stays in this player's prefs, never in the APK
+                hint = "Telegram bot token (optional)"
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+                isSingleLine = true
+                box.addView(this)
+            }
             val b = AlertDialog.Builder(a, R.style.AquaDialog)
                 .setTitle(if (first) "Set up your co-pilot" else "Driver, plate and call sign")
                 .setView(box)
@@ -1038,6 +1265,7 @@ class MainActivity : Activity() {
                         .putString("call_sign", call.text.toString().trim().ifEmpty { "Aqua One" })
                         .apply()
                     onDone()
+                    token.text.toString().trim().takeIf { it.isNotEmpty() && it != Telegram.token(a) }?.let { linkTelegram(a, it) }
                 }
             if (!first) b.setNegativeButton("Cancel", null)
             return b.show()

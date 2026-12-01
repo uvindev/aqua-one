@@ -58,30 +58,32 @@ Done when:
 
 Goal: wire the car to @AquaOneHQ_bot and the "Aqua One HQ" forum group. Private chat stays as it is. No push until Uvin says so.
 
-- [ ] First-run setup takes the bot token (optional field, never committed)
-- [ ] `/link` in a topic: store chat_id + message_thread_id per topic name (from `reply_to_message.forum_topic_created.name`); only Uvin's user id (from the private link)
-- [ ] Outbox routes by topic; falls back to the private chat when a topic isn't linked
-- [ ] Launcher: car posts and pins a dashboard card (fuel estimate, parked spot, last trip, next reminder) with an inline URL button `t.me/AquaOneHQ_bot?startapp=<snapshot ≤512 chars>`; edits at most once a minute
-- [ ] Group actions: `/start <action>` in the private chat (home, spin, brief, status, where, go_/say_ + base64url) through the existing checks
-- [ ] Parked: live location while driving (sendLocation live_period → editMessageLiveLocation), stop at park, final pin
-- [ ] Routing: landing report → Trips; night start, speeding, hazard → Alerts; `/fuel 5000 [litres]` in Fuel & Costs; `/remind`, `/done oil` in Service & Reminders; version, update, error → System
-- [ ] Voice Notes: text posted there is spoken at the next start
-- [ ] System: `/wipe` → car shows a code → `/wipe <code>` within 2 min erases the app
-- [ ] Mini App (gh-pages, local commit only): read `start_param`; outside keyboard launch, actions via `openTelegramLink(...?start=...)`
-- [ ] Checks: `bash .claude/verify.sh` green; emulator + `tools/qa/fake_telegram.py` prove linking, routing, card edits throttle, live location start/stop, `/fuel`, `/done`, voice notes, `/wipe` two-step, and that other users are ignored; evaluator pass on the Telegram changes
+- [x] First-run setup takes the bot token (optional field, never committed)
+- [x] `/link` in a topic: store chat_id + message_thread_id per topic name (from `reply_to_message.forum_topic_created.name`); only Uvin's user id (from the private link)
+- [x] Outbox routes by topic; falls back to the private chat when a topic isn't linked
+- [x] Launcher: car posts and pins a dashboard card (fuel estimate, parked spot, last trip, next reminder) with an inline URL button `t.me/AquaOneHQ_bot?startapp=<snapshot ≤512 chars>`; edits at most once a minute
+- [x] Group actions: `/start <action>` in the private chat (home, spin, brief, status, where, go_/say_ + base64url) through the existing checks
+- [x] Parked: live location while driving (sendLocation live_period → editMessageLiveLocation), stop at park, final pin
+- [x] Routing: landing report → Trips; night start, speeding, hazard → Alerts; `/fuel 5000 [litres]` in Fuel & Costs; `/remind`, `/done oil` in Service & Reminders; version, update, error → System
+- [x] Voice Notes: text posted there is spoken at the next start
+- [x] System: `/wipe` → car shows a code → `/wipe <code>` within 2 min erases the app
+- [x] Mini App (gh-pages, local commit only): read `start_param`; outside keyboard launch, actions via `openTelegramLink(...?start=...)`
+- [x] Checks (33/33 on the emulator, `bash tools/qa/hq_e2e.sh`): `bash .claude/verify.sh` green; emulator + `tools/qa/fake_telegram.py` prove linking, routing, card edits throttle, live location start/stop, `/fuel`, `/done`, voice notes, `/wipe` two-step, and that other users are ignored; evaluator pass on the Telegram changes
 
 
 
-- [ ] Private repo `uvindev/aqua-one`. Commit these docs.
-- [ ] Gradle project: AGP 8.7.3, Kotlin 2.0.21, Gradle 8.11.1, no dependencies
-- [ ] Bundle fonts (`DESIGN.md` › Type) and `LICENSE-FONTS.txt`
-- [ ] `SystemActivity` with the diagnostics log (`HARDWARE.md` › Diagnostics)
-- [ ] Release keystore `~/.android/aqua-one.jks`, backed up off the Mac
-- [ ] `car.uvin.dev` on the ThinkPad: nginx compose via Coolify + download page (`ARCHITECTURE.md` › Release server)
-- [ ] First install: player browser → car.uvin.dev → Download
-- [ ] ADB over Wi-Fi for development (`README.md`)
-- [ ] Run the in-car test and fill in `HARDWARE.md` › Results
-- [ ] Verify: log photo saved, and headlight, reverse, steering and Bluetooth findings recorded
+- [x] Private repo `uvindev/aqua-one`. Commit these docs.
+- [x] Gradle project: AGP 8.7.3, Kotlin 2.0.21, Gradle 8.11.1, no dependencies
+- [x] Bundle fonts (`DESIGN.md` › Type) and `LICENSE-FONTS.txt`
+- [x] `SystemActivity` with the diagnostics log (`HARDWARE.md` › Diagnostics)
+- [x] Release keystore `~/.android/aqua-one.jks`, backed up off the Mac
+- [x] `car.uvin.dev` on the ThinkPad: nginx compose via Coolify + download page (`ARCHITECTURE.md` › Release server)
+- [x] First install: player browser → car.uvin.dev → Download
+- [x] ADB over Wi-Fi for development (`README.md`)
+- [x] Run the in-car test and fill in `HARDWARE.md` › Results
+- [x] Verify: log photo saved, and headlight, reverse, steering and Bluetooth findings recorded
+- [ ] On the real group: link the 9 topics, check the pinned card opens the Main Mini App, take one real drive
+- [ ] Push `main`, and `gh-pages-hq` to `gh-pages` (waiting for Uvin)
 
 ## M1: First Light
 

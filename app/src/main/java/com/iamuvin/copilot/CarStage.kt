@@ -36,6 +36,10 @@ import kotlin.math.min
 class CarStage(context: Context, attrs: AttributeSet?) : View(context, attrs) {
 
     var moving = false
+    /** Press and hold the car (no drag): marks a hazard (SPEC M2 #10). */
+    var onHold: (() -> Unit)? = null
+    private val hold = Runnable { held = true; performLongClick(); onHold?.invoke() }
+    private var held = false
     var lights = false
         set(v) { if (field != v) { field = v; invalidate() } }
 
@@ -219,11 +223,13 @@ class CarStage(context: Context, attrs: AttributeSet?) : View(context, attrs) {
             MotionEvent.ACTION_DOWN -> {
                 downX = e.x
                 dragging = false
+                held = false
+                postDelayed(hold, 650)
                 if (anim?.isRunning == true && next >= 0) { anim?.cancel(); if (t >= 0.5f) commit() else reset() } // grab mid-turn
             }
             MotionEvent.ACTION_MOVE -> {
                 val dx = e.x - downX
-                if (!dragging && abs(dx) > slop) dragging = true
+                if (!dragging && abs(dx) > slop) { dragging = true; removeCallbacks(hold) }
                 if (dragging && !moving) {
                     val d = if (dx < 0) 1 else -1
                     val target = neighbour(d)
@@ -233,6 +239,8 @@ class CarStage(context: Context, attrs: AttributeSet?) : View(context, attrs) {
                 }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                removeCallbacks(hold)
+                if (held) { held = false; return true }
                 val dx = e.x - downX
                 when {
                     !dragging -> performClick()

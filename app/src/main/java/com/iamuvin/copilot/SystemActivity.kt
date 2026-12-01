@@ -200,19 +200,7 @@ class SystemActivity : Activity() {
             .setMessage("Create a bot with @BotFather and paste its token here. The next screen shows a code to send it.")
             .setView(box)
             .setPositiveButton("Link") { _, _ ->
-                val token = field.text.toString().trim()
-                Thread {
-                    val link = Telegram.begin(this, token)
-                    runOnUiThread {
-                        telegramButton.text = telegramLabel()
-                        if (link == null) { toast("That token didn't work, or there's no internet."); return@runOnUiThread }
-                        AlertDialog.Builder(this, R.style.AquaDialog)
-                            .setTitle("Send this to @${link.first}")
-                            .setMessage("/start ${link.second}\n\nFrom your own Telegram, in a private chat with the bot, within 10 minutes. Only that account can then control the car.")
-                            .setPositiveButton("Done", null)
-                            .show()
-                    }
-                }.start()
+                MainActivity.linkTelegram(this, field.text.toString().trim()) { telegramButton.text = telegramLabel() }
             }
             .setNegativeButton("Cancel", null)
             .show()
@@ -487,6 +475,7 @@ class SystemActivity : Activity() {
                 else {
                     val sha = j.getString("sha256").lowercase(Locale.ROOT)
                     runOnUiThread { download(code, sha) }
+                    Telegram.send(this, "Updating to ${j.optString("versionName", "$code")} from ${BuildConfig.VERSION_NAME}.", "System")
                     "Downloading ${j.optString("versionName", "$code")}…"
                 }
             } catch (e: Exception) {
@@ -538,7 +527,12 @@ class SystemActivity : Activity() {
         Thread {
             val ok = file != null && try { sha256(file) == sha && isAquaOne(file, code) } catch (e: Exception) { false }
             runOnUiThread {
-                if (!ok) { file?.delete(); updateStatus.text = "Download didn't verify. Not installed."; return@runOnUiThread }
+                if (!ok) {
+                    file?.delete()
+                    updateStatus.text = "Download didn't verify. Not installed."
+                    Telegram.send(this, "Update $code didn't verify and wasn't installed.", "System")
+                    return@runOnUiThread
+                }
                 updateStatus.text = "Installing…"
                 open(Intent(Intent.ACTION_VIEW).setDataAndType(dm.getUriForDownloadedFile(id), APK)
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))

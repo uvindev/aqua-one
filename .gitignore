@@ -7,3 +7,4 @@ local.properties
 .idea/
 *.iml
 tools/spin/src/
+__pycache__/

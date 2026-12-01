@@ -112,6 +112,13 @@ Then it listens: a place navigates there, "home" goes home, "not now" ends it. I
 
 **Under CarPlay (added 2026-12-01).** Aqua One keeps working when the iPhone connects. A foreground service holds GPS and the voice, a co-pilot pill floats over CarPlay (tap to talk, hold to return), Google Maps navigates underneath on offline maps, and she speaks the turns over the music. Details and the in-car test: `HARDWARE.md` › Under CarPlay.
 
+**Aqua One HQ (added 2026-12-01).** The Telegram group "Aqua One HQ" (forum topics), bot @AquaOneHQ_bot. Uvin sends `/link` once in each topic; only his user id (from the private link) is obeyed.
+- Launcher: a pinned dashboard card (driving or parked spot, fuel, last trip, next reminder), edited at most once a minute. Its button opens the Main Mini App with `startapp=<snapshot>` (≤512 chars, with a nonce). From there, actions go to the private chat as `/start <action>_<nonce>[_<text>]`; the car refuses a missing or stale nonce.
+- Parked: a Telegram live location while a trip runs, stopped at park with a final pin.
+- Trips: the landing report. Alerts: starts between 23:00 and 05:00, speeding (above `speed_alert`, default 100 km/h, for 10 s, once a trip), hazard warnings (marked by "mark hazard" or holding the car; warned within 300 m).
+- Fuel & Costs: `/fuel 5000 [litres]` gives cost per GPS km, and km/l when litres are given. Service & Reminders: `/remind oil 5000km | insurance 12m | licence 2027-03-15`, `/done oil`; anything due within 14 days or 500 km is spoken in the briefing.
+- Voice Notes: text posted there is read out at the next start. System: version, update and crash messages, `/version`, and `/wipe` (the car shows a code on screen; `/wipe <code>` within 2 min erases; a wrong code cancels).
+
 **M1 command grammar.** Offline. Match on the lowercase text.
 
 | Says | Does |

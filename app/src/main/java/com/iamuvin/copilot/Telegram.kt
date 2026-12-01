@@ -21,6 +21,8 @@ object Telegram {
 
     /** Mini App URL carrying the freshest car snapshot (SPEC › Mini App). Set by MainActivity, read on the poll thread. */
     @Volatile var snapshotUrl: () -> String? = { null }
+    /** The Bot API's description of the last failed call, e.g. "Bad Request: message to edit not found". */
+    @Volatile var lastError: String? = null
     private var menuUrl: String? = null
     private var menuAt = 0L
 
@@ -38,9 +40,11 @@ object Telegram {
         conn.doOutput = true
         conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
         conn.outputStream.use { it.write(body.toByteArray()) }
-        val j = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
-        if (j.optBoolean("ok")) j.opt("result") else null
+        val ok = conn.responseCode in 200..299
+        val j = JSONObject((if (ok) conn.inputStream else conn.errorStream).bufferedReader().use { it.readText() })
+        if (j.optBoolean("ok")) { lastError = null; j.opt("result") } else { lastError = j.optString("description"); null }
     } catch (e: Exception) {
+        lastError = e.javaClass.simpleName
         Log.i(MainActivity.TAG, "telegram $method skipped: ${e.javaClass.simpleName}") // never the URL: it holds the token
         null
     }
@@ -58,6 +62,7 @@ object Telegram {
             .remove("tg_user").remove("tg_user_name")
             .putString("tg_code", code)
             .putLong("tg_link_until", System.currentTimeMillis() + LINK_WINDOW_MS)
+            .putString("tg_bot", me.optString("username")) // for the HQ card's t.me/<bot>?startapp link
             .apply()
         return me.optString("username") to code
     }
@@ -66,18 +71,22 @@ object Telegram {
 
     fun unlink(c: Context) = MainActivity.prefs(c).edit()
         .remove("tg_token").remove("tg_chat").remove("tg_user").remove("tg_user_name").remove("tg_code")
-        .remove("tg_offset").remove("tg_out").remove("tg_link_until").apply()
+        .remove("tg_offset").remove("tg_out").remove("tg_link_until")
+        .remove("hq_chat").remove("hq_topics").remove("hq_card").remove("hq_card_text").remove("hq_live").remove("hq_live_at").apply()
 
     // Guards only the prefs outbox, never a network call, so send() from the main thread never waits.
     private val outLock = Any()
 
-    /** Queue a message to the owner. Kept across restarts, newest 20 only. */
-    fun send(c: Context, text: String) {
+    /**
+     * Queue a message. With a [topic] it goes to that HQ topic once linked, otherwise to the private chat.
+     * Kept across restarts, newest 20 only.
+     */
+    fun send(c: Context, text: String, topic: String? = null) {
         if (token(c) == null) return
         synchronized(outLock) {
             val p = MainActivity.prefs(c)
             val out = JSONArray(p.getString("tg_out", "[]"))
-            out.put(text.take(1000))
+            out.put(JSONObject().put("x", text.take(1000)).apply { topic?.let { put("to", it) } })
             while (out.length() > 20) out.remove(0)
             p.edit().putString("tg_out", out.toString()).apply()
         }
@@ -87,7 +96,7 @@ object Telegram {
      * One round: link on /start inside the window, flush the outbox, then hand each message
      * from the owner to [onMessage]. Messages from anyone else are dropped unread. One poller at a time.
      */
-    fun poll(c: Context, onMessage: (JSONObject) -> Unit) {
+    fun poll(c: Context, onMessage: (JSONObject) -> Unit, onTopic: (String, JSONObject) -> Unit = { _, _ -> }) {
         val t = token(c) ?: return
         val p = MainActivity.prefs(c)
         val res = call(t, "getUpdates", mapOf("offset" to (p.getLong("tg_offset", 0L) + 1).toString(), "timeout" to "0")) as? JSONArray
@@ -111,10 +120,16 @@ object Telegram {
                 }
                 continue
             }
-            // Same chat and same person as at linking; everyone else is dropped unread.
-            if (chatId == chat(c) && user.getLong("id") == p.getLong("tg_user", -1L)) onMessage(msg)
+            // Only the person who linked privately is obeyed, in the private chat or in HQ; everyone else is dropped unread.
+            if (user.getLong("id") != p.getLong("tg_user", -1L)) continue
+            when (chatObj.optString("type")) {
+                "private" -> if (chatId == chat(c)) onMessage(msg)
+                "supergroup" -> Hq.onGroupMessage(c, t, msg)?.let { topic -> onTopic(topic, msg) }
+            }
         }
         flush(c, t)
+        Hq.cardText?.let { text -> Hq.cardUrl?.let { url -> Hq.card(c, t, text, url) } }
+        Hq.live(c, t, Hq.driving, Hq.la, Hq.lo)
         snapshotUrl()?.let { setMenu(c, t, it) }
     }
 
@@ -145,16 +160,23 @@ object Telegram {
         val out = synchronized(outLock) { JSONArray(p.getString("tg_out", "[]")) }
         var sent = 0
         while (sent < out.length()) {
-            val params = mutableMapOf("chat_id" to chat.toString(), "text" to out.getString(sent), "disable_web_page_preview" to "true")
-            snapshotUrl()?.let { params["reply_markup"] = keyboard(it) } // freshest snapshot at send time
-            call(t, "sendMessage", params) ?: break
+            val e = out.get(sent)
+            val text = (e as? JSONObject)?.optString("x") ?: e.toString() // plain strings: queued by 0.4.0 and earlier
+            val thread = (e as? JSONObject)?.optString("to")?.takeIf { it.isNotEmpty() }?.let { Hq.thread(c, it) }
+            if (thread != null) {
+                Hq.post(t, Hq.group(c), thread, text) ?: break
+            } else {
+                val params = mutableMapOf("chat_id" to chat.toString(), "text" to text, "disable_web_page_preview" to "true")
+                snapshotUrl()?.let { params["reply_markup"] = keyboard(it) } // freshest snapshot at send time
+                call(t, "sendMessage", params) ?: break
+            }
             sent++
         }
         if (sent > 0) synchronized(outLock) {
             // Drop what was sent; anything queued meanwhile was appended after it and stays.
             val now = JSONArray(p.getString("tg_out", "[]"))
             val rest = JSONArray()
-            for (i in sent until now.length()) rest.put(now.getString(i))
+            for (i in sent until now.length()) rest.put(now.get(i))
             p.edit().putString("tg_out", rest.toString()).apply()
         }
     }
