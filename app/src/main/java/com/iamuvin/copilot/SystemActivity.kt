@@ -455,6 +455,8 @@ class SystemActivity : Activity() {
             "voice_recognition_service: ${Settings.Secure.getString(contentResolver, "voice_recognition_service") ?: "(not set)"}",
             "Voice: ${MainActivity.voiceState}",
             "Speed sources: ${MainActivity.speedSources.joinToString().ifEmpty { "not started" }}",
+            "Internet: ${MainActivity.netRoute} · Telegram " + (Telegram.lastContactAt.takeIf { it > 0 }
+                ?.let { "reached ${(System.currentTimeMillis() - it) / 1000} s ago" } ?: "not reached yet"),
             "Road: " + (Roads.road?.let { r -> listOfNotNull(r.name, r.ref, r.limit?.let { "limit $it" }).joinToString(" · ").ifEmpty { "no named road" } } ?: "not looked up yet") +
                 (if (MainActivity.prefs(this).contains("tomtom_key")) ", TomTom on" else ", TomTom off") +
                 (if (MainActivity.prefs(this).contains("google_key")) ", Google traffic on" else ", Google traffic off (no key)"),

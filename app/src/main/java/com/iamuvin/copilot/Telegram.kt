@@ -26,6 +26,13 @@ object Telegram {
     /** True when the last call never got an answer (offline), false when Telegram answered with an error. */
     @Volatile var lastWasNetwork = false
     private var menuUrl: String? = null
+    /** Wall-clock time Telegram last answered (any reply, even a refusal), for System › Diagnostics. 0 = never. */
+    @Volatile var lastContactAt = 0L
+    /** Set when internet comes back: the next poll refreshes the card, menu and keyboard at once, skipping throttles. */
+    @Volatile var freshNow = false
+    /** Wall-clock time the player went offline (0 while online), so a reconnect after 2+ min gets a "Back online" keyboard. */
+    @Volatile var offlineSince = 0L
+    private var offlineGap = 0L
     private var menuAt = 0L
 
     fun token(c: Context): String? = MainActivity.prefs(c).getString("tg_token", null)
@@ -47,6 +54,7 @@ object Telegram {
         val ok = conn.responseCode in 200..299
         val j = JSONObject((if (ok) conn.inputStream else conn.errorStream).bufferedReader().use { it.readText() })
         lastWasNetwork = false
+        lastContactAt = System.currentTimeMillis()
         if (j.optBoolean("ok")) { lastError = null; j.opt("result") } else { lastError = j.optString("description"); null }
     } catch (e: Exception) {
         lastWasNetwork = true
@@ -109,6 +117,10 @@ object Telegram {
         val p = MainActivity.prefs(c)
         val res = call(t, "getUpdates", mapOf("offset" to (p.getLong("tg_offset", 0L) + 1).toString(), "timeout" to "0")) as? JSONArray
             ?: return // offline: try again next round
+        val force = freshNow // internet just came back (MainActivity.updateStatus): refresh everything this round
+        freshNow = false
+        offlineGap = if (force && offlineSince > 0) System.currentTimeMillis() - offlineSince else 0L
+        if (force) offlineSince = 0L
         for (i in 0 until res.length()) {
             val u = res.getJSONObject(i)
             p.edit().putLong("tg_offset", u.getLong("update_id")).apply()
@@ -158,10 +170,17 @@ object Telegram {
         if (chat(c) != 0L && p.getLong("tg_user", 0L) > 0) { // HQ only while the private link is live
             if (p.getString("tg_bot", null).isNullOrBlank()) (call(t, "getMe") as? JSONObject)?.optString("username")
                 ?.takeIf { it.isNotBlank() }?.let { p.edit().putString("tg_bot", it).apply() } // installs linked before 0.4.x
-            Hq.cardText?.let { text -> Hq.cardUrl?.let { url -> Hq.card(c, t, text, url) } }
+            Hq.cardText?.let { text -> Hq.cardUrl?.let { url -> Hq.card(c, t, text, url, force) } }
             Hq.live(c, t, Hq.driving, Hq.la, Hq.lo)
         }
-        snapshotUrl()?.let { setMenu(c, t, it) }
+        snapshotUrl()?.let { url ->
+            setMenu(c, t, url, force)
+            // The keyboard button's snapshot only changes with a new message: one silent one after 2+ min offline.
+            val away = offlineGap
+            if (force && away >= 120_000 && chat(c) != 0L) call(t, "sendMessage", mapOf("chat_id" to chat(c).toString(),
+                "text" to "${MainActivity.callSign(c)} is back online after ${away / 60_000} min.", "disable_notification" to "true",
+                "reply_markup" to keyboard(url)))
+        }
     }
 
     /** Persistent one-button keyboard under the chat: "Open Aqua One" opens the Mini App with this snapshot. */
@@ -175,10 +194,10 @@ object Telegram {
      * Points the chat's menu button at the Mini App. At most once a minute, and only when the URL changed;
      * the snapshot carries its own time, so while the car runs this refreshes about once a minute. Poll thread only.
      */
-    private fun setMenu(c: Context, t: String, url: String) {
+    private fun setMenu(c: Context, t: String, url: String, force: Boolean = false) {
         val chat = chat(c)
         val now = android.os.SystemClock.elapsedRealtime()
-        if (chat == 0L || url == menuUrl || (menuAt != 0L && now - menuAt < 60_000)) return
+        if (chat == 0L || (!force && (url == menuUrl || (menuAt != 0L && now - menuAt < 60_000)))) return
         menuAt = now
         val button = JSONObject().put("type", "web_app").put("text", "Aqua One").put("web_app", JSONObject().put("url", url))
         if (call(t, "setChatMenuButton", mapOf("chat_id" to chat.toString(), "menu_button" to button.toString())) != null) menuUrl = url

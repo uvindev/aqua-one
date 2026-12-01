@@ -110,11 +110,13 @@ object Hq {
      * Posts and pins the dashboard card in Launcher, then edits it at most once a minute and only when
      * the text changed. The inline button opens the Main Mini App with the snapshot as start_param.
      */
-    fun card(c: Context, t: String, text: String, startapp: String) {
+    /** Refreshes the pinned card every 60 s while driving, every 5 min parked; [force] (back online) skips both checks. */
+    fun card(c: Context, t: String, text: String, startapp: String, force: Boolean = false) {
         val thread = thread(c, "Launcher") ?: return
         val now = SystemClock.elapsedRealtime()
-        if (cardAt != 0L && now - cardAt < 60_000) return
-        if (text == p(c).getString("hq_card_text", null)) return
+        val every = if (driving) 60_000L else 300_000L
+        if (!force && cardAt != 0L && now - cardAt < every) return
+        if (!force && text == p(c).getString("hq_card_text", null) && now - cardAt < every) return
         cardAt = now
         val markup = JSONObject().put("inline_keyboard", JSONArray().put(JSONArray().put(
             JSONObject().put("text", "Open Aqua One").put("url", startapp)))).toString()
