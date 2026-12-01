@@ -53,6 +53,7 @@ import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import io.nayuki.qrcodegen.QrCode
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -1361,13 +1362,34 @@ class MainActivity : Activity() {
                 a.runOnUiThread {
                     after()
                     if (link == null) { Toast.makeText(a, "That token didn't work, or there's no internet.", Toast.LENGTH_LONG).show(); return@runOnUiThread }
+                    // t.me/<bot>?start=<code> makes Telegram send "/start <code>" itself, so nothing is typed.
+                    val url = "https://t.me/${link.first}?start=${link.second}"
+                    val qr = android.widget.ImageView(a).apply {
+                        setImageBitmap(qrBitmap(url, 320))
+                        setPadding(0, 24, 0, 0)
+                    }
                     AlertDialog.Builder(a, R.style.AquaDialog)
-                        .setTitle("Send this to @${link.first}")
-                        .setMessage("/start ${link.second}\n\nFrom your own Telegram, in a private chat with the bot, within 10 minutes. Only that account can then control the car.")
-                        .setPositiveButton("Done", null)
+                        .setTitle("Pair with @${link.first}")
+                        .setMessage("Scan with your iPhone camera, or tap Pair in Telegram. Within 10 minutes; only that account can then control the car. Code ${link.second}.")
+                        .setView(qr)
+                        .setPositiveButton("Pair in Telegram") { _, _ ->
+                            try { a.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+                            catch (e: ActivityNotFoundException) { Toast.makeText(a, "No Telegram or browser here. Scan the code instead.", Toast.LENGTH_LONG).show() }
+                        }
+                        .setNegativeButton("Done", null)
                         .show()
                 }
             }.start()
+        }
+
+        /** Black-on-white QR code with a 4-module quiet zone, [px] square. */
+        fun qrBitmap(text: String, px: Int): android.graphics.Bitmap {
+            val q = QrCode.encodeText(text, QrCode.Ecc.MEDIUM)
+            val n = q.size + 8
+            val b = android.graphics.Bitmap.createBitmap(n, n, android.graphics.Bitmap.Config.ARGB_8888)
+            for (y in 0 until n) for (x in 0 until n)
+                b.setPixel(x, y, if (q.getModule(x - 4, y - 4)) android.graphics.Color.BLACK else android.graphics.Color.WHITE)
+            return android.graphics.Bitmap.createScaledBitmap(b, px / n * n, px / n * n, false) // whole pixels per module: sharp edges
         }
 
         fun showSetup(a: Activity, first: Boolean, onDone: () -> Unit): AlertDialog? {

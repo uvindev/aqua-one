@@ -32,12 +32,14 @@ object Telegram {
     fun chat(c: Context): Long = MainActivity.prefs(c).getLong("tg_chat", 0L)
     fun linked(c: Context) = token(c) != null && chat(c) != 0L
 
-    /** Bot API call with 3 s timeouts. Returns `result`, or null on any failure. */
+    /** Bot API call with 3 s timeouts (getMe 10 s). Returns `result`, or null on any failure. */
     fun call(token: String, method: String, params: Map<String, String> = emptyMap()): Any? = try {
         val body = params.entries.joinToString("&") { "${it.key}=${URLEncoder.encode(it.value, "UTF-8")}" }
         val conn = URL("$api$token/$method").openConnection() as HttpURLConnection
-        conn.connectTimeout = 3000
-        conn.readTimeout = 3000
+        // getMe checks the token while linking: 10 s, so a slow first connection on the player doesn't fail it. Everything else 3 s.
+        val ms = if (method == "getMe") 10_000 else 3000
+        conn.connectTimeout = ms
+        conn.readTimeout = ms
         conn.requestMethod = "POST"
         conn.doOutput = true
         conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
