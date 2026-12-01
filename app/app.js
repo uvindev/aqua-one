@@ -124,6 +124,18 @@ document.addEventListener('click', e => {
   run('6.1', t => a.href.startsWith('https://t.me/') ? t.openTelegramLink(a.href) : t.openLink(a.href));
 });
 
+// A light tap on every button and link (tabs use selectionChanged, sends add success).
+document.addEventListener('click', e => {
+  if (e.target.closest && e.target.closest('main button, main a, #a2hs-b')) run('6.1', t => t.HapticFeedback.impactOccurred('light'));
+});
+// Closing confirmation while any form holds typed text (6.2).
+function dirty() {
+  const d = [...document.querySelectorAll('main input')].some(i => i.value.trim());
+  run('6.2', t => d ? t.enableClosingConfirmation() : t.disableClosingConfirmation());
+}
+document.addEventListener('input', dirty);
+document.addEventListener('reset', () => setTimeout(dirty));
+
 // Toast: one line of feedback above the tab bar, wherever the user is.
 let toastT = 0;
 function toast(text) {
@@ -385,6 +397,7 @@ const b64url = s => btoa(String.fromCharCode(...new TextEncoder().encode(s))).re
 
 function send(a, q) {
   run('6.1', t => t.HapticFeedback.notificationOccurred('success')); // before sendData: it closes the app
+  run('6.2', t => t.disableClosingConfirmation()); // the send is the point of the form
   if (!keyboardLaunch()) {
     // From the group, sendData isn't available: hand the action to the private chat as /start <action>_<nonce>[_<text>].
     // The nonce comes from the car's own card (snapshot x); the car refuses actions without a live one.
@@ -413,7 +426,7 @@ function actions() {
   const submit = () => { const q = clean(input.value); if (mode && q) send(mode, q); };
   window.closeForm = () => { if (mode) close(); };
   function close() {
-    mode = ''; form.hidden = true; list.hidden = false;
+    mode = ''; form.hidden = true; list.hidden = false; input.value = ''; dirty();
     run('', t => { t.MainButton.offClick(submit); t.MainButton.hide(); }); // offClick is documented from 6.1, but the script has it in 6.0 too
     run('6.1', t => { t.BackButton.offClick(close); t.BackButton.hide(); });
     list.querySelector('button').focus();
