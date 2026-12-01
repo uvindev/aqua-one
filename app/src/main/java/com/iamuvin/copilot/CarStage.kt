@@ -78,7 +78,7 @@ class CarStage(context: Context, attrs: AttributeSet?) : View(context, attrs) {
         // One scale for every angle, set by the widest view (the profile), so the car keeps its size as it turns.
         val widest = found.mapNotNull { day[it]?.let(::carWidth) }.maxOrNull() ?: 0.8f
         post {
-            zoom = (0.95f / widest).coerceIn(1f, 1.4f)
+            zoom = (0.88f / widest).coerceIn(1f, 1.4f) // clear of the 4% edge feather, so nose and tail stay solid
             available = found.ifEmpty { listOf(0) }
             index = available.first()
             loaded = true
