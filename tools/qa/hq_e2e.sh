@@ -143,8 +143,12 @@ for i in $(seq 1 15); do sleep 10; q "sys.exit(0 if len([x for x in c if x['m']=
 check "deleted card is reposted and pinned again" "q \"sys.exit(0 if len([x for x in c if x['m']=='pinChatMessage'])>=2 else 1)\""
 
 echo "== Briefing reads the voice note at the next start"
-$A logcat -c; $A shell am force-stop com.iamuvin.copilot; $A shell am start -n com.iamuvin.copilot/.MainActivity >/dev/null; sleep 9
+$A emu geo fix 79.8612 6.9255 0 8 0 >/dev/null; sleep 2   # stopped, as Drive 1 leaves it: no driving callouts over the greeting
+echo "     notes waiting before restart: $($A shell run-as com.iamuvin.copilot cat shared_prefs/aqua.xml | grep -c notes)"
+$A logcat -c; $A shell am force-stop com.iamuvin.copilot; $A shell am start -n com.iamuvin.copilot/.MainActivity >/dev/null
+for i in $(seq 1 20); do $A logcat -d -s AquaOne:D | grep 'say:' | grep -q 'Voice note: Pick up milk' && break; sleep 1; done
 check "voice note spoken in the briefing" "$A logcat -d -s AquaOne:D | grep 'say:' | grep -q 'Voice note: Pick up milk on the way home'"
+$A logcat -d -s AquaOne:D | grep 'say:' | grep -q 'Voice note: Pick up milk' || $A logcat -d -s AquaOne:D | grep 'say:' | sed 's/^/     said: /'
 
 echo "== /wipe two-step"
 $A logcat -c

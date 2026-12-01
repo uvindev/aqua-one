@@ -316,11 +316,15 @@ object Logbook {
         p(c).edit().putString("notes", n.toString()).apply()
     }
 
-    /** Returns the waiting notes and clears them: each is read once. */
-    fun takeNotes(c: Context): List<String> {
+    /** The waiting voice notes, oldest first. Not cleared: [clearNotes] runs once the greeting has really been spoken. */
+    fun peekNotes(c: Context): List<String> = arr(c, "notes").let { n -> (0 until n.length()).map { n.getString(it) } }
+
+    /** Drops the first [count] notes (the ones just read); a note that arrived meanwhile waits for the next start. */
+    fun clearNotes(c: Context, count: Int) {
         val n = arr(c, "notes")
-        p(c).edit().remove("notes").apply()
-        return (0 until n.length()).map { n.getString(it) }
+        val rest = org.json.JSONArray()
+        for (i in count until n.length()) rest.put(n.get(i))
+        p(c).edit().putString("notes", rest.toString()).apply()
     }
 
     // ---- Formatting -----------------------------------------------------------------------------

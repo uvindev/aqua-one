@@ -318,6 +318,8 @@ class MainActivity : Activity() {
             override fun onStart(id: String?) = runOnUiThread { setDot(Dot.SPEAKING) }
             override fun onDone(id: String?) = runOnUiThread {
                 doneSpeaking()
+                // The greeting was spoken to the end: now its voice notes count as read (a cut-off greeting keeps them).
+                if ((id == ASK || id == GREET) && notesRead > 0) { Logbook.clearNotes(this@MainActivity, notesRead); notesRead = 0 }
                 if (id == ASK && !listening) listen(destination = true) // "Where would you like to go?"
             }
             override fun onStop(id: String?, interrupted: Boolean) = runOnUiThread { doneSpeaking() } // tts.stop() lands here, not onDone
@@ -392,7 +394,7 @@ class MainActivity : Activity() {
         val ask = Ears.ready && mic
         askWhenReady = !ask && mic && !Ears.state.startsWith("failed") // the model is still loading: ask once it's in
         val text = listOfNotNull("$hello Aqua is ready.", usefulLine(), if (ask) "Where to?" else null).joinToString(" ")
-        speak(text, id = if (ask) ASK else "aqua")
+        speak(text, id = if (ask) ASK else GREET)
     }
 
     /** The greeting went out before the model loaded: ask now, unless the car is already moving or something else spoke. */
@@ -404,12 +406,17 @@ class MainActivity : Activity() {
 
     /** One line: a real problem first, then a Telegram voice note, a due reminder, or the weather. */
     private fun usefulLine(): String? {
-        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) return "Location is off, so speed can't show."
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return "The microphone is off."
-        if (Ears.state.startsWith("failed")) return "Voice commands aren't available."
-        Logbook.takeNotes(this).takeIf { it.isNotEmpty() }?.let { n ->
-            return "Voice note: " + n.joinToString(" ") { it.trimEnd('.', '!', '?') + "." }.take(160)
+        val problem = when {
+            checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED -> "Location is off, so speed can't show."
+            checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED -> "The microphone is off."
+            Ears.state.startsWith("failed") -> "Voice commands aren't available."
+            else -> null
         }
+        // A voice note is Uvin's own message: always read, after a problem line if there is one. Cleared in onDone.
+        val notes = Logbook.peekNotes(this)
+        notesRead = notes.size
+        val note = notes.takeIf { it.isNotEmpty() }?.let { n -> "Voice note: " + n.joinToString(" ") { it.trimEnd('.', '!', '?') + "." }.take(160) }
+        if (problem != null || note != null) return listOfNotNull(problem, note).joinToString(" ")
         Logbook.nextReminder(this, withinDays = 14, withinKm = 500)?.let { return "Reminder: $it." }
         return weatherLine
     }
@@ -1797,6 +1804,7 @@ class MainActivity : Activity() {
     private var gpsFirstAt = 0L
     private var assistAt = 0L
     private var askWhenReady = false
+    private var notesRead = 0
     private var trafficSaidAt = -300_000L
     private var routeTo: String? = null
     private var routeAt = -300_000L
@@ -1845,6 +1853,7 @@ class MainActivity : Activity() {
         const val LIGHTS_KEY = "carletter_night_mode"
         private const val MINI_APP = "https://uvindev.github.io/aqua-one/app/?v=" + BuildConfig.VERSION_NAME + "#s=" // version: Telegram reloads the page after an update
         private const val ASK = "ask"
+        private const val GREET = "greet"
         private val NAV = Regex("^(?:navigate to|take me to|go to) (.+)")
         private val NOT_NOW = setOf("no", "nowhere", "not now", "no thanks", "no thank you", "nothing", "cancel", "not yet")
         /** Fixed phrases the offline voice listens for (saved places are added per listen). */
