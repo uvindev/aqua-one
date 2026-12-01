@@ -29,7 +29,8 @@ Player: Nakamichi `auto_rk_t20`, RK3326, Android 11, 1280×720 @160 dpi, Play St
 - [x] Map crash on old Play services (emulator GMS 20.18): `uses-library org.apache.http.legacy`
 - [x] 9 `verify.sh` fails on a bot token in the repo or APK (proved with a planted token); bump to 0.6.0 (8); push main; GitHub release
 - [x] Released 0.6.0 (8): sha256 3a17a4f4…3bd0 matches `version.json`, no bot token in the published APK. HQ QA 42/44 (2 test-timing cases, fixed in the script)
-- [ ] On the player: install 0.6.0, photo of System › Diagnostics, check headlights, map, voice bar, welcome voice, one pill under CarPlay
+- [x] Released 0.6.1 (9): bot answers the Start button, wrong or expired codes and /start in topics; sha256 063e0031…0a7a matches `version.json`, no bot token in the APK. HQ QA 44/44, link QA 10/10. Health check: getMe ok, no webhook, privacy mode on (make the bot an admin)
+- [ ] On the player: install 0.6.1, photo of System › Diagnostics, check headlights, map, voice bar, welcome voice, one pill under CarPlay
 - [ ] Cold start with the map on the RK3326 [UNVERIFIED]; the map is built at 5.5 s
 
 ## Telegram Mini App (v0.4.0, `docs/MINIAPP-PROMPT.md`)
