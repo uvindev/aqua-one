@@ -2,6 +2,12 @@
 
 Work top to bottom. Each milestone ends with its Verify box.
 
+## Progress (2026-12-01)
+
+Code for M0 + M1 and the 8-angle car stage is written, builds clean (`assembleDebug`, no Kotlin warnings, lint 0 errors), and runs on an Android 11 emulator at 1280×720 (160 and 240 dpi): cold start 648 ms, 64 MB PSS with 12 frames, no crashes. Nothing below is ticked until it passes on the real player, per CLAUDE.md › done.
+- Emulator: `ANDROID_AVD_HOME=~/.cache/aqua-avd emulator -avd aqua` (SDK in `~/.cache/byd-toolchain/android-sdk`).
+- Not done here: player install, in-car diagnostics, release keystore, car.uvin.dev, GitHub repo, night/lights check at 18:15.
+
 ## Inputs needed from Uvin
 
 - [ ] CarPlay check: any ZLINK / CarbitLink / Phone Link / TLink / AutoKit app on the player?
