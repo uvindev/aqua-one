@@ -300,11 +300,18 @@ const b64url = s => btoa(String.fromCharCode(...new TextEncoder().encode(s))).re
 function send(a, q) {
   run('6.1', t => t.HapticFeedback.notificationOccurred('success')); // before sendData: it closes the app
   if (!keyboardLaunch()) {
-    // From the group, sendData isn't available: hand the action to the private chat as /start <action>.
-    // start allows 64 characters of A-Za-z0-9_-, so typed text is base64url and at most 45 bytes.
-    const p = q ? `${a}_${b64url(q)}` : a;
+    // From the group, sendData isn't available: hand the action to the private chat as /start <action>_<nonce>[_<text>].
+    // The nonce comes from the car's own card (snapshot x); the car refuses actions without a live one.
+    // start allows 64 characters of A-Za-z0-9_-, so typed text is base64url and at most about 39 bytes.
+    const x = snap && typeof snap.x === 'string' && /^[A-Za-z0-9]{8}$/.test(snap.x) ? snap.x : '';
+    if (!x) {
+      $('hint').textContent = 'Open Aqua One from the card in the Launcher topic to send actions.';
+      $('hint').hidden = false;
+      return;
+    }
+    const p = q ? `${a}_${x}_${b64url(q)}` : `${a}_${x}`;
     if (p.length > 64) {
-      $('hint').textContent = 'Too long to send from the group. Keep it under about 45 letters, or use Open Aqua One in your private chat with the bot.';
+      $('hint').textContent = 'Too long to send from the group. Keep it under about 35 letters, or use Open Aqua One in your private chat with the bot.';
       $('hint').hidden = false;
       return;
     }
