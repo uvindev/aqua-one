@@ -1322,7 +1322,7 @@ class MainActivity : Activity() {
     /** A button in the Mini App, sent with sendData as {"a": action, "q": text}. Same owner checks as any message. */
     private fun fromApp(data: String) {
         val j = try { JSONObject(data) } catch (e: Exception) { null }
-        val q = (j?.opt("q") as? String).orEmpty().filterNot { it.isISOControl() }.trim().take(200)
+        val q = clean((j?.opt("q") as? String).orEmpty())
         when (j?.optString("a")) {
             "go" -> when {
                 q.isEmpty() -> Telegram.send(this, "Type a place to go to.")
@@ -1336,9 +1336,7 @@ class MainActivity : Activity() {
             "lim" -> q.toIntOrNull()?.takeIf { it in listOf(50, 70, 100) }?.let { setLimit(it, spoken = false); Telegram.send(this, "Limit set to $it on the car.") }
                 ?: Telegram.send(this, "The limit can be 50, 70 or 100.")
             "sp" -> {
-                val parts = q.split(',', limit = 3)
-                val at = exactPlace(parts.take(2).joinToString(",") + " x")?.first
-                val name = parts.getOrNull(2).orEmpty().lowercase(Locale.UK).filter { it.isLetter() || it == ' ' }.trim().replace(Regex(" +"), " ").take(24)
+                val (at, name) = placeFrom(q) ?: (null to "")
                 if (at == null || name.isEmpty()) Telegram.send(this, "Send a position and a name, for example the gym.")
                 else {
                     if (name == "home") prefs.edit().putString("home", at).apply() else prefs.edit().putString("places", places().put(name, at).toString()).apply()
@@ -1402,6 +1400,17 @@ class MainActivity : Activity() {
         nonce?.let { j.put("x", it) } // group launches only: proves an action came from a card this car posted
         if (nonce != null) prefs.getString("tg_bot", null)?.takeIf { it.isNotBlank() }?.let { j.put("b", it) } // the app's t.me link
         return Base64.encodeToString(j.toString().toByteArray(), Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
+    }
+
+    /** Mini App text: no control or invisible format characters (bidi overrides, zero-width), at most 200 chars. */
+    private fun clean(s: String) = s.filterNot { it.isISOControl() || Character.getType(it) == Character.FORMAT.toInt() }.trim().take(200)
+
+    /** "lat,lng,Name" from the Mini App's save-place action → (coordinates, the name exactly as it will be saved). */
+    private fun placeFrom(q: String): Pair<String, String>? {
+        val parts = q.split(',', limit = 3)
+        val at = exactPlace(parts.take(2).joinToString(",") + " x")?.first ?: return null
+        val name = parts.getOrNull(2).orEmpty().lowercase(Locale.UK).filter { it.isLetter() || it == ' ' }.trim().replace(Regex(" +"), " ").take(24)
+        return if (name.isEmpty()) null else at to name
     }
 
     /** "6.92710,79.86120 Gym" → ("6.9271,79.8612", "Gym"), only for real coordinates. */
@@ -1588,10 +1597,8 @@ class MainActivity : Activity() {
         when (a) {
             "where" -> Telegram.send(this, lastLoc?.let { "${if (kmh >= MOVING_KMH) "Driving" else "Parked"}. ${mapLink(it)}" } ?: "No GPS fix yet.")
             "spin", "brief", "status" -> fromApp(JSONObject().put("a", a).toString())
-            // Checked values that move nothing: the card's nonce is enough.
-            "fuel", "done", "lim" -> fromApp(JSONObject().put("a", a).put("q", q).toString())
-            // Anyone in HQ can see the card's link, so these wait for Uvin's own tap in the private chat.
-            "home", "go", "say", "sp" -> askConfirm(JSONObject().put("a", a).apply { if (a != "home") put("q", q) })
+            // Anyone in HQ can see the card's link, so anything that changes the car waits for Uvin's own tap in the private chat.
+            "home", "go", "say", "sp", "fuel", "done", "lim" -> askConfirm(JSONObject().put("a", a).apply { if (a != "home") put("q", q) })
             else -> Telegram.send(this, "That action isn't supported.")
         }
     }
@@ -1601,11 +1608,18 @@ class MainActivity : Activity() {
     private var confirmUntil = 0L
 
     private fun askConfirm(action: JSONObject) {
-        val q = action.optString("q").filterNot { it.isISOControl() }.trim().take(200)
+        val q = clean(action.optString("q"))
         val what = when (action.optString("a")) {
             "home" -> "Start the route home?"
             "go" -> if (q.isEmpty()) { Telegram.send(this, "Type a place to go to."); return } else "Send the car to: ${q.removePrefix("@")}?"
-            "sp" -> if (q.isEmpty()) { Telegram.send(this, "Send a position and a name."); return } else "Save this place on the car: ${q.substringAfter(',').substringAfter(',')}?"
+            "sp" -> {
+                val (at, name) = placeFrom(q) ?: run { Telegram.send(this, "Send a position and a name."); return }
+                val replaces = if (name == "home") " This replaces Home." else if (places().has(name)) " This replaces the saved $name." else ""
+                "Save \"$name\" at $at on the car?$replaces"
+            }
+            "fuel" -> "Log a fuel fill: $q?"
+            "done" -> "Mark the $q reminder done?"
+            "lim" -> "Set the speed limit to $q?"
             else -> if (q.isEmpty()) { Telegram.send(this, "Type something to say."); return } else "Say in the car: \"$q\"?"
         }
         val abc = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
