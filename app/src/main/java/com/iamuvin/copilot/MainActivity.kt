@@ -1361,7 +1361,7 @@ class MainActivity : Activity() {
         /** A bot token on the clipboard (copied from @BotFather in Telegram), so it never has to be typed. */
         fun clipboardToken(c: Context): String? {
             val clip = c.getSystemService(android.content.ClipboardManager::class.java)?.primaryClip ?: return null
-            val text = if (clip.itemCount > 0) clip.getItemAt(0).coerceToText(c).toString() else return null
+            val text = if (clip.itemCount > 0) clip.getItemAt(0).text?.toString() ?: return null else return null
             return text.trim().takeIf { TOKEN.matches(it) } // only a clipboard that is exactly a token; the next dialog names the bot
         }
         val TOKEN = Regex("[0-9]{8,10}:[A-Za-z0-9_-]{35}")
