@@ -188,7 +188,7 @@ class MainActivity : Activity() {
         turn.setOnClickListener { pendingDest?.let { navigate(it); pendingDest = null; showTurn() } }
         listOf(R.id.tileNav, R.id.voice, R.id.tilePhone, R.id.tileRadio, R.id.tileMusic, R.id.tileMore, R.id.prev, R.id.playPause,
             R.id.next, R.id.turn, R.id.limit50, R.id.limit70, R.id.limit100, R.id.moreClose, R.id.moreTrips, R.id.moreFuel,
-            R.id.moreReminders, R.id.moreParked, R.id.moreWeather, R.id.moreTelegram, R.id.moreApps, R.id.moreSystem)
+            R.id.moreReminders, R.id.moreParked, R.id.moreWeather, R.id.moreTelegram, R.id.moreCarPlay, R.id.moreApps, R.id.moreSystem)
             .forEach { press(findViewById(it)) }
         findViewById<View>(R.id.voice).setOnClickListener { listen() }
         findViewById<View>(R.id.tileNav).setOnClickListener { showPlaces() }
@@ -204,6 +204,7 @@ class MainActivity : Activity() {
         moreItem(R.id.moreParked) { parkedCar() }
         moreItem(R.id.moreWeather) { info("Weather", weatherText()) }
         moreItem(R.id.moreTelegram) { info("Telegram", telegramText()) }
+        moreItem(R.id.moreCarPlay) { openPhoneLink() }
         moreItem(R.id.moreApps) { openApps() }
         moreItem(R.id.moreSystem) { openSystem() }
         chips.forEach { (v, chip) -> chip.setOnClickListener { setLimit(v, spoken = false) } }
@@ -221,8 +222,6 @@ class MainActivity : Activity() {
             addAction(Intent.ACTION_SCREEN_ON)
             addAction(Intent.ACTION_SCREEN_OFF)
         })
-        // Exported: the head unit's navigation app sends it. The flag is ignored before Android 13.
-        @android.annotation.SuppressLint("InlinedApi") registerReceiver(autoNavi, IntentFilter(AUTONAVI_SPEED), RECEIVER_EXPORTED)
         watchPhone()
         CarListener.onChange = { runOnUiThread { showTurn(); guide() } }
         contentResolver.registerContentObserver(Settings.System.getUriFor(LIGHTS_KEY), false, lightsWatch)
@@ -270,7 +269,6 @@ class MainActivity : Activity() {
         }
         ui.removeCallbacksAndMessages(null)
         unregisterReceiver(power)
-        unregisterReceiver(autoNavi)
         contentResolver.unregisterContentObserver(lightsWatch)
         media?.unregisterCallback(mediaCallback)
         getSystemService(LocationManager::class.java).run {
@@ -534,7 +532,7 @@ class MainActivity : Activity() {
                 heading = COMPASS[(((l.bearing + 22.5f) / 45f).toInt()) % 8]
                 bearing = l.bearing.roundToInt() % 360
             }
-            if (l.hasSpeed() && fixAt - autoNaviAt > 3000) onSpeed(v) // the head unit's own speed broadcast wins while it's fresh
+            if (l.hasSpeed()) onSpeed(v) // the same GPS provider the stock launcher reads (HARDWARE.md › Speed)
             watchRoad(l, v)
             if (fixAt - weatherAt > (if (kmh >= MOVING_KMH) WEATHER_DRIVING else WEATHER_EVERY)) fetchWeather()
         }
@@ -557,7 +555,7 @@ class MainActivity : Activity() {
         override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
     }
 
-    /** A real speed reading (GPS fix with speed, or the head unit's broadcast). */
+    /** A real speed reading: a GPS fix with speed. */
     private fun onSpeed(v: Float) {
         speedKnown = true
         speedAt = SystemClock.elapsedRealtime()
@@ -747,7 +745,9 @@ class MainActivity : Activity() {
 
     /** Caption text → what the voice says: the brand as words, the plate letter by letter. */
     private fun spoken(text: String): String {
-        var say = text.replace("IAMUVIN", "I am Uvin")
+        var say = text.replace("IAMUVIN", "I am Oovin") // උවින්: "oo", not "you"
+        val name = prefs.getString("name", "").orEmpty().trim()
+        if (name.isNotEmpty()) say = say.replace(Regex("\\b" + Regex.escape(name) + "\\b"), sayName(this))
         val plate = prefs.getString("plate", "").orEmpty()
         if (plate.isNotBlank()) say = say.replace(plate, plate.map { if (it.isWhitespace()) "," else it.toString() }.joinToString(" "))
         return say
@@ -1549,16 +1549,6 @@ class MainActivity : Activity() {
         }
     }
 
-    /** The head unit's own speed, as its stock launcher reads it (HARDWARE.md › Speed). Wins over GPS while fresh. */
-    private val autoNavi = object : BroadcastReceiver() {
-        override fun onReceive(c: Context, i: Intent) {
-            val v = i.getIntExtra(AUTONAVI_SPEED_EXTRA, -1)
-            if (v < 0) return
-            autoNaviAt = SystemClock.elapsedRealtime()
-            onSpeed(v.toFloat())
-        }
-    }
-
     private val gnss = object : GnssStatus.Callback() {
         override fun onSatelliteStatusChanged(st: GnssStatus) {
             satsInView = st.satelliteCount
@@ -1569,7 +1559,6 @@ class MainActivity : Activity() {
 
     private var speedKnown = false
     private var speedAt = 0L
-    private var autoNaviAt = -60_000L
     private var satsInView = 0
     private var satsUsed = 0
     private var level = 0 // 0 under the limit, 1 amber, 2 red
@@ -1598,14 +1587,14 @@ class MainActivity : Activity() {
         const val MAPS = "com.google.android.apps.maps"
         const val MOVING_KMH = 5f
         const val GOOGLE_TTS = "com.google.android.tts"
-        // The stock launcher's speed broadcast (com.android.launcher3 NaviModel, decompiled 2026-12-01).
-        private const val AUTONAVI_SPEED = "AUTONAVI_STANDARD_EDIT_SPEED_IMOTOR"
-        private const val AUTONAVI_SPEED_EXTRA = "AUTONAVI_STANDARD_SPEED_IMOTOR"
         // The player's own apps (pm list packages, 2026-12-01).
-        private val PHONE_APPS = listOf("com.imotor.dialer")
+        // Phone is the Bluetooth phone with the iPhone's contacts (com.imotor.dialer is only the in-call screen);
+        // Music is Bluetooth music first, because the iPhone is the music source.
+        private val PHONE_APPS = listOf("com.imotor.contacts")
         private val RADIO_APPS = listOf("com.imotor.fmam")
-        private val MUSIC_APPS = listOf("com.imotor.music", "com.imotor.btmusic")
-        private const val PHONE_LINK_APP = "com.imotor.phoneconnect"
+        private val MUSIC_APPS = listOf("com.imotor.btmusic", "com.imotor.music")
+        /** The player's wireless CarPlay screen (com.imotor.phoneconnect, which also holds AirPlay and Android Auto). */
+        private val CARPLAY = ComponentName("com.imotor.phoneconnect", "com.imotor.phoneconnect.Carplay")
         /** The player's headlight (ILL) signal, found in the in-car diagnostics run: 1 on, 0 off. */
         const val LIGHTS_KEY = "carletter_night_mode"
         private const val MINI_APP = "https://uvindev.github.io/aqua-one/app/#s="
@@ -1684,6 +1673,17 @@ class MainActivity : Activity() {
         val TOKEN = Regex("[0-9]{8,10}:[A-Za-z0-9_-]{35}")
 
         fun prefs(c: Context): SharedPreferences = c.getSharedPreferences("aqua", Context.MODE_PRIVATE)
+
+        /**
+         * The driver's name as the English voice should say it. Set in setup ("Name as spoken"); otherwise a
+         * Sinhala or Tamil name spelt U + consonant + vowel (Uvin, Upul, Udara) starts with "Oo", because the
+         * en-GB voice reads that U as "you".
+         */
+        fun sayName(c: Context): String {
+            prefs(c).getString("name_say", null)?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+            val name = prefs(c).getString("name", "").orEmpty().trim()
+            return if (Regex("^[Uu][^aeiouAEIOU\\s][aeiouAEIOU]").containsMatchIn(name)) "Oo" + name.substring(1) else name
+        }
         fun callSign(c: Context) = prefs(c).getString("call_sign", null)?.takeIf { it.isNotBlank() } ?: "Aqua One"
 
         fun launchables(pm: PackageManager): List<ResolveInfo> {
@@ -1692,9 +1692,9 @@ class MainActivity : Activity() {
             else @Suppress("DEPRECATION") pm.queryIntentActivities(i, 0)
         }
 
-        fun findPhoneLink(pm: PackageManager): ResolveInfo? = launchables(pm).firstOrNull { r ->
-            val label = r.loadLabel(pm).toString().lowercase(Locale.ROOT)
-            r.activityInfo.packageName == PHONE_LINK_APP || PHONE_LINK.any { it in label }
+        fun findPhoneLink(pm: PackageManager): ResolveInfo? = launchables(pm).let { all ->
+            all.firstOrNull { it.activityInfo.packageName == CARPLAY.packageName && it.activityInfo.name == CARPLAY.className }
+                ?: all.firstOrNull { r -> PHONE_LINK.any { it in r.loadLabel(pm).toString().lowercase(Locale.ROOT) } }
         }
 
         fun sky(code: Int) = when (code) {
@@ -1765,6 +1765,7 @@ class MainActivity : Activity() {
             }
             val name = field("Driver's first name", "name", "", InputType.TYPE_TEXT_FLAG_CAP_WORDS)
             val plate = field("Number plate", "plate", "", InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS)
+            val say = field("Name as spoken, optional (Uvin → Oovin)", "name_say", "", InputType.TYPE_TEXT_FLAG_CAP_WORDS)
             val call = field("Call sign", "call_sign", "Aqua One", InputType.TYPE_TEXT_FLAG_CAP_WORDS)
             val token = EditText(a).apply { // optional; the token stays in this player's prefs, never in the APK
                 hint = "Telegram bot token (optional)"
@@ -1780,6 +1781,7 @@ class MainActivity : Activity() {
                 .setPositiveButton("Save") { _, _ ->
                     p.edit()
                         .putString("name", name.text.toString().trim())
+                        .putString("name_say", say.text.toString().trim())
                         .putString("plate", plate.text.toString().trim().uppercase(Locale.ROOT))
                         .putString("call_sign", call.text.toString().trim().ifEmpty { "Aqua One" })
                         .apply()

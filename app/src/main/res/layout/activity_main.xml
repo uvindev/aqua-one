@@ -371,18 +371,12 @@
                 <Space android:layout_width="1dp" android:layout_height="0dp" android:layout_weight="1" />
                 <TextView style="@style/GridLabel" android:text="Fuel" />
             </LinearLayout>
-            <LinearLayout android:id="@+id/moreReminders" style="@style/GridTile">
+            <LinearLayout android:id="@+id/moreReminders" style="@style/GridTile" android:layout_marginEnd="0dp">
                 <ImageView style="@style/GridIcon" android:src="@drawable/ic_bell" />
                 <Space android:layout_width="1dp" android:layout_height="0dp" android:layout_weight="1" />
                 <TextView style="@style/GridLabel" android:text="Reminders" />
             </LinearLayout>
-            <LinearLayout android:id="@+id/moreParked" style="@style/GridTile" android:layout_marginEnd="0dp">
-                <ImageView style="@style/GridIcon" android:src="@drawable/ic_parked" />
-                <Space android:layout_width="1dp" android:layout_height="0dp" android:layout_weight="1" />
-                <TextView style="@style/GridLabel" android:text="Parked car" />
-            </LinearLayout>
         </LinearLayout>
-
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="0dp"
@@ -390,15 +384,33 @@
             android:layout_weight="1"
             android:orientation="horizontal">
 
+            <LinearLayout android:id="@+id/moreParked" style="@style/GridTile">
+                <ImageView style="@style/GridIcon" android:src="@drawable/ic_parked" />
+                <Space android:layout_width="1dp" android:layout_height="0dp" android:layout_weight="1" />
+                <TextView style="@style/GridLabel" android:text="Parked car" />
+            </LinearLayout>
             <LinearLayout android:id="@+id/moreWeather" style="@style/GridTile">
                 <ImageView style="@style/GridIcon" android:src="@drawable/ic_weather" />
                 <Space android:layout_width="1dp" android:layout_height="0dp" android:layout_weight="1" />
                 <TextView style="@style/GridLabel" android:text="Weather" />
             </LinearLayout>
-            <LinearLayout android:id="@+id/moreTelegram" style="@style/GridTile">
+            <LinearLayout android:id="@+id/moreTelegram" style="@style/GridTile" android:layout_marginEnd="0dp">
                 <ImageView style="@style/GridIcon" android:src="@drawable/ic_telegram" />
                 <Space android:layout_width="1dp" android:layout_height="0dp" android:layout_weight="1" />
                 <TextView style="@style/GridLabel" android:text="Telegram" />
+            </LinearLayout>
+        </LinearLayout>
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_marginTop="12dp"
+            android:layout_weight="1"
+            android:orientation="horizontal">
+
+            <LinearLayout android:id="@+id/moreCarPlay" style="@style/GridTile">
+                <ImageView style="@style/GridIcon" android:src="@drawable/ic_phone" />
+                <Space android:layout_width="1dp" android:layout_height="0dp" android:layout_weight="1" />
+                <TextView style="@style/GridLabel" android:text="CarPlay" />
             </LinearLayout>
             <LinearLayout android:id="@+id/moreApps" style="@style/GridTile">
                 <ImageView style="@style/GridIcon" android:src="@drawable/ic_more" />
