@@ -41,27 +41,33 @@ python3 -c "from fontTools.ttLib import TTFont as F; f=F('in.woff2'); f.flavor=N
 | Label | Schibsted 500, caps, tracking 0.18 | 12 sp |
 | Tile | Schibsted 500 | 15 sp |
 
-## Layout (1280×720 landscape, 24 dp padding)
+## Layout (0.7.0: 1280×720 landscape, density 1.0, so dp = px)
 
 ```
-┌──────────────────────────────────────────────┬───────────────────────────┐
-│ Good morning, Uvin          (serif)          │                  7:41 AM  │
-│ TUESDAY · 1 DECEMBER        (label)          │            29° · cloudy   │
-│ "All systems go…"           (caption)        │ ┌───────────────────────┐ │
-│                                              │ │          64           │ │
-│        [ CAR STAGE: 360° Aqua ]              │ │   KM/H · NE           │ │
-│                                              │ └───────────────────────┘ │
-│              [ CAC 7014 ]                    │ [ 200 m  Turn right…  ]   │
-│                                              │ [ Song · Artist ⏮ ⏯ ⏭ ]   │
-├──────────────────────────────────────────────┴───────────────────────────┤
-│ [Navigate] [CarPlay] [Music] [Apps]  ( ● Tap to talk to Aqua One       ) │
-└──────────────────────────────────────────────────────────────────────────┘
-        left column weight 62                     right column weight 38
+┌──────────────────────────────────────────────────────────────────────────────┐ 24 px padding
+│ 5:24 PM  TUESDAY · 1 DECEMBER  28° · drizzly        ◎ 0/6  ☎  ✈  ⌁  ◐       │ top strip 56
+├───────────────────────────────────────────────┬──────────────────────────────┤ 12
+│ Good evening, Uvin            (serif 44)      │ ┌──────────────────────────┐ │
+│ caption (20, two lines)                       │ │      ◜   88   ◝           │ │
+│                                               │ │      KM/H · NE            │ │
+│        [ CAR STAGE, widest view 88% ]         │ │  Galle Road · limit 60    │ │ middle 480
+│                                               │ │  [ 50 ] [ 70 ] [ 100 ]    │ │
+│                 [ CAC 7014 ]                  │ └──────────────────────────┘ │
+│                                               │ [ Next turn, only on route ] │
+│                                               │ [art] Song · Artist ⏮ ⏯ ⏭   │ 88
+├───────────────────────────────────────────────┴──────────────────────────────┤ 12
+│ [Navigate] [ Voice ] [ Phone ] [ Radio ] [ Music ] [ More ]                  │ dock 112
+└──────────────────────────────────────────────────────────────────────────────┘
+        left weight 60                                  right weight 40
 ```
 
-- **Shapes:** cards use a 20 dp radius, tiles 18 dp, the voice bar 32 dp, all with a 1 dp hairline stroke.
-- **Bottom bar:** 64 dp tall.
-- **Weights:** use layout weights and autosize text throughout, because the density isn't confirmed yet.
+- **Sizes (×1.25 over 0.6):** clock autosize to 48 sp (a 64 sp clock can't fit a 56 px strip), greeting 44, speed autosize to 120, body 20, labels 15, dock labels 19, chips 22.
+- **Touch:** everything a driver touches is at least 64 px: dock tiles 112, chips 64, media buttons 64, More tiles about 190, dialog buttons 64.
+- **Status strip:** GPS (satellites used/in view, champagne with a fix), phone (owner's phone connected), Telegram (dimmed while messages wait), offline, headlights (amber).
+- **Speed colours:** champagne under the limit, amber `#E9B872` limit+1 to +9, red `#E5484D` from limit+10, 3 km/h hysteresis; "--" when the speed isn't known. The limit is the road's mapped limit when known (OSM), else the chip.
+- **Dock:** Navigate (Home, saved places, save this spot, Google Maps search), Voice (dot + state), Phone, Radio, Music (the player's own apps; a tile hides when its app is missing), More (3×3: Trips, Fuel, Reminders, Parked car, Weather, Telegram, CarPlay, Stock apps, System).
+- **Surfaces:** cards 24 px radius, top-lit gradient `#1A1D21` → `#14161A`, 1 px hairline; icon plates 16 px radius, champagne glyphs. Dialogs: 20 sp champagne buttons, 72 px list rows.
+- **Glance (≥ 10 km/h):** date, weather and caption hide; the dock stays, because Voice lives there.
 
 ## Car stage (M2)
 
@@ -78,6 +84,8 @@ python3 -c "from fontTools.ttLib import TTFont as F; f=F('in.woff2'); f.flavor=N
 | 5 Rear three-quarter, rear-right corner | `car_180` | |
 | 6 Rear, straight on | `car_225` | yes |
 | 7 Rear three-quarter, rear-left corner | `car_270` | |
+
+**All 12 frames exist (0.7.0):** the 8 views plus `_lights` for 000, 045, 090 and 225. `car_270`, `car_090_lights` and `car_225_lights` were generated on 1 Dec 2026 (no source PNG kept; the other 9 have PNGs in `tools/spin/src/`). No mirrored stopgap: a flipped `car_090` gives the `car_000` view, not `car_270`. `CarStage` measures the car's width in each frame at load and scales every angle by the widest view (the profile), so the car keeps its size as it turns. Prompts for optional extra `_lights` frames: `docs/RENDER-PROMPT.md`.
 | 8 Left side profile, 90° | `car_315` | |
 
 Master prompt (attach the photos; change only the last line):
@@ -121,7 +129,8 @@ pip install rembg pillow && rembg p frames/ cut/          # remove the backgroun
 
 ## Don'ts
 
-- No gradient orbs, glassmorphism, neural-network decoration or emoji.
+- No gradient orbs, glassmorphism, neural-network decoration or emoji on the car screen.
+- **Exception, the Telegram Mini App (decision 2026-12-01, Uvin):** the phone page uses Apple-style frosted glass panels and a luxury type pairing, with a solid fallback without `backdrop-filter` and under `prefers-reduced-transparency`. The car screen stays solid: frosted layers cost readability at a glance.
 - No KITT red scanner. Our light is the orange voice dot.
 - No font that isn't bundled.
 - Orange is never a background.

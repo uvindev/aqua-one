@@ -28,12 +28,12 @@
 
 | Signal | Source today | Status | Plan |
 |---|---|---|---|
-| Speed, heading, altitude | GPS | available | M1 |
+| Speed, heading, altitude | GPS chip (same source as the stock launcher; see Results › 0.7.0) | available | M1, all sources from 0.7.0 |
 | Headlights | ILL wire → `Settings.System carletter_night_mode` (1 on, 0 off) | available (in-car diagnostics) | 0.6.0: night cockpit and lights-on car |
 | Reverse | Reverse trigger for AV IN | [UNVERIFIED] | Diagnostics |
 | Steering buttons | Player's steering-wheel learning | [UNVERIFIED] whether the keys reach apps | Diagnostics |
 | Car power on/off | Player sleep and wake → `SCREEN_OFF` and `SCREEN_ON` | likely | Diagnostics |
-| Phone identity | Player Bluetooth | [UNVERIFIED] Android stack or a separate module | Diagnostics |
+| Phone identity | Player Bluetooth, Android stack (A2DP sink + HFP client) | available | 0.7.0: name in the greeting only with the owner's phone |
 | Doors | — | not available | M4: CAN box or OBD |
 | Fuel litres, hybrid battery, temperatures, EV mode | — | not available | M4: Bluetooth OBD |
 
@@ -130,6 +130,41 @@ The System screen shows a live log. It runs only while that screen is open.
 **GPS ("No GPS").** Cause [UNVERIFIED]: no fix seen in the car. From 0.6.0 the position falls back to Wi-Fi and cell (`NETWORK_PROVIDER`) after 10 s without a GPS fix; speed, distance and trips stay GPS-only. Diagnostics shows the provider flags, satellites in view and used in fix, and the age of the last fix per provider: satellites in view but none used points at the antenna or sky view; none in view points at the GPS module or its antenna lead.
 
 Still to photograph: the 0.6.0 Diagnostics summary card, plus reverse, steering-key and Bluetooth results from the in-car steps above.
+
+### Results: 0.7.0 audit over adb Wi-Fi (1 Dec 2026)
+
+Collected from the player at `192.168.1.161` with `logcat`, `dumpsys`, `pm` and jadx. Raw files stay on the Mac; the facts are here.
+
+**Player basics.** `ro.product.cpu.abilist` = `armeabi-v7a,armeabi`: 32-bit userspace, so native code ships armeabi-v7a only (the arm64 emulator would hide a mismatch). Wireless debugging changes port after the player sleeps; the adb server must run outside the Claude sandbox or `adb connect` fails with "No route to host".
+
+**Speed: where the stock launcher gets it** (`com.android.launcher3`, `model/NaviModel.java`, decompiled with jadx):
+- `LocationManager` `gps` provider (network only if gps is missing), 1 s, 0 m.
+- Speed ≤ 1 m/s becomes 0; `notifySpeedChanged(0)` on attach and on provider disabled. With no fix it shows **0**, not "unknown": that is why it always seems to show a speed.
+- A second input, the broadcast `AUTONAVI_STANDARD_EDIT_SPEED_IMOTOR` (int extra `AUTONAVI_STANDARD_SPEED_IMOTOR`), is only sent by a navigation app; nothing on this player sends it. Aqua One does not listen for it: an exported receiver would let any app fake the speed.
+- `im_vehicle_service` (`com.clw.vehicleinfos`) has CAN-bus speed codecs, but the player has no CAN box.
+- Conclusion: the stock speed source is the GPS chip, the same one Aqua One reads. Aqua One 0.7.0 adds every other source this player offers: the passive provider (fixes Google Maps asks for), Play services' fused provider when it is sharp (≤ 25 m), speed derived from consecutive fixes when a fix has none, NMEA `$xxRMC` speed over ground, and A-GPS assist (`force_time_injection`, `force_psds_injection`, `force_xtra_injection`) when online. A true wheel speed needs the Bluetooth OBD adapter (M4).
+
+**GPS health** (`dumpsys location`, GNSS KPI over 5 days): 9,104 location reports, 15% location failures, mean time to first fix 175 s (7 reports), mean accuracy 11 m, top-4 CN0 mean **21 dB-Hz** (weak; 30+ is normal under open sky), constellations used GPS, QZSS, BeiDou. The receiver works; the antenna sees a weak sky. Check where the GPS antenna lead is routed (behind metal, or a tinted windscreen film) before blaming software. Each run writes `gps.log` (sources, first fix and how long it took, assist results), shown in System › Diagnostics.
+
+**Speech recognition.** `com.google.android.tts` declares `GoogleTTSRecognitionService`, but its `android:enabled` is `@bool/enable_tnt_components`: false below API 31, true from 31. Its `FORCE_ENABLE_TNT` activity only enables it on devices with `android.hardware.type.automotive` (this player has none), and Android 11 refuses `pm enable` from the shell. So no recognition service exists here; 0.7.0 uses Vosk offline (`Ears.kt`).
+
+**Audio.** `dumpsys audio`: every stream, including `STREAM_ASSISTANT` and `STREAM_MUSIC`, routes to `speaker` at index 6, none muted; `com.carletter.car` and Bluetooth take focus normally. Speech keeps `USAGE_ASSISTANT` (ducks music, separate volume). [UNVERIFIED by ear: Uvin to confirm it is clearly audible through the amplifier; if not, switch `speechAttrs` to `USAGE_MEDIA`.]
+
+**Bluetooth.** Android's own stack: "Uvin's iPhone 17 Pro Max" `D8:46:CE:2E:40:89` connected as A2DP sink and HFP client (`HeadsetClientService`, operator Dialog). The active media session is `com.android.bluetooth` (AVRCP controller), so Aqua One's now-playing card controls the iPhone's music. Aqua One learns the owner's phone address the first time a connected phone's name holds the driver's name, and keeps it in prefs, never in the APK.
+
+**Player apps** (`pm list packages`, launcher activities):
+
+| Role | Package / activity |
+|---|---|
+| Phone (Bluetooth phone, contacts) | `com.imotor.contacts/.ui.MainActivity` (`com.imotor.dialer` is only the in-call screen) |
+| Radio | `com.imotor.fmam/.view.MainActivity` |
+| Bluetooth music | `com.imotor.btmusic/.ui.MainActivity` |
+| Local music | `com.imotor.music/.ui.MainActivity` |
+| Wireless CarPlay / AirPlay / Android Auto | `com.imotor.phoneconnect/.Carplay`, `.Airplay`, `.AndroidAuto` |
+| Stock home | `com.android.launcher3` (with `com.imotor.launcher3` quickstep) |
+| Media session owner seen | `com.carletter.car` |
+
+**Memory and start.** 0.6.1: 159 MB PSS (map). 0.7.0 with the speech model loaded: 153 to 169 MB PSS (native heap about 132 to 142 MB is the Vosk model), above the 120 MB budget, with about 700 MB still available on the player. Cold start (`am start -W`): 0.6.1 918 to 1062 ms; 0.7.0 923 to 1047 ms.
 
 ## Sources
 

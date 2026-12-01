@@ -119,25 +119,30 @@ Then it listens: a place navigates there, "home" goes home, "not now" ends it. I
 - Fuel & Costs: `/fuel 5000 [litres]` gives cost per GPS km, and km/l when litres are given. Service & Reminders: `/remind oil 5000km | insurance 12m | licence 2027-03-15`, `/done oil`; anything due within 14 days or 500 km is spoken in the briefing.
 - Voice Notes: text posted there is read out at the next start. System: version, update and crash messages, `/version`, and `/wipe` (the car shows a code on screen; `/wipe <code>` within 2 min erases; a wrong code cancels).
 
-**M1 command grammar.** Offline. Match on the lowercase text.
+**Command grammar (0.7.0, offline, Vosk grammar mode).** The recogniser only hears these phrases and the saved place names; anything else comes back as "[unk]".
 
 | Says | Does |
 |---|---|
-| "save this as home" | Saves the GPS position as home |
-| "take me home" | Starts Google Maps navigation home |
-| "navigate to / take me to / go to X" | Starts navigation to X |
-| "open CarPlay" / "phone link" | Launches the phone-link app |
-| "play" · "pause" · "next" · "previous" | Media keys |
-| "what time is it" · "how fast" · "weather" | Speaks the answer |
-| "this is X" · "my name is X" · "say hello to X" | Passenger welcome |
-| "status" · "good morning" | Repeats the pre-flight check |
-| "who are you" | "I'm Aqua One, your co-pilot. Designed by IAMUVIN." |
-| "open settings" | Opens System |
-| anything else | Lists what it can do (M1). From M3, it goes to Ask the car. |
+| "take me home" · "go home" · "home" | Navigates home (Google Maps) |
+| "navigate to / take me to / go to X", or just "X" | Navigates to the saved place X. Not a saved place: "Open Google Maps to search." and Maps opens |
+| "save this as home" | Saves the GPS position as home (other places: Navigate › Save this spot, or the Mini App) |
+| "open car play" · "phone link" | Opens the player's wireless CarPlay |
+| "play" · "pause" · "next" · "previous" | The active media session (the iPhone over Bluetooth) |
+| "what time is it" · "how fast" · "weather" | Speaks the answer ("how fast" says when there's no GPS speed) |
+| "what road is this" · "which road" | Road name and mapped limit (OSM, online) |
+| "limit fifty" · "limit seventy" · "limit hundred" | Sets the limit chip |
+| "status" · "good morning" | Time, weather, GPS, Telegram, today, next reminder |
+| "say hello" | Passenger welcome (offline grammar can't hear arbitrary names) |
+| "show me the car" · "mark hazard" · "open settings" · "who are you" | As before |
+| "not now" · "no" · "cancel" … | Ends "Where to?" |
+
+**Start-up voice (0.7.0).** Spoken 3 s after start once TTS is ready, under 8 s: "Good afternoon, Uvin. Aqua is ready." (the name only when the owner's phone is the connected Bluetooth device, else "Welcome."), at most one useful line (a real problem, a Telegram voice note, a due reminder, or the weather), then "Where to?" only when the offline voice is ready (asked once it loads if it wasn't). GPS is mentioned only after 2 minutes without a fix. The name is spoken as "Name as spoken" from setup, else a U + consonant + vowel name gets "Oo" (Uvin → Oovin); IAMUVIN is "I am Oovin".
+
+**Driving (0.7.0).** Speed colours against the limit (the road's mapped limit when known, else the chip) with a soft chime and "Speed." at limit+10, once a minute. Break reminder after 2 h without a 10-minute stop (spoken, Alerts). Rain warning when online and driving (Open-Meteo minutely_15, once an hour). Slow-traffic and closure callouts when a TomTom key is provisioned. Trip report: distance, time, top, average, minutes over the limit, harsh brakes and accelerations, and the GPX route in Trips.
 
 **Engines.**
 - **Text to speech:** Speech Services by Google, with an offline en-GB voice. It also has a Sinhala voice.
-- **Speech recognition:** Android `SpeechRecognizer` (Google), with English offline recognition downloaded. Sinhala and Tamil need internet.
+- **Speech recognition:** Vosk, fully offline, small en-US model in grammar mode (0.7.0). Google's offline recognizer is disabled below Android 12 on this player (HARDWARE.md › Results › 0.7.0). Sinhala and Tamil need another model.
 - **Wake word:** none in M1. Picovoice's free tier keys stopped working on 30 June 2026. Use push-to-talk or the steering key. Evaluate an open-source wake word in M3. [UNVERIFIED: whether the RK3326 has enough CPU headroom]
 - **Premium voice pack (M2):**
   - The server renders the fixed lines (greetings, callouts, landing phrases) to OGG.

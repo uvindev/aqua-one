@@ -9,6 +9,8 @@ cd "$(dirname "$0")/.."
 notes="${1:-}"
 studio_jdk="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
 [ -z "${JAVA_HOME:-}" ] && [ -d "$studio_jdk" ] && export JAVA_HOME="$studio_jdk"
+# Offline voice needs the speech model in assets (kept out of git): a release without it has no voice.
+[ -f app/src/main/assets/model-en-us/uuid ] || { echo "speech model missing: run tools/vosk/fetch.sh"; exit 1; }
 ./gradlew -q assembleRelease
 apk=app/build/outputs/apk/release/app-release.apk
 [[ -f "$apk" ]] || { echo "no signed APK: check the AQUA_* signing properties"; exit 1; }

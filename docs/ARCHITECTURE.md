@@ -15,7 +15,9 @@ The player never needs the server. The server adds phone features when the playe
 
 | File | Job |
 |---|---|
-| `MainActivity` | HOME activity, `singleTask`, landscape. Runs the start-up sequence, the cockpit, GPS at 1 Hz (network position as a fallback), glance, night from the headlight key, TTS, `SpeechRecognizer`, the command grammar and media keys. |
+| `MainActivity` | HOME activity, `singleTask`, landscape. Runs the start-up sequence, the cockpit, every speed source (gps, passive, fused, NMEA, derived; network position as a fallback), glance, night from the headlight key, TTS, the offline command grammar, media controls, the dock and More, the owner's phone check, trip events and callouts. |
+| `Ears` | Offline speech: Vosk with `vosk-model-small-en-us-0.15` in grammar mode (built per listen from the commands and saved places, plus `[unk]`). The model is unpacked once from assets to the app's external files dir. |
+| `Roads` | Online only: road name and legal limit from OpenStreetMap (Overpass), live traffic from TomTom when a key is provisioned. 3 s timeouts, last answer kept. |
 | `CarStage` (M2) | Custom `View` drawing the spin frames, with swipe, inertia and the lights state. |
 | `CarListener` | `NotificationListenerService`. Reads the ongoing Google Maps notification (`android.title` / `android.text`) for the next turn and arrival time, and gives access to `MediaSessionManager` sessions. |
 | `SystemActivity` | Setup actions, diagnostics log, PIN, hard reset. |
@@ -28,6 +30,18 @@ The player never needs the server. The server adds phone features when the playe
 The cockpit map (0.6.0, `play-services-maps`) is gone, with its AndroidX flag, `MAPS_API_KEY` placeholder, `BuildConfig.MAPS` and `org.apache.http.legacy`. Navigation still opens Google Maps with `google.navigation:q=…`, and the next-turn card still reads its notification.
 
 - **Gate:** `.claude/verify.sh` fails on a Telegram bot token in the repo or any APK, and on any Google API key in the repo.
+
+## Recording (0.7.0)
+
+- `files/gps.log`: speed sources accepted, first fix and its time, A-GPS assist results (under 200 KB). The last lines show in System › Diagnostics.
+- `files/tracks/<t0>.csv`: a point every 5 s while a trip runs (time, lat, lng, km/h, accuracy, satellites). At the trip's end it becomes `aqua-trip-<date>.gpx` and is sent to the Trips topic with `sendDocument`, queued in the outbox while offline; the 30 newest GPX files are kept.
+- Trip JSON (prefs) adds `over` (seconds over the limit), `hb`/`ha` (harsh brakes/accelerations, from GPS speed, at most one per 3 s).
+
+## Libraries
+
+- `com.alphacephei:vosk-android` (Apache 2.0) + JNA, and the speech model (Apache 2.0, kept out of git, `tools/vosk/fetch.sh`). Reason in `tasks/lessons.md`.
+- Nayuki QR Code generator (MIT), four Java files vendored under `io/nayuki/qrcodegen`.
+- `junit` for JVM tests only (`app/src/test`), run by `verify.sh`; nothing ships.
 
 ## Car power lifecycle
 
