@@ -143,6 +143,9 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+        // One cockpit only. Android keeps a Home instance and starts a second, non-home one for an explicit launch
+        // (BootReceiver, screen-on, the pill), even with singleTask; two showed two pills on the player. Newest wins.
+        current?.get()?.takeIf { it !== this && !it.isFinishing }?.finish()
         current = java.lang.ref.WeakReference(this)
         signature()
         recordCrashes()
@@ -1347,10 +1350,13 @@ class MainActivity : Activity() {
         private var pillOnce: Bubble? = null
 
         /** One pill per process. It was one per cockpit instance, and a second instance left two pills on screen. */
-        private fun pill(c: Context): Bubble = pillOnce ?: Bubble(c.applicationContext, onTap = { current?.get()?.listen() }, onOpen = {
-            c.applicationContext.startActivity(Intent(c.applicationContext, MainActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
-        }).also { pillOnce = it }
+        private fun pill(c: Context): Bubble {
+            pillOnce?.let { return it }
+            val app = c.applicationContext // never the activity: the pill outlives it
+            return Bubble(app, onTap = { current?.get()?.listen() }, onOpen = {
+                app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+            }).also { pillOnce = it }
+        }
 
         /** A bot token on the clipboard (copied from @BotFather in Telegram), so it never has to be typed. */
         fun clipboardToken(c: Context): String? {
