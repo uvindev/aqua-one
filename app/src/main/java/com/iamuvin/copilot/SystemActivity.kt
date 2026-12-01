@@ -109,7 +109,6 @@ class SystemActivity : Activity() {
         logView = TextView(this).apply {
             textSize = 13f
             setTextColor(getColor(R.color.text2))
-            fontFeatureSettings = "tnum"
             setTextIsSelectable(true)
         }
         logScroll = ScrollView(this).apply {
@@ -200,8 +199,8 @@ class SystemActivity : Activity() {
         tts = TextToSpeech(this) { status ->
             val t = tts ?: return@TextToSpeech
             if (status == TextToSpeech.SUCCESS) {
-                val offline = t.voices.orEmpty().filter { it.locale.language == "en" && !it.isNetworkConnectionRequired }
-                log("TTS engine ${t.defaultEngine}, offline English voices: ${offline.joinToString { it.name }.ifEmpty { "none" }}")
+                val offline = t.voices.orEmpty().filter { it.locale.language == "en" && it.locale.country == "GB" && !it.isNetworkConnectionRequired }
+                log("TTS engine ${t.defaultEngine}, offline en-GB voices: ${offline.joinToString { it.name }.ifEmpty { "none" }}")
             } else log("TTS engine failed to start ($status)")
             t.shutdown()
         }
@@ -370,7 +369,7 @@ class SystemActivity : Activity() {
     // ---- Hard reset ---------------------------------------------------------------------------
 
     private fun confirmReset() {
-        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        AlertDialog.Builder(this, R.style.AquaDialog)
             .setTitle("Erase Aqua One?")
             .setMessage("Name, plate, home and every setting are erased. Aqua One restarts as on first install.")
             .setPositiveButton("Erase") { _, _ -> getSystemService(ActivityManager::class.java).clearApplicationUserData() }

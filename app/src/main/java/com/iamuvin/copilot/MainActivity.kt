@@ -705,7 +705,7 @@ class MainActivity : Activity() {
             val name = field("Driver's first name", "name", "", InputType.TYPE_TEXT_FLAG_CAP_WORDS)
             val plate = field("Number plate", "plate", "", InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS)
             val call = field("Call sign", "call_sign", "Aqua One", InputType.TYPE_TEXT_FLAG_CAP_WORDS)
-            val b = AlertDialog.Builder(a, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            val b = AlertDialog.Builder(a, R.style.AquaDialog)
                 .setTitle(if (first) "Set up your co-pilot" else "Driver, plate and call sign")
                 .setView(box)
                 .setCancelable(!first)

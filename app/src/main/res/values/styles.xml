@@ -5,6 +5,14 @@
         <item name="android:textColor">@color/text</item>
         <item name="android:fontFamily">@font/schibsted_400</item>
     </style>
+    <style name="AquaDialog" parent="@android:style/Theme.DeviceDefault.Dialog.Alert">
+        <item name="android:windowBackground">@drawable/bg_dialog</item>
+        <item name="android:colorAccent">@color/champagne</item>
+        <item name="android:textColorPrimary">@color/text</item>
+        <item name="android:textColorSecondary">@color/text2</item>
+        <item name="android:textColorHint">@color/text3</item>
+        <item name="android:fontFamily">@font/schibsted_400</item>
+    </style>
     <style name="Label">
         <item name="android:fontFamily">@font/schibsted_500</item>
         <item name="android:textSize">12sp</item>

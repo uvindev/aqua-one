@@ -71,7 +71,7 @@ class CarStage(context: Context, attrs: AttributeSet?) : View(context, attrs) {
 
     // Decode at most ~960 px wide: 12 frames stay near 25 MB on the 2 GB player.
     private fun decode(path: String): Bitmap? = try {
-        val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        val o = BitmapFactory.Options().apply { inJustDecodeBounds = true; inSampleSize = 1 }
         context.assets.open(path).use { BitmapFactory.decodeStream(it, null, o) }
         while (o.outWidth / (o.inSampleSize * 2) >= 960) o.inSampleSize *= 2
         o.inJustDecodeBounds = false
@@ -131,8 +131,8 @@ class CarStage(context: Context, attrs: AttributeSet?) : View(context, attrs) {
         if (dst.left == l && dst.top == t && dst.width() == w && dst.height() == h) return
         dst.set(l, t, l + w, t + h)
         val stops = intArrayOf(Color.TRANSPARENT, Color.BLACK, Color.BLACK, Color.TRANSPARENT)
-        val hz = LinearGradient(dst.left, 0f, dst.right, 0f, stops, floatArrayOf(0f, 0.08f, 0.92f, 1f), Shader.TileMode.CLAMP)
-        val vt = LinearGradient(0f, dst.top, 0f, dst.bottom, stops, floatArrayOf(0f, 0.1f, 0.9f, 1f), Shader.TileMode.CLAMP)
+        val hz = LinearGradient(dst.left, 0f, dst.right, 0f, stops, floatArrayOf(0f, 0.09f, 0.91f, 1f), Shader.TileMode.CLAMP)
+        val vt = LinearGradient(0f, dst.top, 0f, dst.bottom, stops, floatArrayOf(0f, 0.22f, 0.78f, 1f), Shader.TileMode.CLAMP)
         mask.shader = ComposeShader(hz, vt, PorterDuff.Mode.DST_IN)
     }
 
