@@ -1,0 +1,256 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/bg_window">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:padding="24dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:orientation="horizontal">
+
+            <!-- Left column: greeting, car stage, plate -->
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="62"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/greeting"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="@font/instrument_serif"
+                    android:maxLines="1"
+                    android:textColor="@color/text"
+                    android:textSize="38sp" />
+
+                <TextView
+                    android:id="@+id/date"
+                    style="@style/Label"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp" />
+
+                <TextView
+                    android:id="@+id/caption"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:ellipsize="end"
+                    android:maxLines="2"
+                    android:textColor="@color/text2"
+                    android:textSize="16sp" />
+
+                <com.iamuvin.copilot.CarStage
+                    android:id="@+id/stage"
+                    android:layout_width="match_parent"
+                    android:layout_height="0dp"
+                    android:layout_weight="1" />
+
+                <TextView
+                    android:id="@+id/plate"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="center_horizontal"
+                    android:background="@drawable/bg_plate"
+                    android:fontFamily="@font/schibsted_600"
+                    android:letterSpacing="0.08"
+                    android:paddingHorizontal="14dp"
+                    android:paddingVertical="4dp"
+                    android:textColor="#000000"
+                    android:textSize="16sp" />
+            </LinearLayout>
+
+            <!-- Right column: clock, weather, speed, turn, music -->
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_marginStart="16dp"
+                android:layout_weight="38"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/clock"
+                    android:layout_width="match_parent"
+                    android:layout_height="64dp"
+                    android:autoSizeMaxTextSize="64sp"
+                    android:autoSizeMinTextSize="24sp"
+                    android:autoSizeTextType="uniform"
+                    android:fontFamily="@font/schibsted_500"
+                    android:fontFeatureSettings="tnum"
+                    android:gravity="end|center_vertical"
+                    android:maxLines="1"
+                    android:textColor="@color/text" />
+
+                <TextView
+                    android:id="@+id/weather"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:fontFeatureSettings="tnum"
+                    android:gravity="end"
+                    android:textColor="@color/text2"
+                    android:textSize="16sp" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="0dp"
+                    android:layout_marginTop="12dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_card"
+                    android:gravity="center"
+                    android:orientation="vertical"
+                    android:padding="12dp">
+
+                    <TextView
+                        android:id="@+id/speed"
+                        android:layout_width="match_parent"
+                        android:layout_height="0dp"
+                        android:layout_weight="1"
+                        android:autoSizeMaxTextSize="140sp"
+                        android:autoSizeMinTextSize="32sp"
+                        android:autoSizeTextType="uniform"
+                        android:fontFamily="@font/schibsted_500"
+                        android:fontFeatureSettings="tnum"
+                        android:gravity="center"
+                        android:includeFontPadding="false"
+                        android:maxLines="1"
+                        android:text="0"
+                        android:textColor="@color/text" />
+
+                    <TextView
+                        android:id="@+id/speedLabel"
+                        style="@style/Label"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="KM/H" />
+                </LinearLayout>
+
+                <TextView
+                    android:id="@+id/turn"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:background="@drawable/bg_card"
+                    android:ellipsize="end"
+                    android:fontFamily="@font/schibsted_500"
+                    android:fontFeatureSettings="tnum"
+                    android:maxLines="2"
+                    android:minHeight="56dp"
+                    android:gravity="center_vertical"
+                    android:paddingHorizontal="18dp"
+                    android:paddingVertical="10dp"
+                    android:textColor="@color/text"
+                    android:textSize="16sp" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:background="@drawable/bg_card"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingHorizontal="14dp"
+                    android:paddingVertical="8dp">
+
+                    <TextView
+                        android:id="@+id/song"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:ellipsize="end"
+                        android:maxLines="2"
+                        android:textColor="@color/text"
+                        android:textSize="15sp" />
+
+                    <ImageButton android:id="@+id/prev" style="@style/MediaBtn" android:contentDescription="Previous" android:src="@drawable/ic_prev" />
+                    <ImageButton android:id="@+id/playPause" style="@style/MediaBtn" android:contentDescription="Play or pause" android:src="@drawable/ic_play" />
+                    <ImageButton android:id="@+id/next" style="@style/MediaBtn" android:contentDescription="Next" android:src="@drawable/ic_next" />
+                </LinearLayout>
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- Bottom bar: tiles and voice bar -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="64dp"
+            android:layout_marginTop="16dp"
+            android:orientation="horizontal">
+
+            <LinearLayout
+                android:id="@+id/tiles"
+                android:layout_width="wrap_content"
+                android:layout_height="match_parent"
+                android:orientation="horizontal">
+
+                <TextView android:id="@+id/tileNav" style="@style/Tile" android:text="Navigate" />
+                <TextView android:id="@+id/tileCarPlay" style="@style/Tile" android:text="CarPlay" android:visibility="gone" />
+                <TextView android:id="@+id/tileMusic" style="@style/Tile" android:text="Music" />
+                <TextView android:id="@+id/tileApps" style="@style/Tile" android:text="Apps" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/voice"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:background="@drawable/bg_voice"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingHorizontal="24dp">
+
+                <View
+                    android:id="@+id/dot"
+                    android:layout_width="14dp"
+                    android:layout_height="14dp"
+                    android:background="@drawable/bg_dot" />
+
+                <TextView
+                    android:id="@+id/hint"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="16dp"
+                    android:maxLines="1"
+                    android:textColor="@color/text2"
+                    android:textSize="16sp" />
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- Start-up overlay -->
+    <LinearLayout
+        android:id="@+id/startup"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@color/bg"
+        android:clickable="true"
+        android:gravity="center"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/mark"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:fontFamily="@font/schibsted_600"
+            android:letterSpacing="0.9"
+            android:text="IAMUVIN"
+            android:textColor="@color/signal"
+            android:textSize="34sp" />
+
+        <View
+            android:id="@+id/markLine"
+            android:layout_width="180dp"
+            android:layout_height="2dp"
+            android:layout_marginTop="18dp"
+            android:background="@color/signal" />
+    </LinearLayout>
+</FrameLayout>

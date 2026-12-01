@@ -1,0 +1,724 @@
+package com.iamuvin.copilot
+
+import android.Manifest
+import android.animation.ValueAnimator
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.ActivityNotFoundException
+import android.content.BroadcastReceiver
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.SharedPreferences
+import android.content.pm.PackageManager
+import android.content.pm.ResolveInfo
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.GradientDrawable
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.media.MediaMetadata
+import android.media.session.MediaController
+import android.media.session.MediaSessionManager
+import android.media.session.PlaybackState
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import android.text.InputFilter
+import android.text.InputType
+import android.text.format.DateFormat
+import android.util.Log
+import android.view.KeyEvent
+import android.view.View
+import android.widget.EditText
+import android.widget.ImageButton
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import kotlin.math.roundToInt
+
+class MainActivity : Activity() {
+
+    private val ui = Handler(Looper.getMainLooper())
+    private lateinit var prefs: SharedPreferences
+    private lateinit var audio: AudioManager
+    private lateinit var tts: TextToSpeech
+    private var ttsReady = false
+    private var pendingSpeech: String? = null
+    private var focus: AudioFocusRequest? = null
+    private var recognizer: SpeechRecognizer? = null
+    private var listening = false
+    private var pulse: ValueAnimator? = null
+
+    private lateinit var root: View
+    private lateinit var greeting: TextView
+    private lateinit var date: TextView
+    private lateinit var caption: TextView
+    private lateinit var stage: CarStage
+    private lateinit var plate: TextView
+    private lateinit var clock: TextView
+    private lateinit var weather: TextView
+    private lateinit var speed: TextView
+    private lateinit var speedLabel: TextView
+    private lateinit var turn: TextView
+    private lateinit var song: TextView
+    private lateinit var playPause: ImageButton
+    private lateinit var tiles: View
+    private lateinit var carPlayTile: View
+    private lateinit var dot: View
+    private lateinit var hint: TextView
+    private lateinit var startup: View
+    private lateinit var mark: TextView
+    private lateinit var markLine: View
+
+    private var gpsOn = false
+    private var lastLoc: Location? = null
+    private var fixAt = 0L
+    private var heading = ""
+    private var weatherLine: String? = null
+    private var weatherAt = -WEATHER_EVERY
+    private var glance = false
+    private var slowSince = 0L
+    private var night: Boolean? = null
+    private var phoneLink: ComponentName? = null
+    private var setupDialog: AlertDialog? = null
+    private var mediaWatching = false
+    private var media: MediaController? = null
+
+    private val speechAttrs = AudioAttributes.Builder()
+        .setUsage(AudioAttributes.USAGE_ASSISTANT)
+        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+        .build()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_main)
+        signature()
+        prefs = prefs(this)
+        audio = getSystemService(AudioManager::class.java)
+
+        root = findViewById(R.id.root)
+        greeting = findViewById(R.id.greeting)
+        date = findViewById(R.id.date)
+        caption = findViewById(R.id.caption)
+        stage = findViewById(R.id.stage)
+        plate = findViewById(R.id.plate)
+        clock = findViewById(R.id.clock)
+        weather = findViewById(R.id.weather)
+        speed = findViewById(R.id.speed)
+        speedLabel = findViewById(R.id.speedLabel)
+        turn = findViewById(R.id.turn)
+        song = findViewById(R.id.song)
+        playPause = findViewById(R.id.playPause)
+        tiles = findViewById(R.id.tiles)
+        carPlayTile = findViewById(R.id.tileCarPlay)
+        dot = findViewById(R.id.dot)
+        hint = findViewById(R.id.hint)
+        startup = findViewById(R.id.startup)
+        mark = findViewById(R.id.mark)
+        markLine = findViewById(R.id.markLine)
+
+        tts = TextToSpeech(this) { status ->
+            if (status == TextToSpeech.SUCCESS) {
+                tts.language = Locale.UK
+                tts.setAudioAttributes(speechAttrs)
+                ttsReady = true
+                pendingSpeech?.let { pendingSpeech = null; speak(it) }
+            } else Log.w(TAG, "TTS init failed: $status")
+        }
+        tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(id: String?) = runOnUiThread { setDot(Dot.SPEAKING) }
+            override fun onDone(id: String?) = runOnUiThread { doneSpeaking() }
+            override fun onError(id: String?, code: Int) = runOnUiThread { doneSpeaking() }
+            @Deprecated("Required by the abstract class")
+            override fun onError(id: String?) = runOnUiThread { doneSpeaking() }
+        })
+
+        clock.setOnLongClickListener { openSystem(); true }
+        findViewById<View>(R.id.voice).setOnClickListener { listen() }
+        findViewById<View>(R.id.tileNav).setOnClickListener { openMaps() }
+        findViewById<View>(R.id.tileMusic).setOnClickListener {
+            if (!start(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_MUSIC))) openApps()
+        }
+        findViewById<View>(R.id.tileApps).setOnClickListener { openApps() }
+        carPlayTile.setOnClickListener { openPhoneLink() }
+        findViewById<View>(R.id.prev).setOnClickListener { mediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS) }
+        playPause.setOnClickListener { mediaKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) }
+        findViewById<View>(R.id.next).setOnClickListener { mediaKey(KeyEvent.KEYCODE_MEDIA_NEXT) }
+
+        registerReceiver(power, IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_SCREEN_OFF)
+        })
+        CarListener.onChange = { runOnUiThread { showTurn() } }
+
+        val missing = arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.RECORD_AUDIO)
+            .filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        if (missing.isNotEmpty()) requestPermissions(missing.toTypedArray(), 1)
+
+        if (!started) { started = true; runStartup() }
+        ui.post(tick)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshIdentity()
+        startGps()
+        watchMedia()
+        showTurn()
+        Thread {
+            val link = findPhoneLink(packageManager)
+            runOnUiThread {
+                phoneLink = link?.let { ComponentName(it.activityInfo.packageName, it.activityInfo.name) }
+                carPlayTile.visibility = if (phoneLink == null) View.GONE else View.VISIBLE
+            }
+        }.start()
+    }
+
+    override fun onDestroy() {
+        ui.removeCallbacksAndMessages(null)
+        unregisterReceiver(power)
+        CarListener.onChange = null
+        media?.unregisterCallback(mediaCallback)
+        if (gpsOn) getSystemService(LocationManager::class.java).removeUpdates(gps)
+        recognizer?.destroy()
+        tts.shutdown()
+        super.onDestroy()
+    }
+
+    // A launcher's root must not finish on Back, or the start-up sequence would replay.
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean =
+        keyCode == KeyEvent.KEYCODE_BACK || super.onKeyDown(keyCode, event)
+
+    override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
+        startGps()
+    }
+
+    // ---- Start-up sequence ------------------------------------------------------------------
+
+    private fun runStartup() {
+        Log.i(TAG, "start-up sequence")
+        ui.removeCallbacks(revealCar)
+        if (kmh >= MOVING_KMH) { // never animate while moving
+            startup.visibility = View.GONE
+            if (!needsSetup()) speak(preflight())
+            return
+        }
+        startup.animate().cancel()
+        startup.visibility = View.VISIBLE
+        startup.alpha = 1f
+        mark.alpha = 0f
+        markLine.scaleX = 0f
+        ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 1600
+            addUpdateListener {
+                val f = it.animatedValue as Float
+                mark.alpha = f
+                mark.letterSpacing = 0.9f - 0.5f * f
+                markLine.scaleX = f
+            }
+            start()
+        }
+        ui.postDelayed({ if (!needsSetup()) speak(preflight()) }, 900)
+        ui.postDelayed(revealCar, 2300)
+    }
+
+    private val revealCar = Runnable {
+        startup.animate().alpha(0f).setDuration(600).withEndAction {
+            startup.visibility = View.GONE
+            stage.spin()
+        }.start()
+    }
+
+    private fun preflight(): String {
+        val name = prefs.getString("name", "").orEmpty()
+        val day = SimpleDateFormat("EEEE", Locale.UK).format(Date())
+        val lines = mutableListOf("${greetWord()}${if (name.isBlank()) "" else ", $name"}. It's ${timeNow()}, $day.")
+        weatherLine?.let { lines += it }
+        lines += "All systems go. Cleared for departure."
+        return lines.joinToString(" ")
+    }
+
+    private fun greetWord(): String {
+        val h = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        return if (h < 12) "Good morning" else if (h < 17) "Good afternoon" else "Good evening"
+    }
+
+    private fun timeNow(): String =
+        SimpleDateFormat(if (DateFormat.is24HourFormat(this)) "HH:mm" else "h:mm a", Locale.US).format(Date())
+
+    // ---- Tick: clock, glance, night, setup ------------------------------------------------
+
+    private val tick = object : Runnable {
+        override fun run() {
+            val now = Date()
+            val t = timeNow()
+            if (clock.text.toString() != t) clock.text = t
+            val d = SimpleDateFormat("EEEE · d MMMM", Locale.UK).format(now).uppercase(Locale.UK)
+            if (date.text.toString() != d) date.text = d
+            refreshGreeting()
+            if (kmh > 0 && SystemClock.elapsedRealtime() - fixAt > 10_000) onSpeed(0f) // GPS lost
+            updateGlance()
+            applyNight()
+            if (needsSetup() && setupDialog == null && startup.visibility == View.GONE && kmh < MOVING_KMH) {
+                setupDialog = showSetup(this@MainActivity, first = true) {
+                    setupDialog = null
+                    refreshIdentity()
+                    speak(preflight())
+                }
+            }
+            ui.postDelayed(this, 1000)
+        }
+    }
+
+    private fun needsSetup() = !prefs.contains("name")
+
+    private fun refreshIdentity() {
+        val p = prefs.getString("plate", "").orEmpty()
+        plate.text = p
+        plate.visibility = if (p.isBlank()) View.INVISIBLE else View.VISIBLE
+        hint.text = if (listening) "Listening…" else "Tap to talk to ${callSign(this)}"
+        refreshGreeting()
+    }
+
+    private fun refreshGreeting() {
+        val name = prefs.getString("name", "").orEmpty()
+        val g = if (name.isBlank()) greetWord() else "${greetWord()}, $name"
+        if (greeting.text.toString() != g) greeting.text = g
+    }
+
+    private fun updateGlance() {
+        val now = SystemClock.elapsedRealtime()
+        if (kmh >= 10) {
+            slowSince = 0
+            setGlance(true)
+        } else if (kmh < MOVING_KMH) {
+            if (slowSince == 0L) slowSince = now
+            if (now - slowSince >= 5000) setGlance(false)
+        }
+    }
+
+    private fun setGlance(on: Boolean) {
+        if (glance == on) return
+        glance = on
+        val v = if (on) View.GONE else View.VISIBLE
+        date.visibility = v
+        caption.visibility = v
+        weather.visibility = v
+        tiles.visibility = v
+    }
+
+    private fun applyNight() {
+        val c = Calendar.getInstance()
+        val m = c.get(Calendar.HOUR_OF_DAY) * 60 + c.get(Calendar.MINUTE)
+        val n = m >= 18 * 60 + 15 || m < 6 * 60 + 15
+        if (n == night) return
+        night = n
+        root.background = if (n) ColorDrawable(getColor(R.color.night_bg)) else getDrawable(R.drawable.bg_window)
+        val main = getColor(if (n) R.color.amber else R.color.text)
+        listOf(greeting, clock, speed, turn, song).forEach { it.setTextColor(main) }
+        stage.lights = n
+    }
+
+    // ---- GPS and weather ----------------------------------------------------------------------
+
+    private val gps = object : LocationListener {
+        override fun onLocationChanged(l: Location) {
+            lastLoc = l
+            fixAt = SystemClock.elapsedRealtime()
+            val v = if (l.hasSpeed()) l.speed * 3.6f else 0f
+            if (l.hasBearing() && v > 3) heading = COMPASS[(((l.bearing + 22.5f) / 45f).toInt()) % 8]
+            onSpeed(v)
+            if (fixAt - weatherAt > WEATHER_EVERY) fetchWeather()
+        }
+        override fun onProviderEnabled(provider: String) {}
+        override fun onProviderDisabled(provider: String) {}
+        @Deprecated("Required on API < 29")
+        override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
+    }
+
+    private fun onSpeed(v: Float) {
+        kmh = v
+        speed.text = v.roundToInt().toString()
+        speedLabel.text = if (heading.isEmpty()) "KM/H" else "KM/H · $heading"
+        stage.moving = v >= MOVING_KMH
+        if (stage.moving) pulse?.cancel()
+        updateGlance()
+    }
+
+    private fun startGps() {
+        if (gpsOn || checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) return
+        val lm = getSystemService(LocationManager::class.java)
+        try {
+            lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, gps, Looper.getMainLooper())
+            gpsOn = true
+            lastLoc = lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)
+                ?: lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
+            fetchWeather()
+        } catch (e: Exception) {
+            Log.w(TAG, "GPS unavailable: $e")
+        }
+    }
+
+    private fun fetchWeather() {
+        val l = lastLoc ?: return
+        weatherAt = SystemClock.elapsedRealtime()
+        Thread {
+            try {
+                // Rounded to ~100 m: the weather service never sees the exact position.
+                val url = URL(String.format(Locale.US,
+                    "https://api.open-meteo.com/v1/forecast?latitude=%.3f&longitude=%.3f" +
+                        "&current=temperature_2m,weather_code&hourly=precipitation_probability&forecast_hours=4&timezone=auto",
+                    l.latitude, l.longitude))
+                val c = url.openConnection() as HttpURLConnection
+                c.connectTimeout = 3000
+                c.readTimeout = 3000
+                val j = JSONObject(c.inputStream.bufferedReader().use { it.readText() })
+                val cur = j.getJSONObject("current")
+                val t = cur.getDouble("temperature_2m").roundToInt()
+                val sky = sky(cur.getInt("weather_code"))
+                val probs = j.getJSONObject("hourly").getJSONArray("precipitation_probability")
+                val rain = (0 until probs.length()).maxOfOrNull { probs.optInt(it) } ?: 0
+                runOnUiThread {
+                    weather.text = "$t° · $sky"
+                    weatherLine = "Outside it's $t degrees and $sky." +
+                        if (rain >= 60) " Rain is likely in the next few hours." else ""
+                }
+            } catch (e: Exception) {
+                Log.i(TAG, "weather skipped: $e") // offline is normal; never shown on screen
+            }
+        }.start()
+    }
+
+    // ---- Voice out --------------------------------------------------------------------------
+
+    private fun speak(text: String) {
+        caption.text = text
+        val wait = CarListener.mapsChangedAt + 3000 - SystemClock.elapsedRealtime()
+        if (wait > 0) { ui.postDelayed({ speak(text) }, wait); return } // let Google Maps finish
+        if (!ttsReady) { pendingSpeech = text; return }
+        focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+            .setAudioAttributes(speechAttrs).build().also { audio.requestAudioFocus(it) }
+        tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "aqua")
+    }
+
+    private fun doneSpeaking() {
+        focus?.let { audio.abandonAudioFocusRequest(it) }
+        focus = null
+        if (!listening) setDot(Dot.IDLE)
+    }
+
+    private enum class Dot { IDLE, SPEAKING, LISTENING }
+
+    private fun setDot(state: Dot) {
+        pulse?.cancel()
+        dot.alpha = 1f
+        dot.scaleX = 1f
+        dot.scaleY = 1f
+        (dot.background.mutate() as GradientDrawable)
+            .setColor(getColor(if (state == Dot.IDLE) R.color.champagne else R.color.signal))
+        if (state == Dot.SPEAKING && !stage.moving) {
+            pulse = ValueAnimator.ofFloat(1f, 0.35f).apply {
+                duration = 520
+                repeatMode = ValueAnimator.REVERSE
+                repeatCount = ValueAnimator.INFINITE
+                addUpdateListener { dot.alpha = it.animatedValue as Float }
+                start()
+            }
+        }
+    }
+
+    // ---- Voice in ---------------------------------------------------------------------------
+
+    private fun listen() {
+        if (listening) { recognizer?.stopListening(); return }
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 2)
+            return
+        }
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            speak("Speech recognition isn't available on this player yet.")
+            return
+        }
+        tts.stop()
+        val r = recognizer ?: SpeechRecognizer.createSpeechRecognizer(this).also {
+            it.setRecognitionListener(heard)
+            recognizer = it
+        }
+        r.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-GB")
+            .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true))
+        listening = true
+        setDot(Dot.LISTENING)
+        hint.text = "Listening…"
+    }
+
+    private fun stopListening() {
+        listening = false
+        setDot(Dot.IDLE)
+        refreshIdentity()
+    }
+
+    private val heard = object : RecognitionListener {
+        override fun onReadyForSpeech(params: Bundle?) {}
+        override fun onBeginningOfSpeech() {}
+        override fun onRmsChanged(rms: Float) {
+            if (stage.moving) return
+            val s = 1f + (rms.coerceIn(0f, 10f) / 10f) * 0.8f
+            dot.scaleX = s
+            dot.scaleY = s
+        }
+        override fun onBufferReceived(buffer: ByteArray?) {}
+        override fun onEndOfSpeech() {}
+        override fun onError(error: Int) {
+            stopListening()
+            hint.text = "Didn't catch that. Tap to try again."
+        }
+        override fun onResults(results: Bundle?) {
+            stopListening()
+            results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.let { handle(it) }
+        }
+        override fun onPartialResults(partial: Bundle?) {}
+        override fun onEvent(type: Int, params: Bundle?) {}
+    }
+
+    /** M1 offline grammar (SPEC › Voice). */
+    private fun handle(said: String) {
+        val t = said.lowercase(Locale.UK).trim().trimEnd('.', '?', '!')
+        Log.i(TAG, "heard: $t")
+        Regex("^(?:navigate to|take me to|go to) (.+)").find(t)?.let { navigate(it.groupValues[1]); return }
+        Regex("^(?:this is|my name is|say hello to) (\\p{L}+)").find(t)?.let {
+            // Passenger name lives only in this sentence. It is never stored.
+            val n = it.groupValues[1].replaceFirstChar { c -> c.titlecase(Locale.UK) }
+            speak("Welcome aboard, $n. Good to have you with us.")
+            return
+        }
+        when {
+            t == "save this as home" -> {
+                val l = lastLoc
+                if (l == null) speak("I don't have a GPS fix yet.")
+                else { prefs.edit().putString("home", "${l.latitude},${l.longitude}").apply(); speak("Home saved.") }
+            }
+            t == "take me home" -> {
+                val home = prefs.getString("home", null)
+                if (home == null) speak("Home isn't saved yet. Say save this as home when you're there.") else navigate(home)
+            }
+            "carplay" in t || "car play" in t || "phone link" in t -> openPhoneLink()
+            t == "play" -> mediaKey(KeyEvent.KEYCODE_MEDIA_PLAY)
+            t == "pause" -> mediaKey(KeyEvent.KEYCODE_MEDIA_PAUSE)
+            t == "next" -> mediaKey(KeyEvent.KEYCODE_MEDIA_NEXT)
+            t == "previous" -> mediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+            t.startsWith("what time") -> speak("It's ${timeNow()}.")
+            t.startsWith("how fast") -> speak("We're doing ${kmh.roundToInt()} kilometres an hour.")
+            "weather" in t -> speak(weatherLine ?: "I don't have the weather right now.")
+            t == "status" || t == "good morning" -> speak(preflight())
+            t == "who are you" -> speak("I'm ${callSign(this)}, your co-pilot. Designed by IAMUVIN.")
+            t == "open settings" -> openSystem()
+            t == "show me the car" -> stage.spin()
+            else -> speak("I can navigate, take you home, open your phone link, control music, " +
+                "and tell you the time, speed and weather.")
+        }
+    }
+
+    // ---- Actions ----------------------------------------------------------------------------
+
+    private fun start(i: Intent): Boolean = try {
+        startActivity(i); true
+    } catch (e: ActivityNotFoundException) {
+        false
+    }
+
+    private fun navigate(q: String) {
+        val i = Intent(Intent.ACTION_VIEW, Uri.parse("google.navigation:q=" + Uri.encode(q)))
+        if (!start(Intent(i).setPackage(MAPS)) && !start(i)) speak("Google Maps isn't available.")
+    }
+
+    private fun openMaps() {
+        val i = packageManager.getLaunchIntentForPackage(MAPS) ?: Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0"))
+        start(i)
+    }
+
+    private fun openPhoneLink() {
+        val c = phoneLink
+        if (c == null) speak("I can't find a phone link app on this player.")
+        else start(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setComponent(c)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    private fun openApps() = startActivity(Intent(this, AppsActivity::class.java))
+    private fun openSystem() = startActivity(Intent(this, SystemActivity::class.java))
+
+    private fun mediaKey(code: Int) {
+        audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
+        audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
+    }
+
+    // ---- Media and next turn ----------------------------------------------------------------
+
+    private val mediaCallback = object : MediaController.Callback() {
+        override fun onMetadataChanged(metadata: MediaMetadata?) = showMedia()
+        override fun onPlaybackStateChanged(state: PlaybackState?) = showMedia()
+    }
+
+    private fun watchMedia() {
+        if (!mediaWatching) {
+            val msm = getSystemService(MediaSessionManager::class.java)
+            val cn = ComponentName(this, CarListener::class.java)
+            try {
+                msm.addOnActiveSessionsChangedListener({ bindMedia(it?.firstOrNull()) }, cn)
+                bindMedia(msm.getActiveSessions(cn).firstOrNull())
+                mediaWatching = true
+            } catch (e: SecurityException) {
+                // Notification access not granted yet; System › Allow music and next-turn access.
+            }
+        }
+        showMedia()
+    }
+
+    private fun bindMedia(c: MediaController?) {
+        media?.unregisterCallback(mediaCallback)
+        media = c
+        c?.registerCallback(mediaCallback, ui)
+        showMedia()
+    }
+
+    private fun showMedia() {
+        val m = media?.metadata
+        val title = m?.getString(MediaMetadata.METADATA_KEY_TITLE)
+        val artist = m?.getString(MediaMetadata.METADATA_KEY_ARTIST)
+        song.text = if (title.isNullOrBlank()) "Nothing playing" else listOfNotNull(title, artist?.takeIf { it.isNotBlank() }).joinToString(" · ")
+        val playing = media?.playbackState?.state == PlaybackState.STATE_PLAYING
+        playPause.setImageResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play)
+    }
+
+    private fun showTurn() {
+        turn.text = CarListener.turn ?: "No active route"
+    }
+
+    // ---- Car power ---------------------------------------------------------------------------
+
+    private val power = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) {
+            when (i.action) {
+                Intent.ACTION_SCREEN_OFF -> {
+                    prefs.edit().putLong("screen_off_at", System.currentTimeMillis()).apply()
+                    recognizer?.cancel()
+                    tts.stop()
+                }
+                Intent.ACTION_SCREEN_ON -> {
+                    val off = prefs.getLong("screen_off_at", 0L)
+                    if (off > 0 && System.currentTimeMillis() - off > 2 * 60_000) {
+                        startActivity(Intent(c, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        runStartup()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun signature() {
+        """
+          ___    _    __  __ _   _ __     _____ _   _
+         |_ _|  / \  |  \/  | | | |\ \   / /_ _| \ | |
+          | |  / _ \ | |\/| | | | | \ \ / / | ||  \| |
+          | | / ___ \| |  | | |_| |  \ V /  | || |\  |
+         |___/_/   \_\_|  |_|\___/    \_/  |___|_| \_|
+         Aqua One ${BuildConfig.VERSION_NAME} · Designed and built by IAMUVIN · iamuvin.com
+        """.trimIndent().lines().forEach { Log.i("IAMUVIN", it) }
+    }
+
+    companion object {
+        const val TAG = "AquaOne"
+        const val MAPS = "com.google.android.apps.maps"
+        const val MOVING_KMH = 5f
+        private const val WEATHER_EVERY = 30 * 60_000L
+        private val COMPASS = arrayOf("N", "NE", "E", "SE", "S", "SW", "W", "NW")
+        private val PHONE_LINK = listOf("zlink", "carbit", "phone link", "phonelink", "tlink", "autokit", "carplay")
+
+        /** Current GPS speed, shared with System for the no-keyboard-while-moving rule. */
+        @Volatile var kmh = 0f
+        private var started = false
+
+        fun prefs(c: Context): SharedPreferences = c.getSharedPreferences("aqua", Context.MODE_PRIVATE)
+        fun callSign(c: Context) = prefs(c).getString("call_sign", null)?.takeIf { it.isNotBlank() } ?: "Aqua One"
+
+        fun launchables(pm: PackageManager): List<ResolveInfo> {
+            val i = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            return if (Build.VERSION.SDK_INT >= 33) pm.queryIntentActivities(i, PackageManager.ResolveInfoFlags.of(0))
+            else @Suppress("DEPRECATION") pm.queryIntentActivities(i, 0)
+        }
+
+        fun findPhoneLink(pm: PackageManager): ResolveInfo? = launchables(pm).firstOrNull { r ->
+            val label = r.loadLabel(pm).toString().lowercase(Locale.ROOT)
+            PHONE_LINK.any { it in label }
+        }
+
+        fun sky(code: Int) = when (code) {
+            0 -> "clear"
+            1, 2 -> "partly cloudy"
+            3 -> "cloudy"
+            45, 48 -> "foggy"
+            in 51..57 -> "drizzly"
+            in 61..67, in 80..82 -> "raining"
+            in 71..77, 85, 86 -> "snowing"
+            in 95..99 -> "stormy"
+            else -> "cloudy"
+        }
+
+        /** First-run setup and later edits. Nothing personal is built into the APK. */
+        fun showSetup(a: Activity, first: Boolean, onDone: () -> Unit): AlertDialog? {
+            if (kmh >= MOVING_KMH) {
+                Toast.makeText(a, "Available when the car is stopped.", Toast.LENGTH_SHORT).show()
+                return null
+            }
+            val p = prefs(a)
+            val pad = (24 * a.resources.displayMetrics.density).toInt()
+            val box = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; setPadding(pad, pad / 2, pad, 0) }
+            fun field(hint: String, key: String, def: String, caps: Int) = EditText(a).apply {
+                this.hint = hint
+                setText(p.getString(key, def))
+                inputType = InputType.TYPE_CLASS_TEXT or caps
+                filters = arrayOf(InputFilter.LengthFilter(24))
+                isSingleLine = true
+                box.addView(this)
+            }
+            val name = field("Driver's first name", "name", "", InputType.TYPE_TEXT_FLAG_CAP_WORDS)
+            val plate = field("Number plate", "plate", "", InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS)
+            val call = field("Call sign", "call_sign", "Aqua One", InputType.TYPE_TEXT_FLAG_CAP_WORDS)
+            val b = AlertDialog.Builder(a, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle(if (first) "Set up your co-pilot" else "Driver, plate and call sign")
+                .setView(box)
+                .setCancelable(!first)
+                .setPositiveButton("Save") { _, _ ->
+                    p.edit()
+                        .putString("name", name.text.toString().trim())
+                        .putString("plate", plate.text.toString().trim().uppercase(Locale.ROOT))
+                        .putString("call_sign", call.text.toString().trim().ifEmpty { "Aqua One" })
+                        .apply()
+                    onDone()
+                }
+            if (!first) b.setNegativeButton("Cancel", null)
+            return b.show()
+        }
+    }
+}

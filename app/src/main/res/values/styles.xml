@@ -1,0 +1,35 @@
+<resources>
+    <style name="Aqua" parent="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen">
+        <item name="android:windowBackground">@drawable/bg_window</item>
+        <item name="android:colorAccent">@color/champagne</item>
+        <item name="android:textColor">@color/text</item>
+        <item name="android:fontFamily">@font/schibsted_400</item>
+    </style>
+    <style name="Label">
+        <item name="android:fontFamily">@font/schibsted_500</item>
+        <item name="android:textSize">12sp</item>
+        <item name="android:textAllCaps">true</item>
+        <item name="android:letterSpacing">0.18</item>
+        <item name="android:textColor">@color/text3</item>
+    </style>
+    <style name="Tile">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">match_parent</item>
+        <item name="android:layout_marginEnd">12dp</item>
+        <item name="android:minWidth">112dp</item>
+        <item name="android:paddingStart">20dp</item>
+        <item name="android:paddingEnd">20dp</item>
+        <item name="android:gravity">center</item>
+        <item name="android:background">@drawable/bg_tile</item>
+        <item name="android:fontFamily">@font/schibsted_500</item>
+        <item name="android:textSize">15sp</item>
+        <item name="android:textColor">@color/text</item>
+    </style>
+    <style name="MediaBtn">
+        <item name="android:layout_width">48dp</item>
+        <item name="android:layout_height">48dp</item>
+        <item name="android:padding">12dp</item>
+        <item name="android:background">@drawable/bg_round</item>
+        <item name="android:layout_marginStart">6dp</item>
+    </style>
+</resources>

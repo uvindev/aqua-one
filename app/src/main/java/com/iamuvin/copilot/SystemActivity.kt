@@ -1,0 +1,381 @@
+package com.iamuvin.copilot
+
+import android.Manifest
+import android.app.Activity
+import android.app.ActivityManager
+import android.app.AlertDialog
+import android.app.DownloadManager
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothManager
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.res.Configuration
+import android.database.ContentObserver
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.ParcelFileDescriptor
+import android.provider.Settings
+import android.speech.SpeechRecognizer
+import android.speech.tts.TextToSpeech
+import android.util.Log
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.View
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.MessageDigest
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/** Long-press the clock. Setup actions, the diagnostics log (HARDWARE.md › Diagnostics), update, resets. */
+class SystemActivity : Activity() {
+
+    private val ui = Handler(Looper.getMainLooper())
+    private lateinit var logView: TextView
+    private lateinit var logScroll: ScrollView
+    private lateinit var updateStatus: TextView
+    private val stamp = SimpleDateFormat("HH:mm:ss", Locale.US)
+    private val observers = mutableListOf<ContentObserver>()
+    @Volatile private var running = false
+    private var downloadId = -1L
+    private var expectedSha = ""
+
+    private val d get() = resources.displayMetrics.density
+    private fun dp(v: Int) = (v * d).toInt()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val left = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        left.addView(TextView(this).apply {
+            text = "System"
+            textSize = 38f
+            typeface = resources.getFont(R.font.instrument_serif)
+        })
+        left.addView(label("${MainActivity.callSign(this)} ${BuildConfig.VERSION_NAME}"))
+
+        left.addView(label("Setup", top = 20))
+        left.addView(action("Driver, plate and call sign") {
+            MainActivity.showSetup(this, first = false) { toast("Saved.") }
+        })
+        left.addView(action("Allow location and microphone") {
+            requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.RECORD_AUDIO), 1)
+        })
+        left.addView(action("Allow music and next-turn access") {
+            open(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+        })
+        left.addView(action("Auto-launch on start-up") {
+            open(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+        })
+        left.addView(action("Make Aqua One the Home app") { open(Intent(Settings.ACTION_HOME_SETTINGS)) })
+        left.addView(action("Allow updates to install") {
+            open(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+        })
+
+        left.addView(label("Update", top = 20))
+        left.addView(action("Check for update") { checkUpdate() })
+        updateStatus = TextView(this).apply { setTextColor(getColor(R.color.text2)); textSize = 14f }
+        left.addView(updateStatus)
+
+        left.addView(label("Reset", top = 20))
+        left.addView(action("Hard reset (hold)", color = R.color.alert) { toast("Hold to erase everything Aqua One stores.") }.apply {
+            setOnLongClickListener { confirmReset(); true }
+        })
+        left.addView(action("Factory reset the player") { open(Intent(Settings.ACTION_SETTINGS)) })
+        left.addView(TextView(this).apply {
+            text = "In Settings: System › Reset options › Erase all data"
+            setTextColor(getColor(R.color.text3))
+            textSize = 13f
+        })
+        left.addView(TextView(this).apply {
+            text = "Designed and built by IAMUVIN · iamuvin.com"
+            setTextColor(getColor(R.color.text3))
+            textSize = 13f
+            setPadding(0, dp(28), 0, 0)
+        })
+
+        val right = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        right.addView(label("Diagnostics"))
+        logView = TextView(this).apply {
+            textSize = 13f
+            setTextColor(getColor(R.color.text2))
+            fontFeatureSettings = "tnum"
+            setTextIsSelectable(true)
+        }
+        logScroll = ScrollView(this).apply {
+            setBackgroundResource(R.drawable.bg_card)
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            addView(logView)
+        }
+        right.addView(logScroll, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(8) })
+
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(24), dp(24), dp(24), dp(24))
+            addView(ScrollView(this@SystemActivity).apply { addView(left) }, LinearLayout.LayoutParams(0, -1, 1f))
+            addView(right, LinearLayout.LayoutParams(0, -1, 1.25f).apply { marginStart = dp(24) })
+        }
+        setContentView(row)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        startDiagnostics()
+    }
+
+    override fun onStop() {
+        stopDiagnostics()
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        if (downloadId >= 0) unregisterReceiver(downloaded)
+        super.onDestroy()
+    }
+
+    // ---- UI helpers ---------------------------------------------------------------------------
+
+    private fun label(s: String, top: Int = 0) = TextView(this).apply {
+        text = s
+        isAllCaps = true
+        letterSpacing = 0.18f
+        textSize = 12f
+        typeface = resources.getFont(R.font.schibsted_500)
+        setTextColor(getColor(R.color.text3))
+        setPadding(0, dp(top), 0, dp(4))
+    }
+
+    private fun action(s: String, color: Int = R.color.text, onClick: () -> Unit) = TextView(this).apply {
+        text = s
+        textSize = 15f
+        typeface = resources.getFont(R.font.schibsted_500)
+        setTextColor(getColor(color))
+        gravity = Gravity.CENTER_VERTICAL
+        minHeight = dp(52)
+        setPadding(dp(18), 0, dp(18), 0)
+        setBackgroundResource(R.drawable.bg_tile)
+        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) }
+        setOnClickListener { onClick() }
+    }
+
+    private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
+
+    private fun open(i: Intent) {
+        try { startActivity(i) } catch (e: Exception) { toast("This player doesn't offer that screen.") }
+    }
+
+    // ---- Diagnostics --------------------------------------------------------------------------
+
+    private fun log(s: String) {
+        val line = "${stamp.format(Date())}  $s"
+        Log.i(MainActivity.TAG, "diag $line")
+        ui.post {
+            logView.append(line + "\n")
+            logScroll.post { logScroll.fullScroll(View.FOCUS_DOWN) }
+        }
+    }
+
+    private fun startDiagnostics() {
+        running = true
+        val m = resources.displayMetrics
+        log("Display ${m.widthPixels}×${m.heightPixels} px, ${m.densityDpi} dpi (density ${m.density})")
+        if (Build.VERSION.SDK_INT >= 30) windowManager.maximumWindowMetrics.bounds.let { log("Real screen ${it.width()}×${it.height()} px") }
+        log("Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}), ${Build.MANUFACTURER} ${Build.MODEL}")
+        fun granted(p: String) = if (checkSelfPermission(p) == android.content.pm.PackageManager.PERMISSION_GRANTED) "granted" else "missing"
+        log("Location ${granted(Manifest.permission.ACCESS_FINE_LOCATION)}, microphone ${granted(Manifest.permission.RECORD_AUDIO)}")
+        val listeners = Settings.Secure.getString(contentResolver, "enabled_notification_listeners").orEmpty()
+        log("Notification access ${if (packageName in listeners) "granted" else "missing"}, overlay ${if (Settings.canDrawOverlays(this)) "granted" else "missing"}")
+        log("SpeechRecognizer ${if (SpeechRecognizer.isRecognitionAvailable(this)) "available" else "NOT available"}")
+        var tts: TextToSpeech? = null
+        tts = TextToSpeech(this) { status ->
+            val t = tts ?: return@TextToSpeech
+            if (status == TextToSpeech.SUCCESS) {
+                val offline = t.voices.orEmpty().filter { it.locale.language == "en" && !it.isNetworkConnectionRequired }
+                log("TTS engine ${t.defaultEngine}, offline English voices: ${offline.joinToString { it.name }.ifEmpty { "none" }}")
+            } else log("TTS engine failed to start ($status)")
+            t.shutdown()
+        }
+        try {
+            val bt = getSystemService(BluetoothManager::class.java)?.adapter
+            if (bt == null) log("Bluetooth adapter: absent")
+            else log("Bluetooth adapter: present, ${if (bt.isEnabled) "on" else "off"}, paired: ${bt.bondedDevices.orEmpty().joinToString { it.name ?: it.address }.ifEmpty { "none" }}")
+        } catch (e: SecurityException) {
+            log("Bluetooth: permission denied ($e)")
+        }
+        log("Phone link app: ${MainActivity.findPhoneLink(packageManager)?.loadLabel(packageManager) ?: "none found"}")
+        log("Night bit: ${nightBit()}")
+
+        watch(Settings.System.CONTENT_URI, "system") { Settings.System.getString(contentResolver, it) }
+        watch(Settings.Global.CONTENT_URI, "global") { Settings.Global.getString(contentResolver, it) }
+        watch(Settings.Secure.CONTENT_URI, "secure") { Settings.Secure.getString(contentResolver, it) }
+
+        val f = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(BluetoothDevice.ACTION_ACL_CONNECTED)
+            addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
+            addAction(Intent.ACTION_POWER_CONNECTED)
+            addAction(Intent.ACTION_POWER_DISCONNECTED)
+            addAction(Intent.ACTION_CONFIGURATION_CHANGED)
+        }
+        registerReceiver(events, f)
+        Thread(::pollProps).start()
+        log("Watching settings, properties, keys and broadcasts…")
+    }
+
+    private fun stopDiagnostics() {
+        running = false
+        observers.forEach { contentResolver.unregisterContentObserver(it) }
+        observers.clear()
+        try { unregisterReceiver(events) } catch (e: IllegalArgumentException) { /* never registered */ }
+    }
+
+    private fun watch(uri: Uri, table: String, read: (String) -> String?) {
+        val o = object : ContentObserver(ui) {
+            override fun onChange(selfChange: Boolean, changed: Uri?) {
+                val key = changed?.lastPathSegment ?: return
+                val value = try { read(key) } catch (e: SecurityException) { "(protected)" }
+                log("settings $table/$key = $value")
+            }
+        }
+        contentResolver.registerContentObserver(uri, true, o)
+        observers += o
+    }
+
+    private val propLine = Regex("""^\[(.+?)]: \[(.*)]$""")
+
+    private fun props(): Map<String, String> = try {
+        val p = Runtime.getRuntime().exec("getprop")
+        val map = p.inputStream.bufferedReader().useLines { lines ->
+            lines.mapNotNull { propLine.find(it)?.destructured?.let { (k, v) -> k to v } }.toMap()
+        }
+        p.destroy()
+        map
+    } catch (e: Exception) {
+        emptyMap()
+    }
+
+    private fun pollProps() {
+        var last = props()
+        log("getprop: ${last.size} properties, polling every 1.5 s")
+        while (running) {
+            Thread.sleep(1500)
+            val now = props()
+            if (now.isEmpty()) continue
+            for ((k, v) in now) if (last[k] != v) log("prop $k = $v")
+            for (k in last.keys - now.keys) log("prop $k removed")
+            last = now
+        }
+    }
+
+    private fun nightBit() = if (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES) "night" else "day"
+
+    private val events = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) {
+            val extra = when (i.action) {
+                BluetoothDevice.ACTION_ACL_CONNECTED, BluetoothDevice.ACTION_ACL_DISCONNECTED -> {
+                    val dev: BluetoothDevice? = if (Build.VERSION.SDK_INT >= 33)
+                        i.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+                    else @Suppress("DEPRECATION") i.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
+                    try { " ${dev?.name ?: dev?.address}" } catch (e: SecurityException) { "" }
+                }
+                Intent.ACTION_CONFIGURATION_CHANGED -> " uiMode ${nightBit()}"
+                else -> ""
+            }
+            log("broadcast ${i.action?.substringAfterLast('.')}$extra")
+        }
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN)
+            log("key ${KeyEvent.keyCodeToString(event.keyCode)} scan ${event.scanCode}")
+        return super.dispatchKeyEvent(event)
+    }
+
+    // ---- Self-update from car.uvin.dev ---------------------------------------------------------
+
+    private fun checkUpdate() {
+        updateStatus.text = "Checking…"
+        Thread {
+            val msg = try {
+                val c = URL("$RELEASES/version.json").openConnection() as HttpURLConnection
+                c.connectTimeout = 3000
+                c.readTimeout = 3000
+                val j = JSONObject(c.inputStream.bufferedReader().use { it.readText() })
+                val code = j.getInt("versionCode")
+                if (code <= BuildConfig.VERSION_CODE) "Up to date (${BuildConfig.VERSION_NAME})."
+                else {
+                    expectedSha = j.getString("sha256").lowercase(Locale.ROOT)
+                    runOnUiThread { download(code) }
+                    "Downloading ${j.optString("versionName", "$code")}…"
+                }
+            } catch (e: Exception) {
+                Log.i(MainActivity.TAG, "update check: $e")
+                "No connection to car.uvin.dev right now."
+            }
+            runOnUiThread { updateStatus.text = msg }
+        }.start()
+    }
+
+    private fun download(code: Int) {
+        val dm = getSystemService(DownloadManager::class.java)
+        if (downloadId < 0) {
+            registerReceiver(downloaded, IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE), RECEIVER_EXPORTED) // flag ignored below API 33
+        }
+        downloadId = dm.enqueue(DownloadManager.Request(Uri.parse("$RELEASES/aqua-one.apk"))
+            .setTitle("Aqua One update")
+            .setMimeType(APK)
+            .setDestinationInExternalFilesDir(this, null, "aqua-one-$code.apk"))
+    }
+
+    private val downloaded = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) {
+            if (i.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1) != downloadId) return
+            val dm = getSystemService(DownloadManager::class.java)
+            Thread {
+                val ok = try { sha256(dm.openDownloadedFile(downloadId)) == expectedSha } catch (e: Exception) { false }
+                runOnUiThread {
+                    if (!ok) { updateStatus.text = "Download didn't match its checksum. Not installed."; return@runOnUiThread }
+                    updateStatus.text = "Installing…"
+                    open(Intent(Intent.ACTION_VIEW).setDataAndType(dm.getUriForDownloadedFile(downloadId), APK)
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))
+                }
+            }.start()
+        }
+    }
+
+    private fun sha256(fd: ParcelFileDescriptor): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        ParcelFileDescriptor.AutoCloseInputStream(fd).use { s ->
+            val buf = ByteArray(64 * 1024)
+            while (true) { val n = s.read(buf); if (n < 0) break; md.update(buf, 0, n) }
+        }
+        return md.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    // ---- Hard reset ---------------------------------------------------------------------------
+
+    private fun confirmReset() {
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Erase Aqua One?")
+            .setMessage("Name, plate, home and every setting are erased. Aqua One restarts as on first install.")
+            .setPositiveButton("Erase") { _, _ -> getSystemService(ActivityManager::class.java).clearApplicationUserData() }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    companion object {
+        private const val RELEASES = "https://car.uvin.dev"
+        private const val APK = "application/vnd.android.package-archive"
+    }
+}

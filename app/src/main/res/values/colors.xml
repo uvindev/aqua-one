@@ -1,0 +1,14 @@
+<resources>
+    <color name="bg">#0B0C0E</color>
+    <color name="surface">#16181C</color>
+    <color name="surface2">#1D2025</color>
+    <color name="hairline">#2A2D33</color>
+    <color name="text">#F3F1EC</color>
+    <color name="text2">#A3A6AD</color>
+    <color name="text3">#6B6F77</color>
+    <color name="champagne">#CBB089</color>
+    <color name="signal">#F7931A</color>
+    <color name="amber">#E9B872</color>
+    <color name="alert">#E5484D</color>
+    <color name="night_bg">#050506</color>
+</resources>
