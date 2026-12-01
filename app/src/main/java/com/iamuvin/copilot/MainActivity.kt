@@ -13,6 +13,7 @@ import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
+import android.database.ContentObserver
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.location.Location
@@ -33,6 +34,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.Settings
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -112,6 +114,10 @@ class MainActivity : Activity() {
     private var glance = false
     private var slowSince = 0L
     private var night: Boolean? = null
+    private var lightsKey = -1 // Settings.System carletter_night_mode: 1 headlights on, 0 off, -1 not on this player
+    private val lightsWatch = object : ContentObserver(Handler(Looper.getMainLooper())) {
+        override fun onChange(selfChange: Boolean) { readLights(); applyNight() }
+    }
     private var phoneLink: ComponentName? = null
     private var setupDialog: AlertDialog? = null
     private var mediaWatching = false
@@ -197,6 +203,8 @@ class MainActivity : Activity() {
             addAction(Intent.ACTION_SCREEN_OFF)
         })
         CarListener.onChange = { runOnUiThread { showTurn(); guide() } }
+        contentResolver.registerContentObserver(Settings.System.getUriFor(LIGHTS_KEY), false, lightsWatch)
+        readLights()
 
         val missing = arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.RECORD_AUDIO)
             .filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
@@ -235,6 +243,7 @@ class MainActivity : Activity() {
         bubble.hide()
         ui.removeCallbacksAndMessages(null)
         unregisterReceiver(power)
+        contentResolver.unregisterContentObserver(lightsWatch)
         CarListener.onChange = null
         Telegram.snapshotUrl = { null }
         media?.unregisterCallback(mediaCallback)
@@ -410,10 +419,13 @@ class MainActivity : Activity() {
         tiles.visibility = v
     }
 
+    private fun readLights() { lightsKey = Settings.System.getInt(contentResolver, LIGHTS_KEY, -1) }
+
+    /** Headlights (HARDWARE.md › Results) drive night; the 18:15 to 06:15 clock rule only when the key is missing. */
     private fun applyNight() {
         val c = Calendar.getInstance()
         val m = c.get(Calendar.HOUR_OF_DAY) * 60 + c.get(Calendar.MINUTE)
-        val n = m >= 18 * 60 + 15 || m < 6 * 60 + 15
+        val n = if (lightsKey == -1) m >= 18 * 60 + 15 || m < 6 * 60 + 15 else lightsKey == 1
         if (n == night) return
         night = n
         root.background = if (n) ColorDrawable(getColor(R.color.night_bg)) else getDrawable(R.drawable.bg_window)
@@ -1191,6 +1203,8 @@ class MainActivity : Activity() {
         const val MAPS = "com.google.android.apps.maps"
         const val MOVING_KMH = 5f
         const val GOOGLE_TTS = "com.google.android.tts"
+        /** The player's headlight (ILL) signal, found in the in-car diagnostics run: 1 on, 0 off. */
+        const val LIGHTS_KEY = "carletter_night_mode"
         private const val MINI_APP = "https://uvindev.github.io/aqua-one/app/#s="
         private const val ASK = "ask"
         private val NAV = Regex("^(?:navigate to|take me to|go to) (.+)")
