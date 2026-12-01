@@ -49,10 +49,19 @@ import android.util.Log
 import android.view.KeyEvent
 import android.view.View
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import com.google.android.gms.common.ConnectionResult
+import com.google.android.gms.common.GoogleApiAvailability
+import com.google.android.gms.maps.CameraUpdateFactory
+import com.google.android.gms.maps.GoogleMap
+import com.google.android.gms.maps.GoogleMapOptions
+import com.google.android.gms.maps.MapView
+import com.google.android.gms.maps.model.LatLng
+import com.google.android.gms.maps.model.MapStyleOptions
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -100,6 +109,11 @@ class MainActivity : Activity() {
     private lateinit var startup: View
     private lateinit var mark: TextView
     private lateinit var markLine: View
+    private lateinit var mapHome: TextView
+    private var mapView: MapView? = null
+    private var map: GoogleMap? = null
+    private var mapCentred = false
+    private var resumed = false
 
     private var gpsOn = false
     private val bubble by lazy { Bubble(applicationContext, onTap = { listen() }, onOpen = {
@@ -161,6 +175,8 @@ class MainActivity : Activity() {
         startup = findViewById(R.id.startup)
         mark = findViewById(R.id.mark)
         markLine = findViewById(R.id.markLine)
+        mapHome = findViewById(R.id.mapHome)
+        mapHome.setOnClickListener { prefs.getString("home", null)?.let { navigate(it) } }
 
         tts = TextToSpeech(this, { status ->
             if (status == TextToSpeech.SUCCESS) {
@@ -185,7 +201,7 @@ class MainActivity : Activity() {
 
         clock.setOnLongClickListener { openSystem(); true }
         turn.setOnClickListener { pendingDest?.let { navigate(it); pendingDest = null; showTurn() } }
-        listOf(R.id.tileNav, R.id.tileCarPlay, R.id.tileMusic, R.id.tileApps, R.id.voice, R.id.prev, R.id.playPause, R.id.next, R.id.turn)
+        listOf(R.id.mapHome, R.id.tileNav, R.id.tileCarPlay, R.id.tileMusic, R.id.tileApps, R.id.voice, R.id.prev, R.id.playPause, R.id.next, R.id.turn)
             .forEach { press(findViewById(it)) }
         findViewById<View>(R.id.voice).setOnClickListener { listen() }
         findViewById<View>(R.id.tileNav).setOnClickListener { openMaps() }
@@ -213,10 +229,13 @@ class MainActivity : Activity() {
         Telegram.snapshotUrl = { snapUrl }
         if (!started) { started = true; runStartup() }
         ui.post(tick)
+        ui.postDelayed({ showMap() }, 3000) // after the start-up animation (2.9 s), off the cold-start path
     }
 
     override fun onResume() {
         super.onResume()
+        resumed = true
+        mapView?.onResume()
         // Started while visible (Android 11 rule) so GPS and the mic keep working under CarPlay.
         if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED)
             try { startForegroundService(Intent(this, CopilotService::class.java)) } catch (e: Exception) { Log.w(TAG, "service: $e") }
@@ -236,10 +255,14 @@ class MainActivity : Activity() {
 
     // The co-pilot pill shows whenever no Aqua One screen is visible (CarPlay, Maps, any app); see tick.
     private var visible = false
-    override fun onStart() { super.onStart(); visible = true }
-    override fun onStop() { visible = false; super.onStop() }
+    override fun onStart() { super.onStart(); visible = true; mapView?.onStart() }
+    override fun onStop() { visible = false; mapView?.onStop(); super.onStop() }
+    override fun onPause() { resumed = false; mapView?.onPause(); super.onPause() }
+    override fun onLowMemory() { super.onLowMemory(); mapView?.onLowMemory() }
+    override fun onSaveInstanceState(out: Bundle) { super.onSaveInstanceState(out); mapView?.onSaveInstanceState(out) }
 
     override fun onDestroy() {
+        mapView?.onDestroy()
         bubble.hide()
         ui.removeCallbacksAndMessages(null)
         unregisterReceiver(power)
@@ -355,6 +378,8 @@ class MainActivity : Activity() {
             updateGlance()
             applyNight()
             updateStatus()
+            val home = if (mapView != null && prefs.contains("home")) View.VISIBLE else View.GONE
+            if (mapHome.visibility != home) mapHome.visibility = home
             snapUrl = MINI_APP + snapshot()
             if (!visible && ownScreens == 0) { bubble.setSpeed(kmh); bubble.show() } else bubble.hide()
             if (kmh < MOVING_KMH) {
@@ -458,6 +483,7 @@ class MainActivity : Activity() {
                 bearing = l.bearing.roundToInt() % 360
             }
             onSpeed(v)
+            follow()
             watchRoad(l, v)
             if (fixAt - weatherAt > WEATHER_EVERY) fetchWeather()
         }
@@ -472,6 +498,7 @@ class MainActivity : Activity() {
         override fun onLocationChanged(l: Location) {
             if (SystemClock.elapsedRealtime() - fixAt < 10_000) return
             lastLoc = l
+            follow()
             if (SystemClock.elapsedRealtime() - weatherAt > WEATHER_EVERY) fetchWeather()
         }
         override fun onProviderEnabled(provider: String) {}
@@ -508,6 +535,44 @@ class MainActivity : Activity() {
         } catch (e: Exception) {
             Log.w(TAG, "network location unavailable: $e")
         }
+    }
+
+    // ---- Map (ARCHITECTURE.md › Map) --------------------------------------------------------------
+
+    /** Builds the cockpit map once. Hidden when the build has no Maps key or Play services can't serve it. */
+    private fun showMap() {
+        if (mapView != null || !BuildConfig.MAPS) return
+        val gms = GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(this)
+        if (gms != ConnectionResult.SUCCESS) { Log.i(TAG, "map hidden: Play services $gms"); return }
+        val v = MapView(this, GoogleMapOptions().compassEnabled(false).mapToolbarEnabled(false))
+        val box = findViewById<FrameLayout>(R.id.mapBox)
+        box.addView(v, 0, FrameLayout.LayoutParams(-1, -1))
+        // Built late, so replay the lifecycle calls it missed.
+        v.onCreate(null)
+        if (visible) v.onStart()
+        if (resumed) v.onResume()
+        mapView = v
+        box.visibility = View.VISIBLE
+        v.getMapAsync { m ->
+            map = m
+            m.setMapStyle(MapStyleOptions.loadRawResourceStyle(this, R.raw.map_style))
+            m.isTrafficEnabled = true
+            m.uiSettings.setAllGesturesEnabled(false) // a tap opens Google Maps; no panning while driving
+            m.uiSettings.isMyLocationButtonEnabled = false
+            m.setOnMapClickListener { openMaps() }
+            follow()
+        }
+    }
+
+    /** Keeps the camera on the car. moveCamera, not animateCamera: nothing animates while moving (rule 5). */
+    private fun follow() {
+        val m = map ?: return
+        if (!m.isMyLocationEnabled && checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED)
+            m.isMyLocationEnabled = true
+        val l = lastLoc ?: return
+        val at = LatLng(l.latitude, l.longitude)
+        m.moveCamera(if (mapCentred) CameraUpdateFactory.newLatLng(at) else CameraUpdateFactory.newLatLngZoom(at, 16f))
+        mapCentred = true
     }
 
     private fun fetchWeather() {

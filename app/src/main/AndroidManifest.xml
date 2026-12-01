@@ -31,6 +31,9 @@
         android:allowBackup="false"
         android:supportsRtl="false">
 
+        <!-- Restricted to this package and the release SHA-1; filled from MAPS_API_KEY at build time, never committed. -->
+        <meta-data android:name="com.google.android.geo.API_KEY" android:value="${MAPS_API_KEY}" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true"
