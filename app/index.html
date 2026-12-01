@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#121417">
+<title>Aqua One</title>
+<meta name="description" content="Your Toyota Aqua at a glance, from Telegram.">
+<link rel="icon" href="data:,">
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<link rel="preload" href="fonts/instrument-serif-400.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/schibsted-400.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="app.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<main>
+  <header class="hero">
+    <p class="label" id="model">Toyota Aqua</p>
+    <div class="title">
+      <h1 id="call">Aqua One</h1>
+      <span class="plate" id="plate" hidden></span>
+    </div>
+    <div class="stage" id="stage" role="slider" tabindex="0" aria-label="Turn the car" aria-valuemin="1" aria-valuemax="7" aria-valuenow="1" aria-valuetext="Front three-quarter">
+      <div class="frame">
+        <img id="fa" src="car/car_000.webp" alt="" width="960" height="540" fetchpriority="high" draggable="false">
+        <img id="fb" alt="" width="960" height="540" draggable="false">
+      </div>
+    </div>
+    <div class="dots" id="dots" aria-hidden="true"></div>
+  </header>
+
+  <p class="empty" id="empty">Open me from the Aqua One button in your chat with the bot.</p>
+
+  <section id="live" class="live" aria-label="Live" hidden>
+    <ul class="strip" id="strip"></ul>
+    <p class="stale" id="stale" hidden></p>
+  </section>
+
+  <section id="inst" class="card inst" aria-labelledby="inst-h" hidden>
+    <h2 class="label" id="inst-h">Instruments</h2>
+    <div class="inst-body">
+      <div class="gauge">
+        <svg viewBox="0 0 200 186" id="arc" aria-hidden="true"></svg>
+        <div class="readout"><span class="speed" id="speed">0</span><span class="unit" id="unit">km/h</span></div>
+      </div>
+      <dl class="stats">
+        <div><dt>Today</dt><dd id="tk">—</dd></div>
+        <div><dt>Drive time</dt><dd id="td">—</dd></div>
+      </dl>
+    </div>
+  </section>
+
+  <section id="place" class="card place" aria-labelledby="place-h" hidden>
+    <h2 class="label" id="place-h">Place</h2>
+    <div class="place-body">
+      <svg viewBox="0 0 120 120" class="rose" id="rose" role="img" aria-label="Heading unknown"></svg>
+      <div>
+        <p class="heading" id="heading">—</p>
+        <p class="coords" id="coords"></p>
+      </div>
+    </div>
+    <a class="button" id="maps" href="https://maps.google.com/" target="_blank" rel="noopener" hidden>Open in Google Maps</a>
+  </section>
+
+  <section id="route" class="card route" aria-labelledby="route-h" hidden>
+    <h2 class="label" id="route-h">Route</h2>
+    <div id="dest" hidden><p class="sub">Waiting on the car</p><p class="big" id="dest-t"></p></div>
+    <div id="turn" hidden><p class="sub">Next turn</p><p class="big" id="turn-t"></p></div>
+  </section>
+
+  <section id="actions" class="actions" aria-labelledby="act-h" hidden>
+    <h2 class="label" id="act-h">Send to the car</h2>
+    <div class="grid" id="list">
+      <button type="button" data-a="go">Go to…</button>
+      <button type="button" data-a="home">Take me home</button>
+      <button type="button" data-a="say">Say…</button>
+      <button type="button" data-a="spin">Spin the car</button>
+      <button type="button" data-a="brief" class="wide">Read the briefing</button>
+    </div>
+    <form id="form" class="field" hidden>
+      <label for="q" id="q-l">Where to?</label>
+      <input id="q" name="q" maxlength="200" autocomplete="off" enterkeyhint="send">
+      <p class="sub">Type, then tap <b>Send to car</b> below.</p>
+      <button type="button" id="cancel" hidden>Cancel</button>
+    </form>
+  </section>
+
+  <p class="hint" id="hint" hidden>Actions: use the Open Aqua One button under the chat</p>
+
+  <footer>Designed and built by IAMUVIN · <a href="https://iamuvin.com" target="_blank" rel="noopener">iamuvin.com</a></footer>
+</main>
+</body>
+</html>
