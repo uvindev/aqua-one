@@ -88,7 +88,7 @@ SharedPreferences hold `name`, `home` (lat,lng), `call_sign`, `pin_hash`, `car_t
 - Tools: `trips(range)`, `fuel(range)`, `reminders()`, `parked()`, `weather(lat,lng)`, `eta(dest)`.
 - The system prompt holds the persona from `SPEC.md`. Replies are kept to 2 sentences for speech.
 
-**Traffic:** Google Routes API with `TRAFFIC_AWARE`, billed as a Pro SKU. Each SKU includes some free usage every month, and one car making a few calls a day stays inside it. Cache results for 5 min.
+**Traffic (0.7.0, on the car, no server):** Google Routes API `computeRoutes` with `TRAFFIC_AWARE` (Pro SKU), at most one call every 5 minutes while driving to exact coordinates (Home, a saved place, a pinned spot): up to 12 an hour, typically 20 to 40 a day. The check stops at trip end, when Maps navigation stops, or within 300 m of the destination. Each SKU has a free monthly allowance [UNVERIFIED current numbers]; restrict the key to the app (package + SHA-1) and to the Routes API.
 
 **Weather:** Open-Meteo, free for non-commercial use. A paid plan is needed before M5.
 

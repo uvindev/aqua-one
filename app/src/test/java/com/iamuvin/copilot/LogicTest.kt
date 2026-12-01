@@ -51,6 +51,7 @@ class LogicTest {
         assertEquals("home 2", MainActivity.placeName("Home 2"))          // the digit stays: "Home 2" never becomes Home
         assertEquals("ගෙදර", MainActivity.placeName("ගෙදර"))              // Sinhala vowel signs stay
         assertEquals("gym", MainActivity.placeName("  Gym!! "))
+        assertEquals("km²", MainActivity.placeName("km²"))                 // other numbers stay, like the Mini App's \p{N}
     }
 
     @Test fun cleanText() {
@@ -58,5 +59,7 @@ class LogicTest {
         assertEquals("ab", MainActivity.clean("a\u202Eb"))                  // bidi override
         assertEquals("ab", MainActivity.clean("a" + String(Character.toChars(0xE0041)) + "b")) // tag character (surrogate pair)
         assertEquals("go to office", MainActivity.clean("go to office"))
+        val emoji = String(Character.toChars(0x1F697)).repeat(201)          // never cut inside a surrogate pair
+        assertEquals(200, MainActivity.clean(emoji).let { it.codePointCount(0, it.length) })
     }
 }

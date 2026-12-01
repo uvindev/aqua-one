@@ -227,7 +227,7 @@ class MainActivity : Activity() {
             addAction(Intent.ACTION_SCREEN_OFF)
         })
         watchPhone()
-        CarListener.onChange = { runOnUiThread { showTurn(); guide() } }
+        CarListener.onChange = { runOnUiThread { if (CarListener.turn == null) routeTo = null; showTurn(); guide() } } // Maps stopped: no more route checks
         contentResolver.registerContentObserver(Settings.System.getUriFor(LIGHTS_KEY), false, lightsWatch)
         readLights()
 
@@ -1402,7 +1402,7 @@ class MainActivity : Activity() {
             "sp" -> {
                 val (at, name) = placeFrom(q) ?: (null to "")
                 if (at == null || name.isEmpty()) Telegram.send(this, "Send a position and a name, for example the gym.")
-                else if (!confirmed) askConfirm(j) // a saved place can replace Home: always Uvin's own Confirm, showing what is saved
+                else if (!confirmed) askConfirm(j, "From the Mini App.") // a saved place can replace Home: always Uvin's own Confirm
                 else {
                     if (name == "home") prefs.edit().putString("home", at).apply() else prefs.edit().putString("places", places().put(name, at).toString()).apply()
                     val unknown = Ears.unknownWords(name)
@@ -1554,6 +1554,7 @@ class MainActivity : Activity() {
     }
 
     private fun endTrip() {
+        routeTo = null // a finished trip ends the Google route check (an abandoned route never keeps going)
         Logbook.endTrip(this)?.let { Telegram.send(this, it, "Trips") }
         speedAlerted = false
         warnedHazards.clear()
@@ -1672,7 +1673,7 @@ class MainActivity : Activity() {
     private var confirmAction: JSONObject? = null
     private var confirmUntil = 0L
 
-    private fun askConfirm(action: JSONObject) {
+    private fun askConfirm(action: JSONObject, from: String = "From the HQ card.") {
         val q = clean(action.optString("q"))
         val what = when (action.optString("a")) {
             "home" -> "Start the route home?"
@@ -1697,7 +1698,7 @@ class MainActivity : Activity() {
         val kb = JSONObject().put("inline_keyboard", org.json.JSONArray().put(org.json.JSONArray()
             .put(JSONObject().put("text", "Confirm").put("callback_data", "ok_$id"))
             .put(JSONObject().put("text", "Cancel").put("callback_data", "no_$id")))).toString()
-        Telegram.send(this, "$what\nFrom the HQ card. Tap Confirm within 2 minutes.", markup = kb)
+        Telegram.send(this, "$what\n$from Tap Confirm within 2 minutes.", markup = kb)
     }
 
     /** Confirm/Cancel from the private chat. One use: any answer, right or wrong, clears the pending action. */
@@ -1859,14 +1860,22 @@ class MainActivity : Activity() {
                 if (!Character.isISOControl(cp) && t != Character.FORMAT.toInt() && t != Character.LINE_SEPARATOR.toInt() &&
                     t != Character.PARAGRAPH_SEPARATOR.toInt() && t != Character.SURROGATE.toInt() && t != Character.PRIVATE_USE.toInt()) b.appendCodePoint(cp)
             }
-            return b.toString().trim().take(200)
+            val t = b.toString().trim()
+            return if (t.codePointCount(0, t.length) <= 200) t else t.substring(0, t.offsetByCodePoints(0, 200)) // never half a character
         }
 
         /** A saved place's name as stored: the characters the Mini App accepts (letters, digits, combining marks, spaces). */
-        fun placeName(raw: String) = raw.lowercase(Locale.UK).filter {
-            it.isLetterOrDigit() || it == ' ' || Character.getType(it) == Character.NON_SPACING_MARK.toInt() ||
-                Character.getType(it) == Character.COMBINING_SPACING_MARK.toInt()
-        }.trim().replace(Regex(" +"), " ").take(24)
+        fun placeName(raw: String): String {
+            val b = StringBuilder()
+            raw.lowercase(Locale.UK).codePoints().forEach { cp -> // whole code points, the Mini App's \p{L}\p{M}\p{N} and spaces
+                val t = Character.getType(cp).toByte()
+                if (cp == ' '.code || Character.isLetter(cp) || t in NAME_TYPES) b.appendCodePoint(cp)
+            }
+            val s = b.toString().trim().replace(Regex(" +"), " ")
+            return if (s.codePointCount(0, s.length) <= 24) s else s.substring(0, s.offsetByCodePoints(0, 24))
+        }
+        private val NAME_TYPES = setOf(Character.NON_SPACING_MARK, Character.COMBINING_SPACING_MARK, Character.ENCLOSING_MARK,
+            Character.DECIMAL_DIGIT_NUMBER, Character.LETTER_NUMBER, Character.OTHER_NUMBER)
 
         fun speedLevel(current: Int, kmh: Int, limit: Int): Int {
             fun raw(v: Int) = when { v >= limit + 10 -> 2; v >= limit + 1 -> 1; else -> 0 }
