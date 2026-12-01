@@ -156,17 +156,17 @@
                             android:layout_height="match_parent"
                             android:gravity="center_horizontal"
                             android:orientation="vertical"
-                            android:paddingHorizontal="64dp"
-                            android:paddingTop="36dp"
-                            android:paddingBottom="4dp">
+                            android:paddingHorizontal="120dp"
+                            android:paddingTop="176dp"
+                            android:paddingBottom="2dp">
 
                             <TextView
                                 android:id="@+id/speed"
                                 android:layout_width="match_parent"
                                 android:layout_height="0dp"
                                 android:layout_weight="1"
-                                android:autoSizeMaxTextSize="120sp"
-                                android:autoSizeMinTextSize="40sp"
+                                android:autoSizeMaxTextSize="64sp"
+                                android:autoSizeMinTextSize="28sp"
                                 android:autoSizeTextType="uniform"
                                 android:fontFamily="@font/schibsted_500"
                                 android:fontFeatureSettings="tnum"

@@ -444,7 +444,9 @@ class MainActivity : Activity() {
             if (!speedKnown && kmh > 0f && el - speedAt > 60_000) { kmh = 0f; stage.moving = false; updateGlance() } // a long gap is a stop
             if (!gpsWarned && startedAt > 0 && fixAt < startedAt && el - startedAt >= 120_000 && !needsSetup()) {
                 gpsWarned = true
-                speak("No GPS fix yet. Speed shows once the sky is clear.")
+                Logbook.gpsLog(this@MainActivity, "no fix after 2 min: ${MainActivity.gpsSignal}")
+                speak(if (satsInView == 0 || cn0 in 1f..25f) "The GPS signal is very weak. The GPS antenna may be loose or covered."
+                      else "No GPS fix yet. Speed shows once the sky is clear.")
             }
             breakCheck(el)
             updateGlance()
@@ -626,6 +628,7 @@ class MainActivity : Activity() {
         stage.moving = v >= MOVING_KMH
         if (stage.moving) { pulse?.cancel(); keyDialog?.dismiss(); keyDialog = null } // no keyboard while moving (rule 5)
         colourSpeed(v)
+        gauge.setLimit(limit())
         updateGlance()
     }
 
@@ -707,7 +710,7 @@ class MainActivity : Activity() {
         if (spoken) speak("Limit $v.")
     }
 
-    private fun showLimit() { val l = limit(); chips.forEach { (v, chip) -> chip.isSelected = v == l } } // a road limit like 60 lights none
+    private fun showLimit() { val l = limit(); chips.forEach { (v, chip) -> chip.isSelected = v == l }; gauge.setLimit(l) } // a road limit like 60 lights none
 
     /** A soft two-note chime (sine, rounded envelope) on the speech usage, generated: no sound file. */
     private fun chime() = Thread {
@@ -1182,7 +1185,7 @@ class MainActivity : Activity() {
         stGps.text = if (satsInView == 0) "0" else "$satsUsed/$satsInView"
         stGps.compoundDrawableTintList = c(if (speedKnown) R.color.champagne else R.color.text3)
         stGps.setTextColor(getColor(if (speedKnown) R.color.champagne else R.color.text3))
-        val g = if (speedKnown) roadLine() ?: "GPS · $satsUsed sats" else "No GPS · $satsInView sats"
+        val g = if (speedKnown) roadLine() ?: "GPS · $satsUsed sats" else gpsTrouble()
         if (gpsLine.text.toString() != g) gpsLine.text = g
         val cm = getSystemService(ConnectivityManager::class.java)
         val was = online
@@ -1205,6 +1208,13 @@ class MainActivity : Activity() {
         stLights.visibility = if (lightsKey == 1) View.VISIBLE else View.GONE
         stLights.imageTintList = c(R.color.amber)
         restoreWeather()
+    }
+
+    /** No speed yet: say why, so a loose antenna reads as one ("Finding GPS" vs "GPS weak · 21 dB · check antenna"). */
+    private fun gpsTrouble(): String = when {
+        satsInView == 0 -> "No satellites · check GPS antenna"
+        satsUsed == 0 && cn0 in 1f..25f -> "GPS weak · ${cn0.toInt()} dB · check antenna"
+        else -> "Finding GPS · $satsInView sats"
     }
 
     private fun statusLine() = listOfNotNull(if (speedKnown) "GPS locked" else "No GPS ($satsInView satellites in view)",
@@ -1795,12 +1805,16 @@ class MainActivity : Activity() {
         override fun onSatelliteStatusChanged(st: GnssStatus) {
             satsInView = st.satelliteCount
             satsUsed = (0 until st.satelliteCount).count { st.usedInFix(it) }
+            // Signal strength: the average of the 4 strongest satellites (dB-Hz). Open sky is 30+; ~20 means a weak antenna.
+            cn0 = (0 until st.satelliteCount).map { st.getCn0DbHz(it) }.sortedDescending().take(4).takeIf { it.isNotEmpty() }?.average()?.toFloat() ?: 0f
+            MainActivity.gpsSignal = "used $satsUsed of $satsInView, top-4 ${cn0.toInt()} dB-Hz"
         }
         override fun onStopped() { satsInView = 0; satsUsed = 0 }
     }
 
     private var speedKnown = false
     private var nmeaAt = 0L
+    private var cn0 = 0f
     private var gpsFirstAt = 0L
     private var assistAt = 0L
     private var askWhenReady = false
@@ -1866,6 +1880,8 @@ class MainActivity : Activity() {
         private const val FASTER = "faster route"
         private const val FUSED = "fused" // LocationManager.FUSED_PROVIDER is public from API 31; the provider exists on 30
         @Volatile var speedSources = listOf<String>()
+        /** Satellites used and the top-4 signal strength, for Diagnostics and gps.log. */
+        @Volatile var gpsSignal = "no GNSS status yet"
         /** The player's internet route for Diagnostics: Wi-Fi, Bluetooth, mobile, Ethernet, other or none. */
         @Volatile var netRoute = "unknown"
 

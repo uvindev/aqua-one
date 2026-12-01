@@ -457,6 +457,7 @@ class SystemActivity : Activity() {
             "voice_recognition_service: ${Settings.Secure.getString(contentResolver, "voice_recognition_service") ?: "(not set)"}",
             "Voice: ${MainActivity.voiceState}",
             "Speed sources: ${MainActivity.speedSources.joinToString().ifEmpty { "not started" }}",
+            "GPS signal: ${MainActivity.gpsSignal} (30+ dB-Hz is good; under 25 with 0 used: antenna weak, loose or covered)",
             "Internet: ${MainActivity.netRoute} · Telegram " + (Telegram.lastContactAt.takeIf { it > 0 }
                 ?.let { "reached ${(System.currentTimeMillis() - it) / 1000} s ago" } ?: "not reached yet"),
             "Road: " + (Roads.road?.let { r -> listOfNotNull(r.name, r.ref, r.limit?.let { "limit $it" }).joinToString(" · ").ifEmpty { "no named road" } } ?: "not looked up yet") +
