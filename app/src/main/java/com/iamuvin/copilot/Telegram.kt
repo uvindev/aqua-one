@@ -19,6 +19,11 @@ object Telegram {
     @Volatile var api = "https://api.telegram.org/bot"
     private const val LINK_WINDOW_MS = 10 * 60_000L
 
+    /** Mini App URL carrying the freshest car snapshot (SPEC › Mini App). Set by MainActivity, read on the poll thread. */
+    @Volatile var snapshotUrl: () -> String? = { null }
+    private var menuUrl: String? = null
+    private var menuAt = 0L
+
     fun token(c: Context): String? = MainActivity.prefs(c).getString("tg_token", null)
     fun chat(c: Context): Long = MainActivity.prefs(c).getLong("tg_chat", 0L)
     fun linked(c: Context) = token(c) != null && chat(c) != 0L
@@ -110,6 +115,27 @@ object Telegram {
             if (chatId == chat(c) && user.getLong("id") == p.getLong("tg_user", -1L)) onMessage(msg)
         }
         flush(c, t)
+        snapshotUrl()?.let { setMenu(c, t, it) }
+    }
+
+    /** Persistent one-button keyboard under the chat: "Open Aqua One" opens the Mini App with this snapshot. */
+    private fun keyboard(url: String) = JSONObject()
+        .put("keyboard", JSONArray().put(JSONArray().put(JSONObject().put("text", "Open Aqua One").put("web_app", JSONObject().put("url", url)))))
+        .put("resize_keyboard", true)
+        .put("is_persistent", true)
+        .toString()
+
+    /**
+     * Points the chat's menu button at the Mini App. At most once a minute, and only when the URL changed;
+     * the snapshot carries its own time, so while the car runs this refreshes about once a minute. Poll thread only.
+     */
+    private fun setMenu(c: Context, t: String, url: String) {
+        val chat = chat(c)
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (chat == 0L || url == menuUrl || (menuAt != 0L && now - menuAt < 60_000)) return
+        menuAt = now
+        val button = JSONObject().put("type", "web_app").put("text", "Aqua One").put("web_app", JSONObject().put("url", url))
+        if (call(t, "setChatMenuButton", mapOf("chat_id" to chat.toString(), "menu_button" to button.toString())) != null) menuUrl = url
     }
 
     private fun flush(c: Context, t: String) {
@@ -119,8 +145,9 @@ object Telegram {
         val out = synchronized(outLock) { JSONArray(p.getString("tg_out", "[]")) }
         var sent = 0
         while (sent < out.length()) {
-            call(t, "sendMessage", mapOf("chat_id" to chat.toString(), "text" to out.getString(sent), "disable_web_page_preview" to "true"))
-                ?: break
+            val params = mutableMapOf("chat_id" to chat.toString(), "text" to out.getString(sent), "disable_web_page_preview" to "true")
+            snapshotUrl()?.let { params["reply_markup"] = keyboard(it) } // freshest snapshot at send time
+            call(t, "sendMessage", params) ?: break
             sent++
         }
         if (sent > 0) synchronized(outLock) {

@@ -42,6 +42,7 @@ import android.speech.tts.Voice
 import android.text.InputFilter
 import android.text.InputType
 import android.text.format.DateFormat
+import android.util.Base64
 import android.util.Log
 import android.view.KeyEvent
 import android.view.View
@@ -105,6 +106,7 @@ class MainActivity : Activity() {
     private var lastLoc: Location? = null
     private var fixAt = 0L
     private var heading = ""
+    private var bearing = -1 // degrees, once the car has moved
     private var weatherLine: String? = null
     private var weatherAt = -WEATHER_EVERY
     private var glance = false
@@ -198,6 +200,7 @@ class MainActivity : Activity() {
             .filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
         if (missing.isNotEmpty()) requestPermissions(missing.toTypedArray(), 1)
 
+        Telegram.snapshotUrl = { snapUrl }
         if (!started) { started = true; runStartup() }
         ui.post(tick)
     }
@@ -231,6 +234,7 @@ class MainActivity : Activity() {
         ui.removeCallbacksAndMessages(null)
         unregisterReceiver(power)
         CarListener.onChange = null
+        Telegram.snapshotUrl = { null }
         media?.unregisterCallback(mediaCallback)
         if (gpsOn) getSystemService(LocationManager::class.java).removeUpdates(gps)
         recognizer?.destroy()
@@ -332,6 +336,7 @@ class MainActivity : Activity() {
             updateGlance()
             applyNight()
             updateStatus()
+            snapUrl = MINI_APP + snapshot()
             if (!visible && ownScreens == 0) { bubble.setSpeed(kmh); bubble.show() } else bubble.hide()
             if (++ticks % 10 == 0) { pollTelegram(); saveToday() }
             if (needsSetup() && setupDialog == null && startup.visibility == View.GONE && kmh < MOVING_KMH) {
@@ -416,7 +421,10 @@ class MainActivity : Activity() {
             lastLoc = l
             fixAt = SystemClock.elapsedRealtime()
             val v = if (l.hasSpeed()) l.speed * 3.6f else 0f
-            if (l.hasBearing() && v > 3) heading = COMPASS[(((l.bearing + 22.5f) / 45f).toInt()) % 8]
+            if (l.hasBearing() && v > 3) {
+                heading = COMPASS[(((l.bearing + 22.5f) / 45f).toInt()) % 8]
+                bearing = l.bearing.roundToInt() % 360
+            }
             onSpeed(v)
             if (fixAt - weatherAt > WEATHER_EVERY) fetchWeather()
         }
@@ -796,6 +804,7 @@ class MainActivity : Activity() {
     // ---- Telegram (direct Bot API, see Telegram.kt) --------------------------------------------
 
     private var polling = false
+    @Volatile private var snapUrl: String? = null // rebuilt every tick on the UI thread; the poll thread only reads it
     private var pendingDest: String? = null
     private var pendingLabel = ""
 
@@ -815,20 +824,73 @@ class MainActivity : Activity() {
             setDestination("${loc.getDouble("latitude")},${loc.getDouble("longitude")}", title)
             return
         }
+        m.optJSONObject("web_app_data")?.let { fromApp(it.optString("data")); return } // has no text
         val t = m.optString("text").trim()
         when {
+            t.startsWith("/app") -> Telegram.send(this, "Here's your car.") // the reply carries the Open Aqua One button
             t.startsWith("/where") -> Telegram.send(this, lastLoc?.let { "${if (kmh >= MOVING_KMH) "Driving ${kmh.roundToInt()} km/h" else "Parked"}. ${mapLink(it)}" } ?: "No GPS fix yet.")
-            t.startsWith("/status") -> Telegram.send(this, listOfNotNull(
-                if (kmh >= MOVING_KMH) "Driving ${kmh.roundToInt()} km/h" else "Parked",
-                weather.text.toString().takeIf { it.isNotBlank() },
-                todayText(), status.text.toString()).joinToString("\n"))
+            t.startsWith("/status") -> Telegram.send(this, statusText())
             t.startsWith("/say ") -> {
                 speak("Message from Telegram. " + t.removePrefix("/say ").trim().take(200))
                 Telegram.send(this, "Said it in the car.")
             }
             t.startsWith("/go ") -> t.removePrefix("/go ").trim().takeIf { it.isNotEmpty() }?.let { setDestination(it, it) }
-            else -> Telegram.send(this, "Commands: /status, /where, /say <text>, /go <place>. Or share a location to send it to the car.")
+            else -> Telegram.send(this, "Commands: /app, /status, /where, /say <text>, /go <place>. Or share a location to send it to the car.")
         }
+    }
+
+    private fun statusText() = listOfNotNull(
+        if (kmh >= MOVING_KMH) "Driving ${kmh.roundToInt()} km/h" else "Parked",
+        weather.text.toString().takeIf { it.isNotBlank() },
+        todayText(), status.text.toString()).joinToString("\n")
+
+    /** A button in the Mini App, sent with sendData as {"a": action, "q": text}. Same owner checks as any message. */
+    private fun fromApp(data: String) {
+        val j = try { JSONObject(data) } catch (e: Exception) { null }
+        val q = (j?.opt("q") as? String).orEmpty().filterNot { it.isISOControl() }.trim().take(200)
+        when (j?.optString("a")) {
+            "go" -> if (q.isEmpty()) Telegram.send(this, "Type a place to go to.") else setDestination(q, q)
+            "home" -> {
+                Telegram.send(this, if (prefs.contains("home")) "Starting the route home." else "Home isn't saved on the car yet.")
+                handle("take me home")
+            }
+            "say" -> if (q.isEmpty()) Telegram.send(this, "Type something to say.") else {
+                speak("Message from Telegram. $q")
+                Telegram.send(this, "Said it in the car.")
+            }
+            "spin" -> {
+                Telegram.send(this, if (stage.moving) "The car is moving, so the screen stays still." else "Turning the car on the screen.")
+                stage.spin() // does nothing while moving
+            }
+            "status" -> Telegram.send(this, statusText())
+            "brief" -> {
+                speak(preflight(ask = false))
+                Telegram.send(this, "Reading the briefing in the car.")
+            }
+            else -> Telegram.send(this, "That action isn't supported.")
+        }
+    }
+
+    /**
+     * The car for the Mini App (SPEC › Mini App): compact JSON, base64url without padding or line breaks.
+     * Fields without a value are left out. Worst case (24-char names, 80-char route text) is about 570 URL characters in
+     * Latin script and about 1,130 in Sinhala, under the 1,500 the Mini App allows.
+     */
+    private fun snapshot(): String {
+        val gpsOk = fixAt > 0 && SystemClock.elapsedRealtime() - fixAt < 10_000
+        val j = JSONObject().put("v", 1).put("t", System.currentTimeMillis() / 1000).put("c", callSign(this))
+        prefs.getString("name", null)?.takeIf { it.isNotBlank() }?.let { j.put("n", it) }
+        prefs.getString("plate", null)?.takeIf { it.isNotBlank() }?.let { j.put("p", it) }
+        j.put("s", if (kmh >= MOVING_KMH) "driving" else "parked")
+        if (gpsOk) j.put("k", kmh.roundToInt())
+        if (bearing >= 0) j.put("h", bearing)
+        lastLoc?.let { j.put("la", Math.round(it.latitude * 1e5) / 1e5).put("lo", Math.round(it.longitude * 1e5) / 1e5) }
+        weather.text.toString().takeIf { it.isNotBlank() }?.let { j.put("w", it) }
+        if (todayKey.isNotEmpty()) j.put("tk", Math.round(todayMetres / 100.0) / 10.0).put("td", todaySeconds)
+        j.put("g", gpsOk)
+        if (pendingDest != null) j.put("d", pendingLabel.take(80))
+        CarListener.turn?.let { j.put("nav", it.take(80)) }
+        return Base64.encodeToString(j.toString().toByteArray(), Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
     }
 
     private fun setDestination(q: String, label: String) {
@@ -881,6 +943,7 @@ class MainActivity : Activity() {
         const val MAPS = "com.google.android.apps.maps"
         const val MOVING_KMH = 5f
         const val GOOGLE_TTS = "com.google.android.tts"
+        private const val MINI_APP = "https://uvindev.github.io/aqua-one/app/#s="
         private const val ASK = "ask"
         private val NAV = Regex("^(?:navigate to|take me to|go to) (.+)")
         private val WELCOME = Regex("^(?:this is|my name is|say hello to) (\\p{L}+)")
