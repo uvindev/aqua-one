@@ -743,7 +743,7 @@ class MainActivity : Activity() {
         }
         when {
             t == "save this as home" -> {
-                val l = lastLoc
+                val l = lastLoc?.takeIf { it.provider == LocationManager.GPS_PROVIDER } // a network fix can be far off
                 if (l == null) speak("I don't have a GPS fix yet.")
                 else { prefs.edit().putString("home", "${l.latitude},${l.longitude}").apply(); speak("Home saved.") }
             }
@@ -1119,7 +1119,7 @@ class MainActivity : Activity() {
     }
 
     private fun markHazard() {
-        val l = lastLoc ?: run { speak("I don't have a GPS fix yet."); return }
+        val l = lastLoc?.takeIf { it.provider == LocationManager.GPS_PROVIDER } ?: run { speak("I don't have a GPS fix yet."); return }
         Logbook.markHazard(this, l.latitude, l.longitude)
         warnedHazards.add(Logbook.hazardNear(this, l.latitude, l.longitude, 1f)) // no warning for the spot just marked
         speak("Hazard marked. I'll warn you here next time.")
