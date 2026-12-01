@@ -200,7 +200,11 @@ class MainActivity : Activity() {
         moreItem(R.id.moreTrips) { info("Trips", tripsText()) }
         moreItem(R.id.moreFuel) { info("Fuel", Logbook.fuelLine(this)?.let { "$it\n\nLog a fill in Telegram › Fuel & Costs: /fuel 5000 16.4" }
             ?: "No fills logged yet.\n\nAfter filling up, send /fuel 5000 in Telegram › Fuel & Costs. Add the litres for km/l: /fuel 5000 16.4") }
-        moreItem(R.id.moreReminders) { info("Reminders", Logbook.remind(this, "") + "\n\nAdd one in Telegram › Service & Reminders: /remind oil 5000km") }
+        moreItem(R.id.moreReminders) {
+            val list = Logbook.remind(this, "")
+            info("Reminders", if (list.startsWith("No reminders")) "No reminders yet.\n\nAdd one in Telegram › Service & Reminders: /remind oil 5000km"
+                else "$list\n\nAdd one in Telegram › Service & Reminders: /remind oil 5000km")
+        }
         moreItem(R.id.moreParked) { parkedCar() }
         moreItem(R.id.moreWeather) { info("Weather", weatherText()) }
         moreItem(R.id.moreTelegram) { info("Telegram", telegramText()) }
