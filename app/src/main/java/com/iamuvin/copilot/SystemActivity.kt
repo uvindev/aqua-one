@@ -441,6 +441,7 @@ class SystemActivity : Activity() {
             "Last fix: gps ${fixAge(lm, LocationManager.GPS_PROVIDER)}, network ${fixAge(lm, LocationManager.NETWORK_PROVIDER)}",
             "Speech services: $recognisers",
             "voice_recognition_service: ${Settings.Secure.getString(contentResolver, "voice_recognition_service") ?: "(not set)"}",
+            "Voice: ${MainActivity.voiceState}",
             "Microphone ${if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) "granted" else "missing"}",
             "Headlights ${MainActivity.LIGHTS_KEY}: ${lights ?: "(missing)"}${when (lights) { "1" -> " (on)"; "0" -> " (off)"; else -> "" }}",
             "Notification access ${if (notifyGranted()) "granted" else "missing"}",

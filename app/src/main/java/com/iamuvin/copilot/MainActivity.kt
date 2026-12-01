@@ -180,26 +180,7 @@ class MainActivity : Activity() {
         mapHome = findViewById(R.id.mapHome)
         mapHome.setOnClickListener { prefs.getString("home", null)?.let { navigate(it) } }
 
-        tts = TextToSpeech(this, { status ->
-            if (status == TextToSpeech.SUCCESS) {
-                tts.language = Locale.UK
-                applyVoice(tts, this)
-                tts.setAudioAttributes(speechAttrs)
-                ttsReady = true
-                pendingSpeech?.let { pendingSpeech = null; speak(it, id = pendingId) }
-            } else Log.w(TAG, "TTS init failed: $status")
-        }, GOOGLE_TTS) // Google's engine carries the female en-GB voices; falls back to the default engine
-        tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-            override fun onStart(id: String?) = runOnUiThread { setDot(Dot.SPEAKING) }
-            override fun onDone(id: String?) = runOnUiThread {
-                doneSpeaking()
-                if (id == ASK && !listening) listen(destination = true) // "Where would you like to go?"
-            }
-            override fun onStop(id: String?, interrupted: Boolean) = runOnUiThread { doneSpeaking() } // tts.stop() lands here, not onDone
-            override fun onError(id: String?, code: Int) = runOnUiThread { doneSpeaking() }
-            @Deprecated("Required by the abstract class")
-            override fun onError(id: String?) = runOnUiThread { doneSpeaking() }
-        })
+        initTts(1)
 
         clock.setOnLongClickListener { openSystem(); true }
         turn.setOnClickListener { pendingDest?.let { navigate(it); pendingDest = null; showTurn() } }
@@ -287,6 +268,40 @@ class MainActivity : Activity() {
 
     override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
         startGps()
+    }
+
+    /**
+     * Starts TTS. At boot the engine can still be starting, so a failed init retries every 3 s (10 tries); before,
+     * the welcome briefing then waited forever. en-GB falls back to en-US, then the player's language, when its data is missing.
+     */
+    private fun initTts(attempt: Int) {
+        voiceState = "starting (try $attempt)"
+        tts = TextToSpeech(this, { status ->
+            if (status == TextToSpeech.SUCCESS) {
+                val lang = listOf(Locale.UK, Locale.US, Locale.getDefault()).firstOrNull { tts.setLanguage(it) >= TextToSpeech.LANG_AVAILABLE }
+                applyVoice(tts, this)
+                tts.setAudioAttributes(speechAttrs)
+                ttsReady = true
+                voiceState = "ready, ${tts.defaultEngine}, ${lang?.toLanguageTag() ?: "no language data"}"
+                pendingSpeech?.let { pendingSpeech = null; speak(it, id = pendingId) }
+            } else {
+                Log.w(TAG, "TTS init failed: $status (try $attempt)")
+                voiceState = "failed to start ($status), try $attempt of 10"
+                tts.shutdown()
+                if (attempt < 10 && !isDestroyed) ui.postDelayed({ initTts(attempt + 1) }, 3000)
+            }
+        }, GOOGLE_TTS) // Google's engine carries the female en-GB voices; falls back to the default engine
+        tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(id: String?) = runOnUiThread { setDot(Dot.SPEAKING) }
+            override fun onDone(id: String?) = runOnUiThread {
+                doneSpeaking()
+                if (id == ASK && !listening) listen(destination = true) // "Where would you like to go?"
+            }
+            override fun onStop(id: String?, interrupted: Boolean) = runOnUiThread { doneSpeaking() } // tts.stop() lands here, not onDone
+            override fun onError(id: String?, code: Int) = runOnUiThread { voiceState = "speak error $code"; Log.w(TAG, "TTS error $code"); doneSpeaking() }
+            @Deprecated("Required by the abstract class")
+            override fun onError(id: String?) = runOnUiThread { doneSpeaking() }
+        })
     }
 
     // ---- Start-up sequence ------------------------------------------------------------------
@@ -621,7 +636,9 @@ class MainActivity : Activity() {
         if (!ttsReady) { pendingSpeech = text; pendingId = id; return }
         focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
             .setAudioAttributes(speechAttrs).build().also { audio.requestAudioFocus(it) }
-        tts.speak(spoken(text), TextToSpeech.QUEUE_FLUSH, null, id)
+        if (tts.speak(spoken(text), TextToSpeech.QUEUE_FLUSH, null, id) != TextToSpeech.SUCCESS) {
+            voiceState = "speak refused"; Log.w(TAG, "TTS speak refused"); doneSpeaking()
+        }
     }
 
     /** Caption text → what the voice says: the brand as words, the plate letter by letter. */
@@ -1317,6 +1334,8 @@ class MainActivity : Activity() {
         private val COMPASS = arrayOf("N", "NE", "E", "SE", "S", "SW", "W", "NW")
         private val PHONE_LINK = listOf("zlink", "carbit", "phone link", "phonelink", "tlink", "autokit", "carplay")
 
+        /** The co-pilot voice as System › Diagnostics shows it: starting, ready (engine, language) or the last error. */
+        @Volatile var voiceState = "not started"
         /** Current GPS speed, shared with System for the no-keyboard-while-moving rule. */
         @Volatile var kmh = 0f
         /** Aqua One's own screens (cockpit, System, Apps) currently started; the pill stays hidden over them. */
