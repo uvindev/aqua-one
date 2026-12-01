@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aqua One</title>
+<meta name="description" content="Download Aqua One for the car player.">
+<style>
+@font-face { font-family: "Instrument Serif"; src: url(fonts/instrument_serif.ttf); font-display: swap; }
+@font-face { font-family: "Schibsted Grotesk"; src: url(fonts/schibsted_400.ttf); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Schibsted Grotesk"; src: url(fonts/schibsted_500.ttf); font-weight: 500; font-display: swap; }
+:root { --bg:#0B0C0E; --surface:#16181C; --hair:#2A2D33; --text:#F3F1EC; --text2:#A3A6AD; --text3:#6B6F77; --champagne:#CBB089; --signal:#F7931A; }
+* { box-sizing: border-box; }
+body { margin:0; min-height:100vh; background:linear-gradient(#121417,#08090B); color:var(--text); font:400 18px/1.5 "Schibsted Grotesk", system-ui, sans-serif; display:grid; place-items:center; }
+main { width:min(960px, 92vw); padding:40px 0; display:grid; gap:28px; }
+.label { font-weight:500; font-size:13px; letter-spacing:.18em; text-transform:uppercase; color:var(--text3); }
+h1 { font:400 clamp(44px, 7vw, 72px)/1 "Instrument Serif", serif; margin:6px 0 0; }
+img { width:100%; height:auto; display:block; -webkit-mask-image:radial-gradient(ellipse 60% 55% at 50% 50%, #000 60%, transparent 100%); mask-image:radial-gradient(ellipse 60% 55% at 50% 50%, #000 60%, transparent 100%); }
+.cta { display:flex; flex-wrap:wrap; gap:16px; align-items:center; }
+a.button { display:inline-flex; align-items:center; gap:12px; min-height:64px; padding:0 32px; border-radius:32px; background:var(--champagne); color:#0B0C0E; font-weight:500; font-size:20px; text-decoration:none; }
+a.button::before { content:""; width:10px; height:10px; border-radius:50%; background:var(--signal); }
+a.button:focus-visible { outline:2px solid var(--text); outline-offset:3px; }
+.meta { color:var(--text2); font-variant-numeric:tabular-nums; }
+ol { margin:0; padding:20px 24px 20px 44px; background:var(--surface); border:1px solid var(--hair); border-radius:20px; color:var(--text2); }
+ol li { margin:6px 0; } ol b { color:var(--text); font-weight:500; }
+footer { color:var(--text3); font-size:14px; } footer a { color:var(--text2); }
+</style>
+</head>
+<body>
+<main>
+  <div>
+    <div class="label">Co-pilot for the Toyota Aqua</div>
+    <h1>Aqua One</h1>
+  </div>
+  <img src="car.webp" alt="White Toyota Aqua in a dark studio" width="1100" height="619">
+  <div class="cta">
+    <a class="button" href="https://github.com/uvindev/aqua-one/releases/latest/download/aqua-one.apk">Download for the player</a>
+    <span class="meta" id="ver">Android 8 or newer · 0.4 MB</span>
+  </div>
+  <ol>
+    <li>Tap <b>Download for the player</b>, then open the file.</li>
+    <li>Allow <b>Install unknown apps</b> for this browser once, then tap <b>Install</b>.</li>
+    <li>Press Home, choose <b>Aqua One</b>, tap <b>Always</b>.</li>
+    <li>Later updates: long-press the clock, then <b>Check for update</b>.</li>
+  </ol>
+  <footer>Designed and built by IAMUVIN · <a href="https://iamuvin.com">iamuvin.com</a> · <a href="https://github.com/uvindev/aqua-one">Source</a></footer>
+</main>
+<script>
+console.log(String.raw`
+  ___    _    __  __ _   _ __     _____ _   _
+ |_ _|  / \  |  \/  | | | |\ \   / /_ _| \ | |
+  | |  / _ \ | |\/| | | | | \ \ / / | ||  \| |
+  | | / ___ \| |  | | |_| |  \ V /  | || |\  |
+ |___/_/   \_\_|  |_|\___/    \_/  |___|_| \_|
+ Aqua One · Designed and built by IAMUVIN · iamuvin.com`);
+</script>
+</body>
+</html>
