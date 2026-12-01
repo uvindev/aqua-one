@@ -61,6 +61,10 @@ const str = (x, max = 80) => typeof x === 'string' && x.trim() ? Array.from(x.tr
 const upTo = (x, max) => { x = num(x); return x !== null && x <= max ? Math.max(0, x) : null; };
 const POINTS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
 const point = h => POINTS[Math.round(h / 45) % 8];
+const ago = sec => { const m = Math.max(0, Math.round(sec / 60)); return m < 120 ? m + ' min' : m < 2880 ? Math.round(m / 60) + ' h' : Math.round(m / 1440) + ' days'; };
+const nowS = () => Date.now() / 1000;
+// A unix time from the car: positive and no more than 2 min ahead of this phone (clock skew), else null.
+const when = x => { x = num(x); return x !== null && x > 0 && x < nowS() + 120 ? x : null; };
 // q: at most 200 UTF-16 units, the same unit as the car's take(200), never ending on a lone high surrogate.
 const clean = s => String(s).replace(/[\u0000-\u001F\u007F-\u009F]/g, '').trim().slice(0, 200).replace(/[\uD800-\uDBFF]$/, '').trim();
 
@@ -81,10 +85,36 @@ run('8.0', t => {
 });
 
 // Outbound links: Telegram's openLink when available (6.1+, user gesture), a normal new tab otherwise.
+// t.me links go through openTelegramLink so they open inside Telegram.
 document.addEventListener('click', e => {
   const a = e.target.closest && e.target.closest('a[target=_blank]');
-  if (a && has('6.1') && typeof tg.openLink === 'function') { e.preventDefault(); run('6.1', t => t.openLink(a.href)); }
+  if (!a || !has('6.1')) return;
+  e.preventDefault();
+  run('6.1', t => a.href.startsWith('https://t.me/') ? t.openTelegramLink(a.href) : t.openLink(a.href));
 });
+
+// Toast: one line of feedback above the tab bar, wherever the user is.
+let toastT = 0;
+function toast(text) {
+  const el = $('toast');
+  put(el, text); el.hidden = false;
+  clearTimeout(toastT); toastT = setTimeout(() => { el.hidden = true; }, 4000);
+}
+
+// ---------- Views ----------
+let view = 'car';
+const views = { find: [findStart, findStop] }; // enter/leave hooks
+function show(v) {
+  if (v === view || !$('v-' + v)) return;
+  const prev = views[view]; if (prev) prev[1]();
+  if (window.closeForm) window.closeForm();
+  $('v-' + view).hidden = true; $('v-' + v).hidden = false; view = v;
+  for (const b of $('tabs').children) b.toggleAttribute('aria-current', b.dataset.v === v);
+  scrollTo(0, 0);
+  run('6.1', t => t.HapticFeedback.selectionChanged());
+  const next = views[v]; if (next) next[0]();
+}
+$('tabs').addEventListener('click', e => { const b = e.target.closest('button'); if (b) show(b.dataset.v); });
 
 // ---------- 1 Hero: car stage (port of CarStage.kt) ----------
 // Frames that exist in car/. car_270 has not been generated yet; add it here when it ships.
@@ -211,8 +241,8 @@ function render(s) {
   if (plate) { put($('plate'), plate); $('plate').hidden = false; }
 
   // t must be a real time no more than 2 min ahead of this phone (car clock skew); otherwise no as-of line.
-  const t0 = num(s.t), tt = t0 !== null && t0 > 0 && t0 < Date.now() / 1000 + 120 ? t0 : null;
-  const age = tt === null ? 0 : Date.now() / 1000 - tt, stale = age > 600;
+  const tt = when(s.t);
+  const age = tt === null ? 0 : nowS() - tt, stale = age > 600;
   const k0 = upTo(s.k, 400), k = k0 === null ? null : Math.round(k0);
   const h = num(s.h), hd = h !== null && h >= 0 && h < 360 ? h : null, deg = hd === null ? 0 : Math.round(hd) % 360;
   const driving = s.s === 'driving', parked = s.s === 'parked';
@@ -228,11 +258,10 @@ function render(s) {
   if (tt !== null) items.push(li(`as of ${new Date(tt * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`));
   strip.append(...items);
   if (stale) {
-    const m = Math.round(age / 60);
-    put($('stale'), `This snapshot is ${m < 120 ? m + ' min' : m < 2880 ? Math.round(m / 60) + ' h' : Math.round(m / 1440) + ' days'} old. Send /app in the chat for a fresh one.`);
+    put($('stale'), `This snapshot is ${ago(age)} old. Send /app in the chat for a fresh one.`);
     $('stale').hidden = false;
   }
-  $('live').hidden = !items.length && !stale;
+  $('live').hidden = !items.length;
 
   // 3 Instruments: 270° arc from SpeedGauge.kt (start 135°, max 140, ticks every 20, champagne fill)
   const speed = k !== null ? k : parked ? 0 : null;
@@ -256,9 +285,14 @@ function render(s) {
       put($('coords'), `${Math.abs(la).toFixed(5)}° ${la < 0 ? 'S' : 'N'}\n${Math.abs(lo).toFixed(5)}° ${lo < 0 ? 'W' : 'E'}`);
       $('maps').href = `https://maps.google.com/?q=${la.toFixed(5)},${lo.toFixed(5)}`;
       $('maps').hidden = false;
+      car = [la, lo];
+      $('to-find').hidden = false;
     } else $('coords').textContent = 'No position yet';
     $('place').hidden = false;
   }
+
+  const pt = s.s === 'parked' ? when(s.pt) : null;
+  put($('f-parked'), pt !== null ? `Parked ${ago(nowS() - pt)} ago` : parked ? 'Parked' : driving ? 'On the move, last seen here' : '');
 
   // 5 Route
   const d = str(s.d), nav = str(s.nav);
@@ -306,23 +340,15 @@ function send(a, q) {
     // Only known bots: a forged snapshot must not redirect typed text to someone else's bot. Add a car's bot here (M5).
     const BOTS = ['AquaOneHQ_bot'];
     const bot = snap && BOTS.includes(snap.b) ? snap.b : BOTS[0];
-    if (!x || !bot) {
-      $('hint').textContent = 'Open Aqua One from the card in the Launcher topic to send actions.';
-      $('hint').hidden = false;
-      return;
-    }
+    if (!x || !bot) return toast('Open Aqua One from the card in the Launcher topic to send actions.');
     const p = q ? `${a}_${x}_${b64url(q)}` : `${a}_${x}`;
-    if (p.length > 64) {
-      $('hint').textContent = 'Too long to send from the group. Keep it under about 35 letters, or use Open Aqua One in your private chat with the bot.';
-      $('hint').hidden = false;
-      return;
-    }
+    if (p.length > 64) return toast('Too long to send from the group: Telegram allows 64 characters. Shorten it, or open Aqua One from your private chat with the bot.');
     run('6.1', t => t.openTelegramLink(`https://t.me/${bot}?start=${p}`));
-    return;
+    return toast('Opening your chat with the car to send it.');
   }
   run('', t => t.sendData(JSON.stringify(q ? { a, q } : { a })));
   // sendData closes the app. Still open later means this client ignored it, so say where actions work.
-  setTimeout(() => { $('hint').hidden = false; }, 1500);
+  setTimeout(() => toast('Actions work from the Open Aqua One button under the chat.'), 1500);
 }
 
 function actions() {
@@ -332,6 +358,7 @@ function actions() {
     text: 'Send to car', color: '#CBB089', text_color: '#0B0C0E', is_active: true, is_visible: !!clean(input.value),
   }));
   const submit = () => { const q = clean(input.value); if (mode && q) send(mode, q); };
+  window.closeForm = () => { if (mode) close(); };
   function close() {
     mode = ''; form.hidden = true; list.hidden = false;
     run('', t => { t.MainButton.offClick(submit); t.MainButton.hide(); }); // offClick is documented from 6.1, but the script has it in 6.0 too
@@ -359,6 +386,117 @@ function actions() {
   form.addEventListener('submit', e => { e.preventDefault(); submit(); });
   $('actions').hidden = false;
 }
+
+// ---------- Find my car ----------
+// Phone position: Telegram LocationManager (8.0), else the browser's geolocation. cb(fix | null, why).
+// LocationManager.getLocation hands back null when access is denied (telegram-web-app.js, location_requested).
+let car = null; // [lat, lng] of the car from the snapshot
+function locate(cb) {
+  const LM = has('8.0') && tg.LocationManager;
+  if (LM) {
+    try {
+      LM.init(() => {
+        if (!LM.isLocationAvailable) return cb(null, 'Location is not available on this phone.');
+        LM.getLocation(d => d ? cb({ lat: d.latitude, lng: d.longitude, acc: d.horizontal_accuracy, course: d.course, speed: d.speed })
+          : cb(null, LM.isAccessRequested && !LM.isAccessGranted ? 'denied' : 'No fix yet.'));
+      });
+    } catch { cb(null, 'Location is not available here.'); }
+    return;
+  }
+  if (!navigator.geolocation) return cb(null, 'Location is not available here.');
+  navigator.geolocation.getCurrentPosition(p => cb({ lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy, course: p.coords.heading, speed: p.coords.speed }),
+    () => cb(null, 'denied'), { enableHighAccuracy: true, maximumAge: 2000, timeout: 10000 });
+}
+
+const R = Math.PI / 180;
+function haversine(a, b) {
+  const dLa = (b[0] - a[0]) * R, dLo = (b[1] - a[1]) * R;
+  const h = Math.sin(dLa / 2) ** 2 + Math.cos(a[0] * R) * Math.cos(b[0] * R) * Math.sin(dLo / 2) ** 2;
+  return 2 * 6371000 * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+function bearing(a, b) {
+  const y = Math.sin((b[1] - a[1]) * R) * Math.cos(b[0] * R);
+  const x = Math.cos(a[0] * R) * Math.sin(b[0] * R) - Math.sin(a[0] * R) * Math.cos(b[0] * R) * Math.cos((b[1] - a[1]) * R);
+  return (Math.atan2(y, x) / R + 360) % 360;
+}
+
+const fx = { on: false, timer: 0, me: null, head: null, why: '', rot: 0, ring: 0, near: false };
+// Turn by the shortest way: 359° -> 1° is +2°, not -358°.
+const turn = (from, to) => from + ((to - from) % 360 + 540) % 360 - 180;
+
+function poll() {
+  locate((me, why) => {
+    if (!fx.on) return;
+    if (me && Number.isFinite(me.lat) && Number.isFinite(me.lng)) { fx.me = me; fx.why = ''; } else fx.why = why;
+    fdraw();
+    if (fx.why !== 'denied') fx.timer = setTimeout(poll, 2000); // the next poll only after this one answered
+  });
+}
+// Compass: DeviceOrientation with need_absolute. alpha is radians; heading = 360 - alpha (the W3C convention).
+// [UNVERIFIED] on a real iPhone and Android: the sign and the absolute flag.
+function onOri() {
+  const D = tg.DeviceOrientation, a = num(D.alpha);
+  fx.head = D.absolute && a !== null ? ((360 - a / R) % 360 + 360) % 360 : null;
+  fdraw();
+}
+function findStart() {
+  if (fx.on) return;
+  fdraw();
+  if (!car) return; // nothing to point at
+  fx.on = true; fx.near = false;
+  run('7.7', t => t.disableVerticalSwipes()); // a swipe down while turning round would close the app
+  run('8.0', t => { t.onEvent('deviceOrientationChanged', onOri); t.DeviceOrientation.start({ refresh_rate: 100, need_absolute: true }); });
+  poll();
+}
+function findStop() {
+  if (!fx.on) return;
+  fx.on = false; clearTimeout(fx.timer);
+  run('8.0', t => { t.offEvent('deviceOrientationChanged', onOri); t.DeviceOrientation.stop(); });
+  run('7.7', t => t.enableVerticalSwipes());
+}
+// Pause the sensors whenever the app is not on screen.
+run('8.0', t => { t.onEvent('deactivated', findStop); t.onEvent('activated', () => { if (view === 'find') findStart(); }); });
+document.addEventListener('visibilitychange', () => document.hidden ? findStop() : view === 'find' && findStart());
+
+function fdraw() {
+  const note = $('f-note'), arrow = $('f-arrow'), me = fx.me;
+  $('f-retry').hidden = fx.why !== 'denied';
+  if (!car) { put($('f-dist'), '—'); $('f-unit').textContent = ''; return put(note, 'This snapshot has no position for the car.'); }
+  $('f-walk').href = `https://www.google.com/maps/dir/?api=1&destination=${car[0].toFixed(5)},${car[1].toFixed(5)}&travelmode=walking`;
+  $('f-walk').hidden = false;
+  if (!me) {
+    arrow.classList.add('dim');
+    return put(note, fx.why === 'denied' ? 'Location access is off for Telegram. Allow it, then try again.' : fx.why || 'Finding you…');
+  }
+  const d = haversine([me.lat, me.lng], car), b = bearing([me.lat, me.lng], car), acc = num(me.acc);
+  put($('f-dist'), d < 1000 ? Math.round(d) : (d / 1000).toFixed(d < 10000 ? 1 : 0));
+  $('f-unit').textContent = d < 1000 ? 'm' : 'km';
+  // Compass first; then the direction of travel while walking (GPS course needs movement); else north-up.
+  const course = num(me.course), moving = num(me.speed) !== null && me.speed > 0.7;
+  const head = fx.head !== null ? fx.head : course !== null && moving ? course : null;
+  const close = acc !== null && d <= acc;
+  arrow.classList.toggle('dim', close);
+  fx.rot = turn(fx.rot, head === null ? b : b - head);
+  fx.ring = turn(fx.ring, head === null ? 0 : -head);
+  arrow.style.transform = `rotate(${fx.rot.toFixed(1)}deg)`;
+  $('f-ring').style.transform = `rotate(${fx.ring.toFixed(1)}deg)`;
+  put(note, close ? `You're within about ${Math.round(acc)} m. Look around.`
+    : head === null ? `${point(b)} · ${Math.round(b)}° from you. Hold the top of the phone north, or start walking.`
+    : fx.head === null ? 'Arrow follows your walking direction.' : 'Arrow points at the car.');
+  if (d < 20 && !fx.near) { fx.near = true; run('6.1', t => t.HapticFeedback.impactOccurred('light')); }
+}
+function ring() {
+  let s = '';
+  for (let a = 0; a < 360; a += 6) s += `M${P(120, 120, 116, a - 90)} L${P(120, 120, a % 30 ? 110 : 104, a - 90)} `;
+  return `<circle cx="120" cy="120" r="88" fill="none" stroke="#2A2D33"/><path d="${s}" stroke="#6B6F77" stroke-width="1.2"/>`
+    + `<text x="120" y="38" text-anchor="middle" fill="#CBB089" font-size="13" font-weight="500" font-family="Schibsted Grotesk, sans-serif">N</text>`;
+}
+$('f-ring').innerHTML = ring();
+$('to-find').addEventListener('click', () => show('find'));
+$('f-retry').addEventListener('click', () => {
+  try { const LM = tg.LocationManager; if (LM.isAccessRequested && !LM.isAccessGranted) return LM.openSettings(); } catch { /* browser */ }
+  fx.why = ''; fdraw(); poll();
+});
 
 const snap = snapshot();
 if (snap) render(snap);

@@ -3,15 +3,20 @@
 @font-face { font-family: "Schibsted Grotesk"; src: url(fonts/schibsted-500.woff2) format("woff2"); font-weight: 500; font-display: swap; }
 @font-face { font-family: "Schibsted Grotesk"; src: url(fonts/schibsted-600.woff2) format("woff2"); font-weight: 600; font-display: swap; }
 
-/* Graphite & Champagne, forced dark: Telegram theme params are ignored on purpose. */
+/* Graphite & Champagne, forced dark: Telegram theme params are ignored on purpose.
+   Glass panels on this page are Uvin's 2026-12-01 exception to DESIGN.md's no-glassmorphism rule. */
 :root {
   --bg: #0B0C0E; --surface: #16181C; --surface2: #1D2025; --hair: #2A2D33;
   --text: #F3F1EC; --text2: #A3A6AD;
-  /* DESIGN.md text3 is #6B6F77 (3.9:1 on bg, 3.5:1 on surface): kept for non-text marks only.
-     Tertiary text uses #80848C (5.2:1 on bg, 4.7:1 on surface) to meet WCAG AA. Open decision for Uvin:
-     DESIGN.md token vs the AA rule; to follow DESIGN.md exactly, set --text3 to #6B6F77. */
+  /* DESIGN.md text3 is #6B6F77 (3.9:1 on bg): kept for non-text marks only. Tertiary text uses #80848C
+     (5.2:1 on bg, 4.7:1 on surface) to meet WCAG AA. */
   --text3: #80848C; --mark: #6B6F77;
-  --champagne: #CBB089; --signal: #F7931A;
+  --champagne: #CBB089; --signal: #F7931A; --alert: #E5484D;
+  /* Glass: the tint is dark enough that text3 stays above 4.5:1 over the brightest part of the backdrop. */
+  --glass: rgba(22, 24, 28, .62); --glass2: rgba(34, 37, 43, .58);
+  --rim: inset 0 1px 0 rgba(255, 255, 255, .10), inset 0 0 0 1px rgba(255, 255, 255, .06);
+  --lift: 0 18px 40px -18px rgba(0, 0, 0, .7);
+  --blur: blur(24px) saturate(160%);
   /* Safe area: Telegram's own CSS vars (Bot API 8.0); app.js overrides --st/--sb/--sl/--sr on the 8.0 events. */
   --st: calc(var(--tg-safe-area-inset-top, 0px) + var(--tg-content-safe-area-inset-top, 0px));
   --sb: calc(var(--tg-safe-area-inset-bottom, 0px) + var(--tg-content-safe-area-inset-bottom, 0px));
@@ -23,26 +28,50 @@
 * { box-sizing: border-box; }
 body {
   margin: 0; min-height: 100vh; color: var(--text);
-  background: linear-gradient(#121417, #08090B), var(--bg);
   font: 400 16px/1.45 "Schibsted Grotesk", system-ui, sans-serif;
   -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent;
 }
+/* Backdrop for the glass: graphite field, a warm light falling from the top, the car itself, soft and far. */
+.backdrop {
+  position: fixed; inset: 0; z-index: -1; overflow: hidden;
+  background: radial-gradient(120% 60% at 50% -8%, rgba(203, 176, 137, .20), rgba(203, 176, 137, .05) 45%, transparent 70%), linear-gradient(#121417, #08090B);
+}
+.backdrop img { position: absolute; left: -30%; top: 34%; width: 160%; opacity: .32; filter: blur(28px) saturate(120%); }
 main {
   width: min(560px, 100%); margin: 0 auto; display: grid; gap: 16px;
-  padding: calc(var(--st) + 16px) calc(var(--sr) + 16px) calc(var(--sb) + 24px) calc(var(--sl) + 16px);
+  padding: calc(var(--st) + 16px) calc(var(--sr) + 16px) calc(var(--sb) + 96px) calc(var(--sl) + 16px);
 }
+.view { display: grid; gap: 16px; align-content: start; }
 [hidden] { display: none !important; }
 /* Tabular figures: app.js wraps every digit run in .n and leaves . : outside, since this font's tnum widens them too. */
 .n { font-variant-numeric: tabular-nums; }
-p, h1, h2, dl, dd { margin: 0; }
+p, h1, h2, dl, dd, ul { margin: 0; }
 .label { font-weight: 500; font-size: 12px; letter-spacing: .18em; text-transform: uppercase; color: var(--text3); }
 .sub { color: var(--text3); font-size: 14px; }
 .sub b { color: var(--text2); font-weight: 500; }
+.center { text-align: center; }
+.serif { font: 400 32px/1.05 "Instrument Serif", serif; letter-spacing: -.01em; }
+
+/* Glass surfaces */
+.card, .tabs, .strip li, .banner, .toast, .hint, .button, .actions button, .field input, .chip {
+  background: var(--glass); box-shadow: var(--rim);
+  -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur);
+}
+.card { border-radius: 24px; padding: 18px; display: grid; gap: 12px; box-shadow: var(--rim), var(--lift); }
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .card, .tabs, .strip li, .banner, .toast, .hint, .button, .actions button, .field input, .chip { background: var(--surface); }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .card, .tabs, .strip li, .banner, .toast, .hint, .button, .actions button, .field input, .chip {
+    background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none;
+  }
+  .backdrop img { display: none; }
+}
 
 /* 1 Hero */
 .hero { display: grid; gap: 6px; }
 .title { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; } /* a long plate drops below the call sign */
-h1 { font: 400 40px/1.05 "Instrument Serif", serif; overflow-wrap: anywhere; }
+h1 { font: 400 44px/1.02 "Instrument Serif", serif; letter-spacing: -.015em; overflow-wrap: anywhere; }
 .plate { flex: none; background: #fff; color: #000; font-weight: 600; font-size: 15px; letter-spacing: .06em; padding: 6px 12px; border-radius: 8px; max-width: 100%; overflow-wrap: anywhere; }
 .stage { margin: 4px -16px 0; touch-action: pan-y; user-select: none; -webkit-user-select: none; cursor: grab; outline: none; }
 .stage:focus-visible .frame { outline: 1px solid var(--champagne); outline-offset: -1px; }
@@ -60,46 +89,48 @@ h1 { font: 400 40px/1.05 "Instrument Serif", serif; overflow-wrap: anywhere; }
 .dots i { width: 5px; height: 5px; border-radius: 50%; background: var(--hair); }
 .dots i.on { width: 7px; height: 7px; background: var(--champagne); }
 
-.empty { color: var(--text2); font-size: 18px; text-align: center; padding: 8px 12px 16px; }
+.empty { text-align: center; padding: 24px 20px; }
 
 /* 2 Live strip */
 .live { display: grid; gap: 8px; }
-.strip { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
-.strip li { display: inline-flex; align-items: center; gap: 8px; min-height: 34px; padding: 0 12px; border: 1px solid var(--hair); border-radius: 17px; color: var(--text2); font-size: 14px; }
+.strip { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.strip li { display: inline-flex; align-items: center; gap: 8px; min-height: 34px; padding: 0 12px; border-radius: 17px; color: var(--text2); font-size: 14px; }
 .strip li.state { color: var(--text); font-weight: 500; }
 .strip .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--champagne); }
 .strip .dot.live { background: var(--signal); }
 .strip .dot.off { background: var(--mark); }
-.stale { color: var(--text3); font-size: 14px; }
-
-/* Cards */
-.card { background: var(--surface); border: 1px solid var(--hair); border-radius: 20px; padding: 16px; display: grid; gap: 12px; }
+.banner { color: var(--text2); font-size: 14px; border-radius: 16px; padding: 12px 14px; }
+.banner.alert { color: var(--text); box-shadow: var(--rim), inset 3px 0 0 var(--signal); }
 
 /* 3 Instruments */
 .inst-body { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); align-items: center; gap: 12px; }
 .gauge { position: relative; }
 .gauge svg { display: block; width: 100%; height: auto; }
 .readout { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; padding-top: 6%; }
-.speed { font-weight: 500; font-size: 48px; line-height: 1; }
+.speed { font-weight: 500; font-size: 56px; line-height: 1; letter-spacing: -.045em; }
+.speed.over { color: var(--signal); }
 .unit { font-weight: 500; font-size: 12px; letter-spacing: .18em; text-transform: uppercase; color: var(--text3); margin-top: 6px; }
 .stats { display: grid; gap: 14px; }
 .stats dt { font-weight: 500; font-size: 12px; letter-spacing: .18em; text-transform: uppercase; color: var(--text3); }
-.stats dd { font-weight: 500; font-size: 26px; line-height: 1.2; }
-.stats small { font-size: 15px; color: var(--text2); font-weight: 400; }
+.stats dd { font-weight: 500; font-size: 26px; line-height: 1.2; letter-spacing: -.02em; }
+.stats small { font-size: 15px; color: var(--text2); font-weight: 400; letter-spacing: 0; }
 
 /* 4 Place */
 .place-body { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 16px; align-items: center; }
 .rose { width: 120px; height: 120px; display: block; }
-.heading { font-weight: 500; font-size: 22px; }
+.heading { font-weight: 500; font-size: 22px; letter-spacing: -.01em; }
 .coords { color: var(--text2); font-size: 15px; margin-top: 4px; white-space: pre-line; }
+.row { display: flex; gap: 10px; }
+.row > * { flex: 1; }
 .button, .actions button {
   display: flex; align-items: center; justify-content: center; min-height: 48px; padding: 0 16px;
-  border-radius: 24px; border: 1px solid var(--hair); background: var(--surface2); color: var(--text);
+  border: 0; border-radius: 24px; background-color: var(--glass2); color: var(--text);
   font: 500 16px/1.2 "Schibsted Grotesk", system-ui, sans-serif; text-decoration: none; cursor: pointer;
-  transition: border-color .15s, background-color .15s;
+  transition: background-color .15s, transform .15s;
 }
-.button:active, .actions button:active { background: var(--hair); }
-.button:focus-visible, .actions button:focus-visible, footer a:focus-visible { outline: 2px solid var(--champagne); outline-offset: 2px; }
+.button.primary, .actions button[data-a="go"] { background: var(--champagne); color: var(--bg); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .35); }
+.button:active, .actions button:active { transform: scale(.98); }
+.button:focus-visible, .actions button:focus-visible, footer a:focus-visible, .tabs button:focus-visible { outline: 2px solid var(--champagne); outline-offset: 2px; }
 
 /* 5 Route */
 .route .big { font-size: 18px; font-weight: 500; overflow-wrap: anywhere; }
@@ -108,21 +139,49 @@ h1 { font: 400 40px/1.05 "Instrument Serif", serif; overflow-wrap: anywhere; }
 /* 6 Actions */
 .actions { display: grid; gap: 12px; }
 .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-.actions button { min-height: 56px; border-radius: 18px; }
+.actions button { min-height: 56px; border-radius: 20px; }
 .actions button.wide { grid-column: 1 / -1; }
-.actions button[data-a="go"] { background: var(--champagne); border-color: var(--champagne); color: var(--bg); }
 .field { display: grid; gap: 8px; }
 .field label { font: 400 28px/1.1 "Instrument Serif", serif; }
 .field input {
-  min-height: 52px; padding: 0 16px; border-radius: 16px; border: 1px solid var(--hair);
-  background: var(--surface); color: var(--text); font: 400 17px "Schibsted Grotesk", system-ui, sans-serif;
+  min-height: 52px; padding: 0 16px; border-radius: 16px; border: 1px solid transparent; width: 100%;
+  color: var(--text); font: 400 17px "Schibsted Grotesk", system-ui, sans-serif;
 }
 .field input:focus { outline: none; border-color: var(--champagne); }
-.hint { color: var(--text2); font-size: 14px; border: 1px dashed var(--hair); border-radius: 16px; padding: 12px 14px; }
+.hint { color: var(--text2); font-size: 14px; border-radius: 16px; padding: 12px 14px; }
+
+/* Find my car */
+.find { justify-items: center; text-align: center; padding-top: 8px; }
+.dial { position: relative; width: min(300px, 80vw); aspect-ratio: 1; margin: 8px 0; }
+.dial svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+#f-ring { transition: transform .25s ease-out; }
+.arrow { transition: transform .25s ease-out, opacity .2s; }
+.arrow.dim { opacity: .25; }
+.dist { display: flex; align-items: baseline; gap: 8px; }
+#f-dist { font-weight: 500; font-size: 72px; line-height: 1; letter-spacing: -.05em; }
+.find .row { width: 100%; }
 
 footer { color: var(--text3); font-size: 13px; text-align: center; padding-top: 8px; }
 footer a { color: var(--text2); display: inline-flex; align-items: center; min-height: 44px; padding: 0 4px; }
 
+/* Tab bar, floating glass */
+.tabs {
+  position: fixed; z-index: 2; left: 50%; transform: translateX(-50%); bottom: calc(var(--sb) + 12px);
+  width: min(528px, calc(100% - 32px)); display: flex; padding: 6px; border-radius: 28px; box-shadow: var(--rim), var(--lift);
+}
+.tabs, .toast { background: rgba(14, 15, 18, .82); } /* floats over content: denser tint keeps it legible */
+.tabs button {
+  flex: 1; min-height: 52px; display: grid; justify-items: center; align-content: center; gap: 2px; border: 0; border-radius: 22px;
+  background: none; color: var(--text3); font: 500 11px/1 "Schibsted Grotesk", system-ui, sans-serif; letter-spacing: .04em; cursor: pointer;
+}
+.tabs svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
+.tabs [aria-current] { color: var(--champagne); background: rgba(203, 176, 137, .10); }
+.toast {
+  position: fixed; z-index: 3; left: 50%; transform: translateX(-50%); bottom: calc(var(--sb) + 88px);
+  width: min(528px, calc(100% - 32px)); margin: 0; padding: 12px 16px; border-radius: 18px; color: var(--text); font-size: 14px;
+  box-shadow: var(--rim), var(--lift);
+}
+
 @media (prefers-reduced-motion: reduce) {
-  * { transition: none !important; }
+  * { transition: none !important; animation: none !important; }
 }

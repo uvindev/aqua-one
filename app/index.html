@@ -15,7 +15,11 @@
 <script type="module" src="app.js"></script>
 </head>
 <body>
+<div class="backdrop" aria-hidden="true"><img src="car/car_000.webp" alt=""></div>
 <main>
+  <p class="banner" id="stale" role="status" hidden></p>
+
+  <div class="view" id="v-car">
   <header class="hero">
     <p class="label" id="model">Toyota Aqua</p>
     <div class="title">
@@ -31,11 +35,13 @@
     <div class="dots" id="dots" aria-hidden="true"></div>
   </header>
 
-  <p class="empty" id="empty">Open me from the Aqua One button in your chat with the bot.</p>
+  <div class="card empty" id="empty">
+    <h2 class="serif">No snapshot yet</h2>
+    <p class="sub">Open me from the Aqua One button in your chat with the bot, or from the card in Aqua One HQ.</p>
+  </div>
 
   <section id="live" class="live" aria-label="Live" hidden>
     <ul class="strip" id="strip"></ul>
-    <p class="stale" id="stale" hidden></p>
   </section>
 
   <section id="inst" class="card inst" aria-labelledby="inst-h" hidden>
@@ -61,7 +67,10 @@
         <p class="coords" id="coords"></p>
       </div>
     </div>
-    <a class="button" id="maps" href="https://maps.google.com/" target="_blank" rel="noopener" hidden>Open in Google Maps</a>
+    <div class="row">
+      <button type="button" class="button primary" id="to-find" hidden>Find my car</button>
+      <a class="button" id="maps" href="https://maps.google.com/" target="_blank" rel="noopener" hidden>Google Maps</a>
+    </div>
   </section>
 
   <section id="route" class="card route" aria-labelledby="route-h" hidden>
@@ -70,7 +79,7 @@
     <div id="turn" hidden><p class="sub">Next turn</p><p class="big" id="turn-t"></p></div>
   </section>
 
-  <section id="actions" class="actions" aria-labelledby="act-h" hidden>
+  <section id="actions" class="actions act" aria-labelledby="act-h" hidden>
     <h2 class="label" id="act-h">Send to the car</h2>
     <div class="grid" id="list">
       <button type="button" data-a="go">Go to…</button>
@@ -88,8 +97,30 @@
   </section>
 
   <p class="hint" id="hint" hidden>Actions: use the Open Aqua One button under the chat</p>
+  </div>
+
+  <section class="view find" id="v-find" aria-labelledby="find-h" hidden>
+    <h2 class="serif" id="find-h">Find my car</h2>
+    <p class="sub" id="f-parked"></p>
+    <div class="dial" aria-hidden="true">
+      <svg viewBox="0 0 240 240" id="f-ring"></svg>
+      <svg viewBox="0 0 240 240" id="f-arrow" class="arrow"><path d="M120 34 L141 120 L120 108 L99 120 Z" fill="#CBB089"/><path d="M120 108 L141 120 L120 206 L99 120 Z" fill="#CBB089" opacity=".18"/></svg>
+    </div>
+    <p class="dist"><span id="f-dist">—</span><span class="unit" id="f-unit"></span></p>
+    <p class="sub center" id="f-note" role="status">Finding you…</p>
+    <div class="row">
+      <a class="button primary" id="f-walk" href="https://maps.google.com/" target="_blank" rel="noopener" hidden>Walk there</a>
+      <button type="button" class="button" id="f-retry" hidden>Try again</button>
+    </div>
+  </section>
 
   <footer>Designed and built by IAMUVIN · <a href="https://iamuvin.com" target="_blank" rel="noopener">iamuvin.com</a></footer>
 </main>
+
+<nav class="tabs" id="tabs" aria-label="Screens">
+  <button type="button" data-v="car" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 15v-3l2-5h14l2 5v3M3 15h18v3h-3v-2H6v2H3zM7 12h10"/></svg>Car</button>
+  <button type="button" data-v="find"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 6l3 9-3-2-3 2z"/></svg>Find</button>
+</nav>
+<p class="toast" id="toast" role="status" hidden></p>
 </body>
 </html>
