@@ -122,12 +122,41 @@
     </div>
   </section>
 
+  <section class="view" id="v-trips" aria-labelledby="trips-h" hidden>
+    <h2 class="serif" id="trips-h">Trips</h2>
+    <section class="card" id="trip" aria-label="Last trip" hidden>
+      <div class="trip-top">
+        <div><p class="label">Last trip</p><p class="sub" id="tr-when"></p></div>
+        <div class="score"><span class="big-n" id="tr-score">—</span><span class="unit">Smoothness</span></div>
+      </div>
+      <dl class="tgrid">
+        <div><dt>Distance</dt><dd id="tr-km"></dd></div>
+        <div><dt>Time</dt><dd id="tr-min"></dd></div>
+        <div><dt>Top speed</dt><dd id="tr-top"></dd></div>
+        <div><dt>Average</dt><dd id="tr-avg"></dd></div>
+      </dl>
+      <ul class="strip" id="tr-counts"></ul>
+      <p class="sub">A simple score: 100, minus 4 for each harsh brake or harsh start, minus 2 for each minute over the limit. It is a tally, not a rating of your driving.</p>
+    </section>
+    <section class="card" id="hist" aria-labelledby="hist-h" hidden>
+      <h3 class="label" id="hist-h">Smoothness, recent trips</h3>
+      <svg id="spark" viewBox="0 0 300 64" preserveAspectRatio="none" aria-hidden="true"></svg>
+      <ul class="hlist" id="h-list"></ul>
+      <p class="sub">Kept in your Telegram cloud storage: distances, times and counts, never places.</p>
+    </section>
+    <div class="card empty" id="trips-empty">
+      <h3 class="serif">No trip yet</h3>
+      <p class="sub">The car sends its last trip when you park.</p>
+    </div>
+  </section>
+
   <footer>Designed and built by IAMUVIN · <a href="https://iamuvin.com" target="_blank" rel="noopener">iamuvin.com</a></footer>
 </main>
 
 <nav class="tabs" id="tabs" aria-label="Screens">
   <button type="button" data-v="car" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 15v-3l2-5h14l2 5v3M3 15h18v3h-3v-2H6v2H3zM7 12h10"/></svg>Car</button>
   <button type="button" data-v="find"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 6l3 9-3-2-3 2z"/></svg>Find</button>
+  <button type="button" data-v="trips"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18l5-6 4 3 5-8 4 5"/></svg>Trips</button>
 </nav>
 <p class="toast" id="toast" role="status" hidden></p>
 </body>

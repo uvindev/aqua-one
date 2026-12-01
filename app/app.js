@@ -324,6 +324,8 @@ function render(s, ro) {
 
   // 6 Actions: keyboard launch only, read-only otherwise
   // Keyboard launch: sendData. Any other launch inside Telegram (the HQ card): actions go via the private chat.
+  trips(tripOk(s.tr));
+
   // A cached snapshot is read-only: no action controls at all.
   document.body.classList.toggle('ro', !!ro);
   if (ro) return;
@@ -522,6 +524,70 @@ $('f-retry').addEventListener('click', () => {
   try { const LM = tg.LocationManager; if (LM.isAccessRequested && !LM.isAccessGranted) return LM.openSettings(); } catch { /* browser */ }
   fx.why = ''; fdraw(); poll();
 });
+
+// ---------- Trips ----------
+// tr: [km×10, minutes, top km/h, average km/h, minutes over the limit, harsh brakes, harsh accelerations, end unix].
+const TRMAX = [20000, 1440, 250, 250, 1440, 999, 999];
+function tripOk(a) {
+  if (!Array.isArray(a) || a.length < 8) return null;
+  const v = a.slice(0, 8).map(num);
+  if (v.some((x, i) => x === null || x < 0 || (i < 7 && x > TRMAX[i]))) return null;
+  return when(v[7]) ? v.map(Math.round) : null;
+}
+const score = r => Math.max(0, Math.min(100, 100 - 4 * r[5] - 4 * r[6] - 2 * r[4]));
+const hm = m => `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`;
+const day = u => new Date(u * 1000).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' });
+const clock = u => new Date(u * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+
+function trips(r) {
+  if (r) {
+    put($('tr-when'), `${day(r[7])}, ended ${clock(r[7])}`);
+    put($('tr-score'), score(r));
+    put($('tr-km'), (r[0] / 10).toFixed(1) + ' km');
+    put($('tr-min'), hm(r[1]));
+    put($('tr-top'), r[2] + ' km/h');
+    put($('tr-avg'), r[3] + ' km/h');
+    $('tr-counts').replaceChildren(li(plural(r[5], 'harsh brake')), li(plural(r[6], 'harsh start')), li(`${r[4]} min over the limit`));
+    $('trip').hidden = false; $('trips-empty').hidden = true;
+  }
+  tripStore(r, hist);
+}
+// History: CloudStorage (6.9, synced, key t<end unix>, the tr array only), else localStorage. Last 50 trips.
+function tripStore(r, cb) {
+  const CS = has('6.9') && tg.CloudStorage, key = k => /^t\d{1,11}$/.test(k), by = (a, b) => a.slice(1) - b.slice(1);
+  if (!CS) {
+    const o = parse(local('trips')) || {}, keep = {};
+    if (r) o['t' + r[7]] = r;
+    const ks = Object.keys(o).filter(key).sort(by).slice(-50);
+    ks.forEach(k => { keep[k] = o[k]; });
+    local('trips', JSON.stringify(keep));
+    return cb(ks.map(k => tripOk(keep[k])).filter(Boolean));
+  }
+  const load = () => CS.getKeys((e, ks) => {
+    if (e || !Array.isArray(ks)) return cb([]);
+    ks = ks.filter(key).sort(by);
+    if (ks.length > 50) CS.removeItems(ks.slice(0, -50));
+    ks = ks.slice(-50);
+    if (!ks.length) return cb([]);
+    CS.getItems(ks, (e2, v) => cb(e2 || !v ? [] : ks.map(k => tripOk(parse(v[k]))).filter(Boolean)));
+  });
+  try { if (r) CS.setItem('t' + r[7], JSON.stringify(r), load); else load(); } catch { cb([]); }
+}
+function hist(list) {
+  if (!list.length) return;
+  $('trips-empty').hidden = true; $('hist').hidden = false;
+  const sc = list.map(score), n = sc.length, x = i => n < 2 ? 150 : 6 + i * 288 / (n - 1), y = v => 58 - v * 0.52;
+  const pts = sc.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(' ');
+  $('spark').innerHTML = `<path d="M6 6H294M6 32H294M6 58H294" stroke="#2A2D33" stroke-width="1" vector-effect="non-scaling-stroke"/>`
+    + `<polyline points="${pts}" fill="none" stroke="#CBB089" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round"/>`
+    + `<circle cx="${x(n - 1).toFixed(1)}" cy="${y(sc[n - 1]).toFixed(1)}" r="3.5" fill="#CBB089"/>`;
+  $('h-list').replaceChildren(...list.slice(-5).reverse().map(r => {
+    const el = document.createElement('li'), a = document.createElement('span'), b = document.createElement('b');
+    a.append(...nums(`${day(r[7])} · ${(r[0] / 10).toFixed(1)} km · ${hm(r[1])}`)); b.append(...nums(score(r)));
+    el.append(a, b); return el;
+  }));
+}
 
 // ---------- Home screen ----------
 // The home-screen icon opens the Main Mini App with no snapshot: the cache below answers it.
