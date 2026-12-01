@@ -97,6 +97,10 @@ Get in, and the car greets you by name, runs a pre-flight check out loud, and sh
 > {Revenue licence is due in 9 days.} {About 210 km of range.}
 > All systems go. Cleared for departure.
 
+**Voice.** A female en-GB Google TTS voice, chosen by measured pitch: `en-gb-x-gba` (230 Hz), then `fis`, then `gbc`. System › Co-pilot voice cycles them with a sample line. Speech rate 0.95 for road noise.
+
+**Driving guidance (added 2026-12-01).** While Google Maps navigates, Aqua One speaks each new manoeuvre once ("In 800 metres, turn right onto Galle Road"), then "Turn right now" inside 120 m, then "You've arrived". Mute Maps' own voice so the two don't overlap. Guidance skips the 3 s Maps wait; other speech waits only after a new manoeuvre, not after distance updates.
+
 **M1 command grammar.** Offline. Match on the lowercase text.
 
 | Says | Does |

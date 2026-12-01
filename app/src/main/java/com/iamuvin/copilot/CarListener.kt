@@ -13,23 +13,38 @@ class CarListener : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
-        if (sbn.packageName != MainActivity.MAPS || !sbn.isOngoing) return
+        if (!fromMaps(sbn)) return
         val e = sbn.notification.extras
         val t = listOfNotNull(e.getCharSequence(Notification.EXTRA_TITLE), e.getCharSequence(Notification.EXTRA_TEXT))
             .joinToString("  ").trim()
         if (t.isEmpty() || t == turn) return
+        // Distance ticks every few seconds; only a new manoeuvre counts as Maps "changing".
+        if (split(t).second != turn?.let { split(it).second }) mapsChangedAt = SystemClock.elapsedRealtime()
         turn = t
-        mapsChangedAt = SystemClock.elapsedRealtime()
         onChange?.invoke()
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
-        if (sbn.packageName != MainActivity.MAPS || !sbn.isOngoing) return
+        if (!fromMaps(sbn)) return
         turn = null
         onChange?.invoke()
     }
 
+    // Debug builds also accept `adb shell cmd notification post` so guidance can be tested without driving.
+    private fun fromMaps(sbn: StatusBarNotification) =
+        (sbn.packageName == MainActivity.MAPS && sbn.isOngoing) || (BuildConfig.DEBUG && sbn.packageName == "com.android.shell")
+
     companion object {
+        private val DIST = Regex("""^(\d+(?:[.,]\d+)?)\s*(m|km|ft|mi)\b\s*""", RegexOption.IGNORE_CASE)
+
+        /** "200 m  Turn right onto Galle Rd" → (200, "Turn right onto Galle Rd"). Distance in metres. */
+        fun split(raw: String): Pair<Int?, String> {
+            val m = DIST.find(raw) ?: return null to raw.trim()
+            val n = m.groupValues[1].replace(',', '.').toDoubleOrNull() ?: return null to raw.trim()
+            val metres = when (m.groupValues[2].lowercase()) { "km" -> n * 1000; "mi" -> n * 1609; "ft" -> n * 0.3048; else -> n }
+            return metres.toInt() to raw.substring(m.range.last + 1).trim()
+        }
+
         @Volatile var turn: String? = null
         @Volatile var mapsChangedAt = 0L
         @Volatile var onChange: (() -> Unit)? = null

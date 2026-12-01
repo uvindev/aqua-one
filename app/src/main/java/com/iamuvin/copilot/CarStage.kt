@@ -1,5 +1,7 @@
 package com.iamuvin.copilot
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Bitmap
@@ -17,14 +19,19 @@ import android.util.AttributeSet
 import android.util.Log
 import android.view.MotionEvent
 import android.view.View
+import android.view.animation.DecelerateInterpolator
+import android.view.animation.LinearInterpolator
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.min
 
 /**
  * The car on its stage: 8 studio angles at 45° steps (assets/car/car_000 … car_315, .webp or .png),
- * with optional car_XXX_lights frames for the night/lights state. Swipe snaps between angles with a
- * short crossfade; while moving, frames swap instantly. Without assets it shows the line-art placeholder.
+ * with optional car_XXX_lights frames for the night/lights state.
+ *
+ * The next angle follows the finger: it fades in and slides a few percent while the current one
+ * slides away, which reads as the car turning. Release settles it with an ease-out. While the car
+ * is moving, frames swap instantly (CLAUDE.md rule 5). Without assets it shows the line-art placeholder.
  */
 class CarStage(context: Context, attrs: AttributeSet?) : View(context, attrs) {
 
@@ -36,13 +43,17 @@ class CarStage(context: Context, attrs: AttributeSet?) : View(context, attrs) {
     private val night = arrayOfNulls<Bitmap>(ANGLES)
     private var placeholder: Bitmap? = null
     private var available = listOf(0)
-    private var index = 0
-    private var from = 0
-    private var fade = 1f
-    private var fader: ValueAnimator? = null
     private var loaded = false
     private var spinPending = false
+
+    // Transition state: showing `index`, blending towards `next` by `t` (0..1), sliding in `dir`.
+    private var index = 0
+    private var next = -1
+    private var t = 0f
+    private var dir = 1
+    private var anim: ValueAnimator? = null
     private var downX = 0f
+    private var dragging = false
 
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
     private val mask = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN) }
@@ -83,43 +94,87 @@ class CarStage(context: Context, attrs: AttributeSet?) : View(context, attrs) {
 
     private fun frame(i: Int): Bitmap? = (if (lights) night[i] else null) ?: day[i] ?: placeholder
 
-    /** One turn around the car through every angle, ending on the hero (front three-quarter). */
+    private fun neighbour(d: Int): Int {
+        val at = available.indexOf(index).coerceAtLeast(0)
+        return available[(at + d + available.size) % available.size]
+    }
+
+    /** One continuous turn around the car, easing out on the hero (front three-quarter). */
     fun spin() {
         if (!loaded) { spinPending = true; return }
         spinPending = false
-        if (moving || available.size < 2) return
-        val order = available.filter { it > index } + available.filter { it <= index }
-        order.forEachIndexed { n, i -> postDelayed({ show(i) }, n * 300L) }
-        postDelayed({ show(available.first()) }, order.size * 300L)
+        if (moving || available.size < 2 || dragging) return
+        val steps = available.size // a full turn lands back on the hero
+        fun step(n: Int) {
+            if (n >= steps || moving) return
+            val last = n == steps - 1
+            go(neighbour(1), 1, if (last) 620L else 230L, if (last) DecelerateInterpolator(2f) else LinearInterpolator()) { step(n + 1) }
+        }
+        step(0)
     }
 
-    private fun step(dir: Int) {
-        val at = available.indexOf(index).coerceAtLeast(0)
-        show(available[(at + dir + available.size) % available.size])
-    }
-
-    private fun show(i: Int) {
-        if (i == index) return
-        from = index
-        index = i
-        fader?.cancel()
-        if (moving) { fade = 1f; invalidate(); return }
-        fader = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 240
-            addUpdateListener { fade = it.animatedValue as Float; invalidate() }
+    /** Animate from the current blend to target, committing at 1. */
+    private fun go(target: Int, d: Int, ms: Long, ease: android.animation.TimeInterpolator, then: (() -> Unit)? = null) {
+        anim?.cancel()
+        if (target == index) { reset(); then?.invoke(); return }
+        if (next != target) { next = target; dir = d; t = 0f }
+        if (moving) { commit(); then?.invoke(); return }
+        anim = ValueAnimator.ofFloat(t, 1f).apply {
+            duration = ms
+            interpolator = ease
+            addUpdateListener { t = it.animatedValue as Float; invalidate() }
+            addListener(object : AnimatorListenerAdapter() {
+                private var cancelled = false
+                override fun onAnimationCancel(a: Animator) { cancelled = true }
+                override fun onAnimationEnd(a: Animator) { if (!cancelled) { commit(); then?.invoke() } }
+            })
             start()
         }
     }
+
+    private fun settleBack() {
+        anim?.cancel()
+        anim = ValueAnimator.ofFloat(t, 0f).apply {
+            duration = (260 * t).toLong() + 80
+            interpolator = DecelerateInterpolator(1.6f)
+            addUpdateListener { t = it.animatedValue as Float; invalidate() }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(a: Animator) { if (t <= 0f) reset() }
+            })
+            start()
+        }
+    }
+
+    private fun commit() { index = next; reset() }
+    private fun reset() { next = -1; t = 0f; invalidate() }
 
     override fun onDraw(canvas: Canvas) {
         val cur = frame(index) ?: return
         fit(cur)
         val layer = canvas.saveLayer(dst, null)
-        if (fade < 1f) frame(from)?.let { paint.alpha = 255; canvas.drawBitmap(it, null, dst, paint) }
-        paint.alpha = (fade * 255).toInt()
-        canvas.drawBitmap(cur, null, dst, paint)
+        val incoming = if (next >= 0 && t > 0f) frame(next) else null
+        if (incoming == null) draw(canvas, cur, 0f, 255)
+        else {
+            val shift = dst.width() * 0.05f
+            draw(canvas, cur, -dir * shift * t, 255)
+            draw(canvas, incoming, dir * shift * (1f - t), (dissolve(t) * 255).toInt())
+        }
         canvas.drawRect(dst, mask) // feather the edges so the studio backdrop melts into the cockpit
         canvas.restoreToCount(layer)
+    }
+
+    // Smoothstep over the middle half: each angle stays solid at the ends, so the swap reads as a turn, not a double image.
+    private fun dissolve(x: Float): Float {
+        val k = ((x - 0.25f) / 0.5f).coerceIn(0f, 1f)
+        return k * k * (3 - 2 * k)
+    }
+
+    private fun draw(c: Canvas, b: Bitmap, dx: Float, alpha: Int) {
+        paint.alpha = alpha
+        c.save()
+        c.translate(dx, 0f)
+        c.drawBitmap(b, null, dst, paint)
+        c.restore()
     }
 
     private fun fit(b: Bitmap) {
@@ -127,21 +182,45 @@ class CarStage(context: Context, attrs: AttributeSet?) : View(context, attrs) {
         val w = b.width * s
         val h = b.height * s
         val l = (width - w) / 2
-        val t = (height - h) / 2
-        if (dst.left == l && dst.top == t && dst.width() == w && dst.height() == h) return
-        dst.set(l, t, l + w, t + h)
+        val top = (height - h) / 2
+        if (dst.left == l && dst.top == top && dst.width() == w && dst.height() == h) return
+        dst.set(l, top, l + w, top + h)
         val stops = intArrayOf(Color.TRANSPARENT, Color.BLACK, Color.BLACK, Color.TRANSPARENT)
+        // Car fills ~80% of the frame width: 9% sides keep its nose and tail crisp.
         val hz = LinearGradient(dst.left, 0f, dst.right, 0f, stops, floatArrayOf(0f, 0.09f, 0.91f, 1f), Shader.TileMode.CLAMP)
         val vt = LinearGradient(0f, dst.top, 0f, dst.bottom, stops, floatArrayOf(0f, 0.22f, 0.78f, 1f), Shader.TileMode.CLAMP)
         mask.shader = ComposeShader(hz, vt, PorterDuff.Mode.DST_IN)
     }
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
+        if (available.size < 2) { if (e.actionMasked == MotionEvent.ACTION_UP) performClick(); return true }
+        val slop = 12 * resources.displayMetrics.density
         when (e.actionMasked) {
-            MotionEvent.ACTION_DOWN -> downX = e.x
-            MotionEvent.ACTION_UP -> {
+            MotionEvent.ACTION_DOWN -> {
+                downX = e.x
+                dragging = false
+                if (anim?.isRunning == true && next >= 0) { anim?.cancel(); if (t >= 0.5f) commit() else reset() } // grab mid-turn
+            }
+            MotionEvent.ACTION_MOVE -> {
                 val dx = e.x - downX
-                if (abs(dx) > 48 * resources.displayMetrics.density) step(if (dx < 0) 1 else -1) else performClick()
+                if (!dragging && abs(dx) > slop) dragging = true
+                if (dragging && !moving) {
+                    val d = if (dx < 0) 1 else -1
+                    val target = neighbour(d)
+                    if (next != target) { next = target; dir = d }
+                    t = (abs(dx) / (width * 0.4f)).coerceIn(0f, 1f) // finger leads the blend
+                    invalidate()
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                val dx = e.x - downX
+                when {
+                    !dragging -> performClick()
+                    moving -> { next = neighbour(if (dx < 0) 1 else -1); commit() }
+                    t > 0.22f -> go(next, dir, (300 * (1f - t)).toLong() + 120, DecelerateInterpolator(1.8f))
+                    else -> settleBack()
+                }
+                dragging = false
             }
         }
         return true

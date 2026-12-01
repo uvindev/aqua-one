@@ -50,6 +50,9 @@ class SystemActivity : Activity() {
     private val observers = mutableListOf<ContentObserver>()
     @Volatile private var running = false
 
+    private lateinit var voiceButton: TextView
+    private var voiceTts: TextToSpeech? = null
+    private var diagTts: TextToSpeech? = null
     private val d get() = resources.displayMetrics.density
     private fun dp(v: Int) = (v * d).toInt()
 
@@ -67,6 +70,8 @@ class SystemActivity : Activity() {
         left.addView(action("Driver, plate and call sign") {
             MainActivity.showSetup(this, first = false) { toast("Saved.") }
         })
+        voiceButton = action("Co-pilot voice") { nextVoice() }
+        left.addView(voiceButton)
         left.addView(action("Allow location and microphone") {
             requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.RECORD_AUDIO), 1)
         })
@@ -134,6 +139,30 @@ class SystemActivity : Activity() {
         finishUpdate()
     }
 
+    override fun onDestroy() {
+        voiceTts?.shutdown()
+        diagTts?.shutdown()
+        super.onDestroy()
+    }
+
+    /** Each tap moves to the next offline en-GB voice, saves it and plays a sample line. */
+    private fun nextVoice() {
+        val t = voiceTts ?: run {
+            voiceTts = TextToSpeech(this) { if (it == TextToSpeech.SUCCESS) nextVoice() }
+            return
+        }
+        val vs = MainActivity.gbVoices(t)
+        if (vs.isEmpty()) { toast("No offline English (UK) voice. Download it in Speech Services by Google."); return }
+        val p = MainActivity.prefs(this)
+        val saved = vs.indexOfFirst { it.name == p.getString("voice", null) }
+        val v = if (saved < 0) vs[0] else vs[(saved + 1) % vs.size]
+        p.edit().putString("voice", v.name).apply()
+        t.voice = v
+        t.setSpeechRate(0.95f)
+        voiceButton.text = "Co-pilot voice ${vs.indexOf(v) + 1} of ${vs.size}"
+        t.speak("Hello, I'm ${MainActivity.callSign(this)}. In 200 metres, turn left.", TextToSpeech.QUEUE_FLUSH, null, "sample")
+    }
+
     override fun onStop() {
         stopDiagnostics()
         unregisterReceiver(downloaded)
@@ -194,14 +223,18 @@ class SystemActivity : Activity() {
         val listeners = Settings.Secure.getString(contentResolver, "enabled_notification_listeners").orEmpty()
         log("Notification access ${if (packageName in listeners) "granted" else "missing"}, overlay ${if (Settings.canDrawOverlays(this)) "granted" else "missing"}")
         log("SpeechRecognizer ${if (SpeechRecognizer.isRecognitionAvailable(this)) "available" else "NOT available"}")
-        var tts: TextToSpeech? = null
-        tts = TextToSpeech(this) { status ->
-            val t = tts ?: return@TextToSpeech
+        diagTts?.shutdown()
+        diagTts = TextToSpeech(this) { status ->
+            val t = diagTts ?: return@TextToSpeech
             if (status == TextToSpeech.SUCCESS) {
-                val offline = t.voices.orEmpty().filter { it.locale.language == "en" && it.locale.country == "GB" && !it.isNetworkConnectionRequired }
+                val offline = MainActivity.gbVoices(t)
                 log("TTS engine ${t.defaultEngine}, offline en-GB voices: ${offline.joinToString { it.name }.ifEmpty { "none" }}")
+                // Debug only: one sample per voice in cache/, to check pitch (which voices are female) off-device.
+                if (BuildConfig.DEBUG) offline.forEach { v ->
+                    t.voice = v
+                    t.synthesizeToFile("Good morning. All systems go. Cleared for departure.", null, File(cacheDir, "voice-${v.name}.wav"), v.name)
+                }
             } else log("TTS engine failed to start ($status)")
-            t.shutdown()
         }
         try {
             val bt = getSystemService(BluetoothManager::class.java)?.adapter

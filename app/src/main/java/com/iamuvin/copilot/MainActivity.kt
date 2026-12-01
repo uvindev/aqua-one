@@ -36,6 +36,7 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.speech.tts.Voice
 import android.text.InputFilter
 import android.text.InputType
 import android.text.format.DateFormat
@@ -140,6 +141,7 @@ class MainActivity : Activity() {
         tts = TextToSpeech(this) { status ->
             if (status == TextToSpeech.SUCCESS) {
                 tts.language = Locale.UK
+                applyVoice(tts, this)
                 tts.setAudioAttributes(speechAttrs)
                 ttsReady = true
                 pendingSpeech?.let { pendingSpeech = null; speak(it) }
@@ -170,7 +172,7 @@ class MainActivity : Activity() {
             addAction(Intent.ACTION_SCREEN_ON)
             addAction(Intent.ACTION_SCREEN_OFF)
         })
-        CarListener.onChange = { runOnUiThread { showTurn() } }
+        CarListener.onChange = { runOnUiThread { showTurn(); guide() } }
 
         val missing = arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.RECORD_AUDIO)
             .filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
@@ -182,6 +184,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        if (ttsReady) applyVoice(tts, this) // picked in System › Co-pilot voice
         refreshIdentity()
         startGps()
         watchMedia()
@@ -412,10 +415,11 @@ class MainActivity : Activity() {
 
     // ---- Voice out --------------------------------------------------------------------------
 
-    private fun speak(text: String) {
+    private fun speak(text: String, guidance: Boolean = false) {
         caption.text = text
+        if (BuildConfig.DEBUG) Log.d(TAG, "say: $text")
         val wait = CarListener.mapsChangedAt + 3000 - SystemClock.elapsedRealtime()
-        if (wait > 0) { ui.postDelayed({ speak(text) }, wait); return } // let Google Maps finish
+        if (!guidance && wait > 0) { ui.postDelayed({ speak(text) }, wait); return } // let Google Maps finish
         if (!ttsReady) { pendingSpeech = text; return }
         focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
             .setAudioAttributes(speechAttrs).build().also { audio.requestAudioFocus(it) }
@@ -616,6 +620,35 @@ class MainActivity : Activity() {
         turn.text = CarListener.turn ?: "No active route"
     }
 
+    // ---- Driving guidance: Aqua One speaks Google Maps' next manoeuvre --------------------------
+    // Announce each new manoeuvre once, then "now" as it arrives. Mute Maps' own voice to avoid doubling.
+
+    private var announced: String? = null
+    private var calledNow: String? = null
+
+    private fun guide() {
+        val raw = CarListener.turn
+        if (raw == null) { announced = null; calledNow = null; return }
+        val (metres, step) = CarListener.split(raw)
+        if (step.isEmpty()) return
+        if ("arrived" in step.lowercase(Locale.UK)) {
+            if (announced != step) { announced = step; speak("You've arrived.", guidance = true) }
+            return
+        }
+        if (step != announced) {
+            announced = step
+            calledNow = null
+            speak(if (metres == null || metres <= NOW_METRES) "$step." else "${inDistance(metres)}, ${step.replaceFirstChar { it.lowercase() }}.", guidance = true)
+        } else if (metres != null && metres <= NOW_METRES && calledNow != step) {
+            calledNow = step
+            speak(step.substringBefore(" onto ").substringBefore(" toward ").substringBefore(" on ") + " now.", guidance = true)
+        }
+    }
+
+    private fun inDistance(m: Int) =
+        if (m < 1000) "In ${(m + 5) / 10 * 10} metres"
+        else "In ${String.format(Locale.UK, "%.1f", m / 1000f).removeSuffix(".0")} kilometres"
+
     // ---- Car power ---------------------------------------------------------------------------
 
     private val power = object : BroadcastReceiver() {
@@ -659,6 +692,27 @@ class MainActivity : Activity() {
         /** Current GPS speed, shared with System for the no-keyboard-while-moving rule. */
         @Volatile var kmh = 0f
         private var started = false
+
+        private const val NOW_METRES = 120
+        // Female en-GB voices in Google TTS, measured by pitch on 2026-12-01: gba 230 Hz, fis 235 Hz, gbc 201 Hz.
+        // (gbb, gbd and rjs measured 116 to 155 Hz: male.)
+        val FEMALE_GB = listOf("en-gb-x-gba-local", "en-gb-x-fis-local", "en-gb-x-gbc-local")
+
+        /** Installed offline en-GB voices: only the female ones when any is installed, clearest first. */
+        fun gbVoices(t: TextToSpeech): List<Voice> {
+            val all = t.voices.orEmpty()
+                .filter { it.locale.language == "en" && it.locale.country == "GB" && !it.isNetworkConnectionRequired && "notInstalled" !in it.features }
+            val female = all.filter { it.name in FEMALE_GB }.sortedBy { FEMALE_GB.indexOf(it.name) }
+            return female.ifEmpty { all.sortedBy { it.name } }
+        }
+
+        /** The saved voice, else the clearest female en-GB voice installed. Slightly slow for road noise. */
+        fun applyVoice(t: TextToSpeech, c: Context) {
+            val vs = gbVoices(t)
+            val want = prefs(c).getString("voice", null)
+            (vs.firstOrNull { it.name == want } ?: vs.firstOrNull())?.let { t.voice = it }
+            t.setSpeechRate(0.95f)
+        }
 
         fun prefs(c: Context): SharedPreferences = c.getSharedPreferences("aqua", Context.MODE_PRIVATE)
         fun callSign(c: Context) = prefs(c).getString("call_sign", null)?.takeIf { it.isNotBlank() } ?: "Aqua One"
