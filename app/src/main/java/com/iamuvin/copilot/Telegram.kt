@@ -184,6 +184,47 @@ object Telegram {
         if (call(t, "setChatMenuButton", mapOf("chat_id" to chat.toString(), "menu_button" to button.toString())) != null) menuUrl = url
     }
 
+    /** Queues a file (a trip's GPX) for a topic; it uploads with sendDocument when online, like any message. */
+    fun sendFile(c: Context, f: java.io.File, caption: String, topic: String) {
+        if (token(c) == null) return
+        synchronized(outLock) {
+            val p = MainActivity.prefs(c)
+            val out = JSONArray(p.getString("tg_out", "[]"))
+            out.put(JSONObject().put("x", caption).put("f", f.absolutePath).put("to", topic))
+            while (out.length() > 20) out.remove(0)
+            p.edit().putString("tg_out", out.toString()).apply()
+        }
+    }
+
+    /** multipart/form-data sendDocument, 30 s for the upload. Returns true when Telegram accepted it. */
+    private fun upload(t: String, chat: Long, thread: Long?, f: java.io.File, caption: String): Boolean = try {
+        val b = "aqua" + System.nanoTime()
+        val conn = URL("$api$t/sendDocument").openConnection() as HttpURLConnection
+        conn.connectTimeout = 3000
+        conn.readTimeout = 30_000
+        conn.requestMethod = "POST"
+        conn.doOutput = true
+        conn.setRequestProperty("Content-Type", "multipart/form-data; boundary=$b")
+        conn.outputStream.use { o ->
+            fun field(k: String, v: String) = o.write("--$b\r\nContent-Disposition: form-data; name=\"$k\"\r\n\r\n$v\r\n".toByteArray())
+            field("chat_id", chat.toString())
+            thread?.let { field("message_thread_id", it.toString()) }
+            field("caption", caption)
+            o.write("--$b\r\nContent-Disposition: form-data; name=\"document\"; filename=\"${f.name}\"\r\nContent-Type: application/gpx+xml\r\n\r\n".toByteArray())
+            f.inputStream().use { it.copyTo(o) }
+            o.write("\r\n--$b--\r\n".toByteArray())
+        }
+        val ok = conn.responseCode in 200..299
+        lastWasNetwork = false
+        if (!ok) lastError = conn.errorStream?.bufferedReader()?.use { it.readText() }?.take(120)
+        ok
+    } catch (e: Exception) {
+        lastWasNetwork = true
+        lastError = e.javaClass.simpleName
+        Log.i(MainActivity.TAG, "telegram sendDocument skipped: ${e.javaClass.simpleName}")
+        false
+    }
+
     private fun flush(c: Context, t: String) {
         val chat = chat(c)
         if (chat == 0L) return
@@ -192,6 +233,13 @@ object Telegram {
         var sent = 0
         while (sent < out.length()) {
             val e = out.get(sent)
+            val file = (e as? JSONObject)?.optString("f")?.takeIf { it.isNotEmpty() }?.let { java.io.File(it) }
+            if (file != null) { // a trip's GPX: its topic, else the private chat; a missing file is dropped
+                if (file.exists() && !upload(t, if (Hq.thread(c, (e as JSONObject).optString("to")) != null) Hq.group(c) else chat,
+                        Hq.thread(c, e.optString("to")), file, e.optString("x")) && lastWasNetwork) break
+                sent++
+                continue
+            }
             val text = (e as? JSONObject)?.optString("x") ?: e.toString() // plain strings: queued by 0.4.0 and earlier
             val thread = (e as? JSONObject)?.optString("to")?.takeIf { it.isNotEmpty() }?.let { Hq.thread(c, it) }
             val topic = (e as? JSONObject)?.optString("to").orEmpty()

@@ -50,10 +50,10 @@ object Logbook {
     /** A harsh brake or acceleration in the current trip (rate-limited by the caller). */
     fun onHarsh(c: Context, brake: Boolean) = bumpTrip(c, if (brake) "hb" else "ha", 1.0)
 
-    /** (top km/h, whole minutes over the limit) for the current trip, else the last one. */
+    /** (top km/h, rounded minutes over the limit) for the current trip, else the last one. */
     fun tripStats(c: Context): Pair<Int, Int>? {
         val t = (p(c).getString("trip", null) ?: p(c).getString("last_trip", null))?.let { JSONObject(it) } ?: return null
-        return t.optInt("max") to (t.optDouble("over", 0.0) / 60).toInt()
+        return t.optInt("max") to (t.optDouble("over", 0.0) / 60).roundToInt()
     }
 
     fun currentTripLine(c: Context): String? {
@@ -81,6 +81,7 @@ object Logbook {
         val secs = ((trip.optLong("t1") - trip.optLong("t0")) / 1000).coerceAtLeast(0)
         trip.put("secs", secs)
         p(c).edit().putString("last_trip", trip.toString()).apply()
+        gpx(c, trip.optLong("t0"))?.let { Telegram.sendFile(c, it, "Route of this trip (GPX)", "Trips") }
         val cost = costPerKm(c)?.let { " Fuel about Rs ${nf((m / 1000 * it).roundToInt())}." }.orEmpty()
         return "Trip: ${km1(m)} km in ${hm(secs)}, top ${trip.optInt("max")} km/h, ${details(trip, secs)}.$cost\n" +
             "From ${link(trip.optDouble("la0"), trip.optDouble("lo0"))}\nTo ${link(trip.optDouble("la1"), trip.optDouble("lo1"))}"
@@ -90,6 +91,50 @@ object Logbook {
         val t = p(c).getString("last_trip", null)?.let { JSONObject(it) } ?: return null
         val ended = SimpleDateFormat("EEE HH:mm", Locale.UK).format(Date(t.optLong("t1")))
         return "${km1(t.optDouble("m"))} km in ${hm(t.optLong("secs"))}, top ${t.optInt("max")} km/h, ${details(t, t.optLong("secs"))}, ended $ended"
+    }
+
+    // ---- Recording: GPS log and trip tracks (files in filesDir) ----------------------------------
+
+    private var trackAt = 0L
+
+    /** One line in gps.log: sources, first fix, assist results. Kept under 200 KB. Shown in System › Diagnostics. */
+    fun gpsLog(c: Context, line: String) {
+        val f = java.io.File(c.filesDir, "gps.log")
+        if (f.length() > 200_000) f.writeText(f.readLines().takeLast(500).joinToString("\n", postfix = "\n"))
+        f.appendText(SimpleDateFormat("MM-dd HH:mm:ss", Locale.UK).format(Date()) + "  " + line + "\n")
+    }
+
+    fun gpsLogTail(c: Context, n: Int): List<String> =
+        java.io.File(c.filesDir, "gps.log").takeIf { it.exists() }?.readLines()?.takeLast(n).orEmpty()
+
+    /** A point every 5 s of the current trip: time, position, speed, accuracy, satellites used. */
+    fun track(c: Context, l: android.location.Location, kmh: Float, sats: Int) {
+        val trip = p(c).getString("trip", null)?.let { JSONObject(it) } ?: return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - trackAt < 5000) return
+        trackAt = now
+        val dir = java.io.File(c.filesDir, "tracks").apply { mkdirs() }
+        java.io.File(dir, "${trip.optLong("t0")}.csv").appendText(String.format(Locale.US, "%d,%.6f,%.6f,%.0f,%.0f,%d\n",
+            l.time, l.latitude, l.longitude, kmh, if (l.hasAccuracy()) l.accuracy else -1f, sats))
+    }
+
+    /** The finished trip's track as GPX (opens in Google Earth, Strava, GPX viewers), or null with no track. */
+    private fun gpx(c: Context, t0: Long): java.io.File? {
+        val csv = java.io.File(java.io.File(c.filesDir, "tracks"), "$t0.csv").takeIf { it.exists() } ?: return null
+        val iso = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }
+        val pts = csv.readLines().mapNotNull { line ->
+            val f = line.split(',')
+            if (f.size < 4) null else "<trkpt lat=\"${f[1]}\" lon=\"${f[2]}\"><time>${iso.format(Date(f[0].toLong()))}</time>" +
+                "<extensions><speed>${String.format(Locale.US, "%.1f", f[3].toFloat() / 3.6f)}</speed></extensions></trkpt>"
+        }
+        if (pts.size < 2) return null
+        val out = java.io.File(java.io.File(c.filesDir, "tracks"), "aqua-trip-${SimpleDateFormat("yyyy-MM-dd-HHmm", Locale.US).format(Date(t0))}.gpx")
+        out.writeText("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<gpx version=\"1.1\" creator=\"Aqua One\" xmlns=\"http://www.topografix.com/GPX/1/1\">" +
+            "<trk><name>Aqua One trip</name><trkseg>" + pts.joinToString("") + "</trkseg></trk></gpx>\n")
+        csv.delete()
+        // Keep the 30 newest GPX files; older ones have already gone to Telegram.
+        java.io.File(c.filesDir, "tracks").listFiles { f -> f.name.endsWith(".gpx") }?.sortedByDescending { it.lastModified() }?.drop(30)?.forEach { it.delete() }
+        return out
     }
 
     // ---- Fuel -----------------------------------------------------------------------------------

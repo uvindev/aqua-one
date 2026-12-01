@@ -235,7 +235,7 @@ class MainActivity : Activity() {
         if (!started) { started = true; runStartup() }
         ui.post(tick)
         // The speech model loads after the start-up mark (first run: unpacked to filesDir once, about 70 MB).
-        ui.postDelayed({ Ears.load(this) { runOnUiThread { refreshIdentity() } } }, 3500)
+        ui.postDelayed({ Ears.load(this) { runOnUiThread { refreshIdentity(); voiceLoaded() } } }, 3500)
     }
 
     override fun onResume() {
@@ -273,7 +273,7 @@ class MainActivity : Activity() {
         media?.unregisterCallback(mediaCallback)
         getSystemService(LocationManager::class.java).run {
             if (gpsOn) { removeUpdates(gps); unregisterGnssStatusCallback(gnss) }
-            removeUpdates(net)
+            removeUpdates(net); removeUpdates(passive); removeUpdates(fused); removeNmeaListener(nmea)
         }
         getSystemService(BluetoothManager::class.java)?.adapter?.let { bt -> btProxies.forEach { (p, proxy) -> bt.closeProfileProxy(p, proxy) } }
         Ears.stop()
@@ -384,9 +384,18 @@ class MainActivity : Activity() {
     private fun greetAndAsk() {
         val name = prefs.getString("name", "").orEmpty()
         val hello = if (name.isNotBlank() && ownerPhone()) "${greetWord()}, $name." else "Welcome."
-        val ask = Ears.ready && checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        val mic = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        val ask = Ears.ready && mic
+        askWhenReady = !ask && mic && !Ears.state.startsWith("failed") // the model is still loading: ask once it's in
         val text = listOfNotNull("$hello Aqua is ready.", usefulLine(), if (ask) "Where to?" else null).joinToString(" ")
         speak(text, id = if (ask) ASK else "aqua")
+    }
+
+    /** The greeting went out before the model loaded: ask now, unless the car is already moving or something else spoke. */
+    private fun voiceLoaded() {
+        if (!askWhenReady || isDestroyed) return
+        askWhenReady = false
+        if (kmh < MOVING_KMH && !listening && SystemClock.elapsedRealtime() - startedAt < 90_000) speak("Where to?", id = ASK)
     }
 
     /** One line: a real problem first, then a Telegram voice note, a due reminder, or the weather. */
@@ -421,6 +430,7 @@ class MainActivity : Activity() {
             refreshGreeting()
             val el = SystemClock.elapsedRealtime()
             if (speedKnown && el - speedAt > 3000) speedUnknown() // no fresh reading: "--", never a made-up 0
+            if (!speedKnown && kmh > 0f && el - speedAt > 60_000) { kmh = 0f; stage.moving = false; updateGlance() } // a long gap is a stop
             if (!gpsWarned && startedAt > 0 && fixAt < startedAt && el - startedAt >= 120_000 && !needsSetup()) {
                 gpsWarned = true
                 speak("No GPS fix yet. Speed shows once the sky is clear.")
@@ -430,7 +440,7 @@ class MainActivity : Activity() {
             applyNight()
             updateStatus()
             snapUrl = MINI_APP + snapshot()
-            if (ownScreens == 0) { bubble.setSpeed(kmh); bubble.show() } else bubble.hide() // any Aqua One screen hides it
+            if (ownScreens == 0) { bubble.setSpeed(if (speedKnown) kmh else null); bubble.show() } else bubble.hide() // any Aqua One screen hides it
             if (kmh < MOVING_KMH) {
                 if (stoppedSince == 0L) stoppedSince = SystemClock.elapsedRealtime()
                 else if (Logbook.tripRunning(this@MainActivity) && SystemClock.elapsedRealtime() - stoppedSince >= 10 * 60_000) endTrip()
@@ -485,7 +495,7 @@ class MainActivity : Activity() {
         } else if (kmh < MOVING_KMH) {
             if (slowSince == 0L) slowSince = now
             if (now - slowSince >= 5000) setGlance(false)
-        }
+        } else slowSince = 0
     }
 
     private fun setGlance(on: Boolean) {
@@ -514,32 +524,68 @@ class MainActivity : Activity() {
 
     // ---- GPS and weather ----------------------------------------------------------------------
 
-    private val gps = object : LocationListener {
-        override fun onLocationChanged(l: Location) {
-            val prev = lastLoc
-            // Distance only between two GPS fixes: a network position can be hundreds of metres off.
-            if (prev != null && prev.provider == LocationManager.GPS_PROVIDER && l.hasSpeed() && l.speed * 3.6f > 3f) {
-                todayMetres += prev.distanceTo(l)
-                Logbook.onMove(this@MainActivity, prev.distanceTo(l), l.speed * 3.6f, l.latitude, l.longitude)
-                todaySeconds += ((l.time - prev.time) / 1000L).coerceIn(0L, 5L)
-            }
-            if (prev != null && prev.provider == LocationManager.GPS_PROVIDER && prev.hasSpeed() && l.hasSpeed()) tripEvents(prev, l)
-            lastLoc = l
-            fixAt = SystemClock.elapsedRealtime()
-            // The stock launcher's rule (HARDWARE.md › Speed): under 1 m/s is standing still, not GPS drift.
-            val v = if (!l.hasSpeed() || l.speed <= 1f) 0f else l.speed * 3.6f
-            if (l.hasBearing() && v > 3) {
-                heading = COMPASS[(((l.bearing + 22.5f) / 45f).toInt()) % 8]
-                bearing = l.bearing.roundToInt() % 360
-            }
-            if (l.hasSpeed()) onSpeed(v) // the same GPS provider the stock launcher reads (HARDWARE.md › Speed)
-            watchRoad(l, v)
-            if (fixAt - weatherAt > (if (kmh >= MOVING_KMH) WEATHER_DRIVING else WEATHER_EVERY)) fetchWeather()
+    /** Satellite-grade fixes from any source: the GPS chip itself, or Play services' fused fix when it's sharp. */
+    private fun satFix(l: Location) = l.provider == LocationManager.GPS_PROVIDER ||
+        (l.provider == FUSED && l.hasAccuracy() && l.accuracy <= 25f)
+
+    /**
+     * Every satellite fix, whichever listener delivered it (gps, passive or fused), lands here once. Speed is the
+     * fix's own Doppler speed, else derived from the last fix (distance / time) when the chip leaves it out.
+     */
+    private fun onFix(l: Location) {
+        if (!satFix(l)) return
+        val prev = lastLoc
+        if (prev != null && prev.time == l.time && prev.provider == l.provider) return // the same fix from two listeners
+        val prevSat = prev != null && satFix(prev)
+        val dt = if (prevSat) (l.time - prev!!.time) / 1000f else 0f
+        val mps = when {
+            l.hasSpeed() -> l.speed
+            prevSat && dt in 0.5f..3f -> prev!!.distanceTo(l) / dt
+            else -> null
         }
+        // Distance only between two satellite fixes: a network position can be hundreds of metres off.
+        if (prevSat && mps != null && mps * 3.6f > 3f) {
+            todayMetres += prev!!.distanceTo(l)
+            Logbook.onMove(this, prev.distanceTo(l), mps * 3.6f, l.latitude, l.longitude)
+            todaySeconds += ((l.time - prev.time) / 1000L).coerceIn(0L, 5L)
+            Logbook.track(this, l, mps * 3.6f, satsUsed)
+        }
+        if (prevSat && prev!!.hasSpeed() && l.hasSpeed()) tripEvents(prev, l)
+        lastLoc = l
+        fixAt = SystemClock.elapsedRealtime()
+        if (gpsFirstAt == 0L) { gpsFirstAt = fixAt; Logbook.gpsLog(this, "first fix from ${l.provider} after ${(fixAt - startedAt) / 1000} s, ${satsUsed}/${satsInView} sats, ±${l.accuracy.roundToInt()} m") }
+        // The stock launcher's rule (HARDWARE.md › Speed): under 1 m/s is standing still, not GPS drift.
+        val v = if (mps == null || mps <= 1f) 0f else mps * 3.6f
+        if (l.hasBearing() && v > 3) {
+            heading = COMPASS[(((l.bearing + 22.5f) / 45f).toInt()) % 8]
+            bearing = l.bearing.roundToInt() % 360
+        }
+        if (mps != null) onSpeed(v)
+        watchRoad(l, v)
+        Roads.check(this, l.latitude, l.longitude, kmh >= MOVING_KMH, online) { runOnUiThread { if (!isDestroyed) onRoad() } }
+        if (fixAt - weatherAt > (if (kmh >= MOVING_KMH) WEATHER_DRIVING else WEATHER_EVERY)) fetchWeather()
+    }
+
+    private fun listener(onLoc: (Location) -> Unit) = object : LocationListener {
+        override fun onLocationChanged(l: Location) = onLoc(l)
         override fun onProviderEnabled(provider: String) {}
         override fun onProviderDisabled(provider: String) {}
         @Deprecated("Required on API < 29")
         override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
+    }
+
+    private val gps = listener { onFix(it) }
+    private val passive = listener { onFix(it) } // fixes other apps asked for (Google Maps navigating), at no cost
+    private val fused = listener { onFix(it) }
+
+    /**
+     * Speed over ground straight from the GPS chip's NMEA ($xxRMC, knots), used when no Location has arrived for
+     * 1.5 s: some head-unit GPS stacks print valid RMC sentences before Android hands out a fix.
+     */
+    private val nmea = android.location.OnNmeaMessageListener { msg, _ ->
+        val k = rmcKmh(msg) ?: return@OnNmeaMessageListener
+        nmeaAt = SystemClock.elapsedRealtime()
+        if (nmeaAt - fixAt > 1500) ui.post { onSpeed(if (k <= 3.6f) 0f else k) }
     }
 
     /** Wi-Fi/cell position, used only after 10 s without a GPS fix. Never speed, distance or trips. */
@@ -565,25 +611,46 @@ class MainActivity : Activity() {
         gauge.setSpeed(v)
         speedLabel.text = if (heading.isEmpty()) "KM/H" else "KM/H · $heading"
         stage.moving = v >= MOVING_KMH
-        if (stage.moving) pulse?.cancel()
+        if (stage.moving) { pulse?.cancel(); keyDialog?.dismiss(); keyDialog = null } // no keyboard while moving (rule 5)
         colourSpeed(v)
         updateGlance()
     }
 
-    /** No fresh reading for 3 s: show "--" (never 0 when the speed isn't known), and count as stopped. */
+    /** No fresh reading for 3 s: show "--", never 0 when the speed isn't known. */
     private fun speedUnknown() {
         speedKnown = false
-        kmh = 0f
+        // kmh and stage.moving keep the last real reading: a GPS dropout under a flyover is not a stop (rule 5 fails closed)
         speed.text = "--"
         bubble.setSpeed(null)
         gauge.setSpeed(0f)
         speedLabel.text = "KM/H"
-        stage.moving = false
         colourSpeed(null)
-        updateGlance()
     }
 
-    private fun limit() = prefs.getInt("speed_limit", 70)
+    /** The road's legal limit from OpenStreetMap while it's fresh (2 min), else the chip the driver chose. */
+    private fun limit() = roadLimit() ?: prefs.getInt("speed_limit", 70)
+
+    private fun roadLimit() = Roads.road?.takeIf { System.currentTimeMillis() - it.at < 120_000 }?.limit
+
+    /** A new road answer: the limit and its chips, the road line, and traffic callouts (each said once). */
+    private fun onRoad() {
+        showLimit()
+        if (speedKnown) colourSpeed(kmh)
+        val t = Roads.traffic?.takeIf { System.currentTimeMillis() - it.at < 120_000 } ?: return
+        val now = SystemClock.elapsedRealtime()
+        if (kmh < MOVING_KMH || now - trafficSaidAt < 5 * 60_000) return
+        when {
+            t.closed -> { trafficSaidAt = now; speak("The road ahead is reported closed.") }
+            t.freeKmh >= 30 && t.kmh < t.freeKmh * 0.6 -> {
+                trafficSaidAt = now
+                speak("Slow traffic here: ${t.kmh} kilometres an hour, usually ${t.freeKmh}.")
+            }
+        }
+    }
+
+    private fun roadLine(): String? = Roads.road?.takeIf { System.currentTimeMillis() - it.at < 300_000 }?.let { r ->
+        listOfNotNull(r.name ?: r.ref, r.limit?.let { "limit $it" }).joinToString(" · ").ifEmpty { null }
+    }
 
     /** Champagne under the limit, amber from limit+1, red from limit+10, 3 km/h hysteresis. Red chimes once a minute. */
     private fun colourSpeed(v: Float?) {
@@ -606,7 +673,7 @@ class MainActivity : Activity() {
         if (spoken) speak("Limit $v.")
     }
 
-    private fun showLimit() { val l = limit(); chips.forEach { (v, chip) -> chip.isSelected = v == l } }
+    private fun showLimit() { val l = limit(); chips.forEach { (v, chip) -> chip.isSelected = v == l } } // a road limit like 60 lights none
 
     /** A soft two-note chime (sine, rounded envelope) on the speech usage, generated: no sound file. */
     private fun chime() = Thread {
@@ -659,17 +726,37 @@ class MainActivity : Activity() {
             lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, gps, Looper.getMainLooper())
             lm.registerGnssStatusCallback(gnss, ui)
             gpsOn = true
+            assistGps(lm)
             lastLoc = lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)
                 ?: lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
             fetchWeather()
         } catch (e: Exception) {
             Log.w(TAG, "GPS unavailable: $e")
         }
-        try { // separate: a player without a network provider must not stop GPS
-            lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 5000L, 0f, net, Looper.getMainLooper())
-        } catch (e: Exception) {
-            Log.w(TAG, "network location unavailable: $e")
-        }
+        // Each extra source on its own: one the player refuses must not stop the others.
+        speedSources = listOf("gps")
+        fun extra(name: String, start: () -> Unit) = try { start(); speedSources = speedSources + name } catch (e: Exception) { Log.i(TAG, "$name: $e") }
+        extra("network") { lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 5000L, 0f, net, Looper.getMainLooper()) }
+        extra("passive") { lm.requestLocationUpdates(LocationManager.PASSIVE_PROVIDER, 1000L, 0f, passive, Looper.getMainLooper()) }
+        extra("fused") { lm.requestLocationUpdates(FUSED, 1000L, 0f, fused, Looper.getMainLooper()) }
+        extra("nmea") { if (Build.VERSION.SDK_INT >= 30) lm.addNmeaListener(mainExecutor, nmea) else @Suppress("DEPRECATION") lm.addNmeaListener(nmea, ui) }
+        Logbook.gpsLog(this, "sources: ${speedSources.joinToString()}")
+    }
+
+    /**
+     * Assisted GPS: injects network time and the satellite almanac (XTRA, called PSDS from Android 11) when online,
+     * so a cold start needs minutes less sky time. The player's mean time to first fix was 175 s (dumpsys GNSS KPI).
+     */
+    private fun assistGps(lm: LocationManager) {
+        val now = SystemClock.elapsedRealtime()
+        if (now - assistAt < 30 * 60_000L && assistAt > 0) return
+        assistAt = now
+        Thread {
+            val done = listOf("force_time_injection", "force_psds_injection", "force_xtra_injection").filter {
+                try { lm.sendExtraCommand(LocationManager.GPS_PROVIDER, it, null) } catch (e: Exception) { false }
+            }
+            Logbook.gpsLog(this, "assist: ${done.ifEmpty { listOf("none accepted") }.joinToString()}")
+        }.start()
     }
 
     private fun fetchWeather() {
@@ -822,7 +909,7 @@ class MainActivity : Activity() {
     /** Everything the offline voice can hear: the commands below and every saved place (grammar mode, plus [unk]). */
     private fun phrases(): List<String> {
         val names = places().keys().asSequence().toList() + "home"
-        return names.flatMap { listOf(it, "navigate to $it", "take me to $it", "go to $it") } + COMMANDS
+        return names.flatMap { listOf(it, "navigate to $it", "take me to $it", "go to $it") } + COMMANDS + NOT_NOW
     }
 
     /** Offline grammar (SPEC › Voice). */
@@ -857,6 +944,10 @@ class MainActivity : Activity() {
             "open settings" -> openSystem()
             "show me the car" -> stage.spin()
             "mark hazard" -> markHazard()
+            "what road is this", "which road" -> speak(Roads.road?.let { r ->
+                listOfNotNull(r.name?.let { "This is $it" } ?: r.ref?.let { "This is the $it" } ?: "This road has no name on the map",
+                    r.limit?.let { "the limit is $it" } ?: "no speed limit is mapped").joinToString(", ") + "."
+            } ?: "I haven't read the road yet. It needs a GPS fix and internet.")
             "limit fifty" -> setLimit(50, spoken = true)
             "limit seventy" -> setLimit(70, spoken = true)
             "limit hundred", "limit one hundred" -> setLimit(100, spoken = true)
@@ -1017,7 +1108,7 @@ class MainActivity : Activity() {
         stGps.text = if (satsInView == 0) "0" else "$satsUsed/$satsInView"
         stGps.compoundDrawableTintList = c(if (speedKnown) R.color.champagne else R.color.text3)
         stGps.setTextColor(getColor(if (speedKnown) R.color.champagne else R.color.text3))
-        val g = if (speedKnown) "GPS · $satsUsed sats" else "No GPS · $satsInView sats"
+        val g = if (speedKnown) roadLine() ?: "GPS · $satsUsed sats" else "No GPS · $satsInView sats"
         if (gpsLine.text.toString() != g) gpsLine.text = g
         val cm = getSystemService(ConnectivityManager::class.java)
         online = cm.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
@@ -1089,7 +1180,7 @@ class MainActivity : Activity() {
 
     /** Names the current GPS position. Parked only: no keyboard while moving (CLAUDE.md rule 5). */
     private fun saveSpot() {
-        if (kmh >= MOVING_KMH) { speak("Save a place when the car is stopped."); return }
+        if (!speedKnown || kmh >= MOVING_KMH) { speak("Save a place when the car is stopped with a GPS fix."); return }
         val l = lastLoc?.takeIf { it.provider == LocationManager.GPS_PROVIDER && SystemClock.elapsedRealtime() - fixAt < 30_000 }
             ?: run { info("Save this spot", "No GPS fix yet. Places are saved from a GPS fix only, so navigation lands in the right place."); return }
         val field = EditText(this).apply {
@@ -1098,14 +1189,15 @@ class MainActivity : Activity() {
             filters = arrayOf(InputFilter.LengthFilter(24))
             isSingleLine = true
         }
-        AlertDialog.Builder(this, R.style.AquaDialog).setTitle("Save this spot").setView(field)
+        keyDialog = AlertDialog.Builder(this, R.style.AquaDialog).setTitle("Save this spot").setView(field)
             .setPositiveButton("Save") { _, _ ->
                 val name = field.text.toString().lowercase(Locale.UK).filter { it.isLetter() || it == ' ' }.trim().replace(Regex(" +"), " ")
                 if (name.isEmpty()) return@setPositiveButton
                 val at = "${l.latitude},${l.longitude}"
                 if (name == "home") prefs.edit().putString("home", at).apply()
                 else prefs.edit().putString("places", places().put(name, at).toString()).apply()
-                speak("Saved. Say take me to $name.")
+                val unknown = Ears.unknownWords(name)
+                speak(if (unknown.isEmpty()) "Saved. Say take me to $name." else "Saved. Pick it in Navigate: voice doesn't know the word ${unknown.first()}.")
             }.setNegativeButton("Cancel", null).show()
     }
 
@@ -1148,7 +1240,7 @@ class MainActivity : Activity() {
     private fun watchPhone() {
         val bt = getSystemService(BluetoothManager::class.java)?.adapter ?: return
         val l = object : BluetoothProfile.ServiceListener {
-            override fun onServiceConnected(p: Int, proxy: BluetoothProfile) { btProxies += p to proxy }
+            override fun onServiceConnected(p: Int, proxy: BluetoothProfile) { if (isDestroyed) bt.closeProfileProxy(p, proxy) else btProxies += p to proxy }
             override fun onServiceDisconnected(p: Int) { btProxies.removeAll { it.first == p } }
         }
         for (p in intArrayOf(11, 16, BluetoothProfile.HEADSET, BluetoothProfile.A2DP))
@@ -1260,7 +1352,7 @@ class MainActivity : Activity() {
      * Latin script and about 1,130 in Sinhala, under the 1,500 the Mini App allows.
      */
     private fun snapshot(drop: Set<String> = emptySet(), nonce: String? = null): String {
-        val gpsOk = fixAt > 0 && SystemClock.elapsedRealtime() - fixAt < 10_000
+        val gpsOk = speedKnown // a fresh GPS reading with speed
         val j = JSONObject().put("v", 1).put("t", System.currentTimeMillis() / 1000).put("c", callSign(this))
         prefs.getString("name", null)?.takeIf { it.isNotBlank() }?.let { j.put("n", it) }
         prefs.getString("plate", null)?.takeIf { it.isNotBlank() }?.let { j.put("p", it) }
@@ -1274,6 +1366,10 @@ class MainActivity : Activity() {
         if (pendingDest != null) j.put("d", pendingLabel.take(80))
         CarListener.turn?.let { j.put("nav", it.take(80)) }
         Logbook.tripStats(this)?.let { (top, over) -> j.put("mx", top).put("ov", over) } // current trip, else the last one
+        Roads.road?.takeIf { System.currentTimeMillis() - it.at < 300_000 }?.let { r ->
+            (r.name ?: r.ref)?.let { j.put("rd", it.take(40)) }
+            r.limit?.let { j.put("lm", it) }
+        }
         drop.forEach { j.remove(it) }
         nonce?.let { j.put("x", it) } // group launches only: proves an action came from a card this car posted
         if (nonce != null) prefs.getString("tg_bot", null)?.takeIf { it.isNotBlank() }?.let { j.put("b", it) } // the app's t.me link
@@ -1337,7 +1433,8 @@ class MainActivity : Activity() {
         val plate = prefs.getString("plate", "").orEmpty()
         return listOf(
             callSign(this) + if (plate.isBlank()) "" else " · $plate",
-            if (kmh >= MOVING_KMH) "Driving ${kmh.roundToInt()} km/h" else "Parked" + (lastLoc?.let { " · ${mapLink(it)}" } ?: ""),
+            if (!speedKnown && kmh >= MOVING_KMH) "Driving, no GPS fix" else if (kmh >= MOVING_KMH) "Driving ${kmh.roundToInt()} km/h"
+            else "Parked" + (lastLoc?.let { " · ${mapLink(it)}" } ?: ""),
             "Fuel: " + (Logbook.fuelLine(this) ?: "send /fuel 5000 in Fuel & Costs after a fill"),
             "Last trip: " + (Logbook.lastTripLine(this) ?: "none yet"),
             "Next: " + (Logbook.nextReminder(this) ?: "no reminders yet; /remind oil 5000km in Service & Reminders"),
@@ -1558,6 +1655,12 @@ class MainActivity : Activity() {
     }
 
     private var speedKnown = false
+    private var nmeaAt = 0L
+    private var gpsFirstAt = 0L
+    private var assistAt = 0L
+    private var askWhenReady = false
+    private var trafficSaidAt = -300_000L
+    private var keyDialog: AlertDialog? = null
     private var speedAt = 0L
     private var satsInView = 0
     private var satsUsed = 0
@@ -1604,15 +1707,24 @@ class MainActivity : Activity() {
         /** Fixed phrases the offline voice listens for (saved places are added per listen). */
         private val COMMANDS = listOf("take me home", "go home", "save this as home", "open car play", "phone link", "play", "pause",
             "next", "previous", "what time is it", "how fast", "weather", "status", "good morning", "who are you", "open settings",
-            "show me the car", "mark hazard", "limit fifty", "limit seventy", "limit hundred", "limit one hundred", "say hello",
+            "show me the car", "mark hazard", "what road is this", "which road", "limit fifty", "limit seventy", "limit hundred", "limit one hundred", "say hello",
             "not now", "no", "cancel", "no thanks", "nothing", "not yet")
         private const val WEATHER_EVERY = 30 * 60_000L
         private const val WEATHER_DRIVING = 15 * 60_000L
+        private const val FUSED = "fused" // LocationManager.FUSED_PROVIDER is public from API 31; the provider exists on 30
+        @Volatile var speedSources = listOf<String>()
 
         /**
          * Speed colour level: 0 under the limit, 1 amber (limit+1 to limit+9), 2 red (limit+10 and up). Rising is
          * immediate; falling waits until the speed is 3 km/h under the threshold, so the colour doesn't flicker.
          */
+        /** Speed over ground in km/h from a valid ($xxRMC, status A) NMEA sentence, else null. */
+        fun rmcKmh(msg: String): Float? {
+            val f = msg.trim().substringBefore('*').split(',')
+            if (f.size < 8 || !f[0].endsWith("RMC") || f[2] != "A") return null
+            return f[7].toFloatOrNull()?.let { it * 1.852f }
+        }
+
         fun speedLevel(current: Int, kmh: Int, limit: Int): Int {
             fun raw(v: Int) = when { v >= limit + 10 -> 2; v >= limit + 1 -> 1; else -> 0 }
             val now = raw(kmh)
@@ -1692,10 +1804,12 @@ class MainActivity : Activity() {
             else @Suppress("DEPRECATION") pm.queryIntentActivities(i, 0)
         }
 
-        fun findPhoneLink(pm: PackageManager): ResolveInfo? = launchables(pm).let { all ->
-            all.firstOrNull { it.activityInfo.packageName == CARPLAY.packageName && it.activityInfo.name == CARPLAY.className }
-                ?: all.firstOrNull { r -> PHONE_LINK.any { it in r.loadLabel(pm).toString().lowercase(Locale.ROOT) } }
-        }
+        @Suppress("DEPRECATION") // the flags overload is API 33+; minSdk 26
+        fun findPhoneLink(pm: PackageManager): ResolveInfo? = pm.resolveActivity(Intent().setComponent(CARPLAY), 0)
+            ?: launchables(pm).let { all ->
+                all.firstOrNull { it.activityInfo.packageName == CARPLAY.packageName }
+                    ?: all.firstOrNull { r -> PHONE_LINK.any { it in r.loadLabel(pm).toString().lowercase(Locale.ROOT) } }
+            }
 
         fun sky(code: Int) = when (code) {
             0 -> "clear"
@@ -1717,6 +1831,7 @@ class MainActivity : Activity() {
                 a.runOnUiThread {
                     after()
                     if (link == null) { Toast.makeText(a, "That token didn't work, or there's no internet.", Toast.LENGTH_LONG).show(); return@runOnUiThread }
+                    if (a.isFinishing || a.isDestroyed) return@runOnUiThread // left the screen during getMe; the code is saved
                     // t.me/<bot>?start=<code> makes Telegram send "/start <code>" itself, so nothing is typed.
                     val url = "https://t.me/${link.first}?start=${link.second}"
                     val qr = android.widget.ImageView(a).apply {

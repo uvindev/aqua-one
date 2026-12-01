@@ -190,6 +190,12 @@ class SystemActivity : Activity() {
     }
 
     private fun takeBotToken() {
+        // `--es tomtom_key <key>`: the optional live-traffic key, provisioned like the bot token, never in the APK.
+        intent.getStringExtra("tomtom_key")?.trim()?.let { k ->
+            intent.removeExtra("tomtom_key")
+            if (Regex("[A-Za-z0-9]{20,64}").matches(k)) { MainActivity.prefs(this).edit().putString("tomtom_key", k).apply(); toast("Live traffic key saved.") }
+            else toast("That isn't a TomTom key.")
+        }
         val token = intent.getStringExtra("bot_token")?.trim() ?: return
         intent.removeExtra("bot_token")
         if (!MainActivity.TOKEN.matches(token)) { toast("That isn't a bot token."); return }
@@ -345,6 +351,7 @@ class SystemActivity : Activity() {
         log("Location ${granted(Manifest.permission.ACCESS_FINE_LOCATION)}, microphone ${granted(Manifest.permission.RECORD_AUDIO)}")
         log("Notification access ${if (notifyGranted()) "granted" else "missing"}, overlay ${if (Settings.canDrawOverlays(this)) "granted" else "missing"}")
         log("Offline voice (Vosk): ${Ears.state}")
+        Logbook.gpsLogTail(this, 8).forEach { log("gps.log $it") }
         diagTts?.shutdown()
         diagTts = TextToSpeech(this) { status ->
             val t = diagTts ?: return@TextToSpeech
@@ -441,6 +448,9 @@ class SystemActivity : Activity() {
             "Speech services: $recognisers",
             "voice_recognition_service: ${Settings.Secure.getString(contentResolver, "voice_recognition_service") ?: "(not set)"}",
             "Voice: ${MainActivity.voiceState}",
+            "Speed sources: ${MainActivity.speedSources.joinToString().ifEmpty { "not started" }}",
+            "Road: " + (Roads.road?.let { r -> listOfNotNull(r.name, r.ref, r.limit?.let { "limit $it" }).joinToString(" · ").ifEmpty { "no named road" } } ?: "not looked up yet") +
+                (if (MainActivity.prefs(this).contains("tomtom_key")) ", live traffic on" else ", live traffic off (no key)"),
             "Offline voice (Vosk): ${Ears.state}",
             "Microphone ${if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) "granted" else "missing"}",
             "Headlights ${MainActivity.LIGHTS_KEY}: ${lights ?: "(missing)"}${when (lights) { "1" -> " (on)"; "0" -> " (off)"; else -> "" }}",
