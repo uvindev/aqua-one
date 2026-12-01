@@ -22,6 +22,7 @@ object Ears {
     @Volatile var state = "not loaded"
     private var model: Model? = null
     private var service: SpeechService? = null
+    private var rec: Recognizer? = null
     val ready get() = model != null
 
     /** Unpacks (first run only) and loads the model off the main thread. Safe to call more than once. */
@@ -48,17 +49,16 @@ object Ears {
         stop()
         val grammar = JSONArray(phrases.map { it.lowercase() }.distinct() + "[unk]").toString()
         return try {
-            val rec = Recognizer(m, 16000f, grammar)
+            val r = Recognizer(m, 16000f, grammar).also { rec = it }
             var done = false
             fun finish(json: String?) {
                 if (done) return
                 done = true
-                stop()
-                rec.close() // native memory: one recognizer per listen
+                stop() // also frees the recognizer
                 val raw = json?.let { runCatching { JSONObject(it).optString("text") }.getOrNull() }.orEmpty().trim()
                 onText(if (raw.isEmpty()) null else raw.replace("[unk]", "").trim())
             }
-            service = SpeechService(rec, 16000f).also {
+            service = SpeechService(r, 16000f).also {
                 it.startListening(object : RecognitionListener {
                     override fun onPartialResult(hypothesis: String?) {}
                     override fun onResult(hypothesis: String?) { finish(hypothesis) } // end of the first utterance
@@ -70,12 +70,26 @@ object Ears {
             true
         } catch (e: Exception) {
             Log.w(MainActivity.TAG, "listen failed: $e")
+            stop() // frees a recognizer whose SpeechService couldn't open the microphone
             false
         }
     }
 
+    /** cancel(), not stop(): stop() still posts a final result, which would run a command after a cancelled listen. */
     fun stop() {
-        service?.let { it.stop(); it.shutdown() }
+        service?.let { it.cancel(); it.shutdown() }
         service = null
+        rec?.close() // the audio thread has ended: safe to free the native recognizer
+        rec = null
+    }
+
+    private interface Vocab : com.sun.jna.Library { fun vosk_model_find_word(model: com.sun.jna.Pointer, word: String): Int }
+    private val vocab by lazy { runCatching { com.sun.jna.Native.load("vosk", Vocab::class.java) }.getOrNull() }
+
+    /** Words of [phrase] the model's vocabulary lacks: a saved place the voice could never hear. Empty if unknown. */
+    fun unknownWords(phrase: String): List<String> {
+        val m = model ?: return emptyList()
+        val v = vocab ?: return emptyList()
+        return phrase.lowercase().split(' ').filter { it.isNotBlank() && runCatching { v.vosk_model_find_word(m.pointer, it) < 0 }.getOrDefault(false) }
     }
 }
