@@ -150,6 +150,16 @@ h1 { font: 400 44px/1.02 "Instrument Serif", serif; letter-spacing: -.015em; ove
 .field input:focus { outline: none; border-color: var(--champagne); }
 .hint { color: var(--text2); font-size: 14px; border-radius: 16px; padding: 12px 14px; }
 
+/* Read-only (cached snapshot, or no way to send): no action controls. */
+.ro .act { display: none !important; }
+
+/* Skeleton while the cache is read */
+.skel { display: grid; gap: 12px; }
+.skel i { display: block; height: 72px; border-radius: 24px; background: var(--glass); box-shadow: var(--rim); animation: pulse 1.4s ease-in-out infinite; }
+.skel i:first-child { height: 34px; width: 60%; border-radius: 17px; }
+.skel i:last-child { height: 180px; }
+@keyframes pulse { 50% { opacity: .5; } }
+
 /* Find my car */
 .find { justify-items: center; text-align: center; padding-top: 8px; }
 .dial { position: relative; width: min(300px, 80vw); aspect-ratio: 1; margin: 8px 0; }

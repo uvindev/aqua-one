@@ -35,6 +35,8 @@
     <div class="dots" id="dots" aria-hidden="true"></div>
   </header>
 
+  <div class="skel" id="skel" aria-label="Loading" hidden><i></i><i></i><i></i></div>
+
   <div class="card empty" id="empty">
     <h2 class="serif">No snapshot yet</h2>
     <p class="sub">Open me from the Aqua One button in your chat with the bot, or from the card in Aqua One HQ.</p>
@@ -94,6 +96,12 @@
       <p class="sub">Type, then tap <b>Send to car</b> below.</p>
       <button type="button" id="cancel" hidden>Cancel</button>
     </form>
+  </section>
+
+  <section class="card" id="a2hs" aria-labelledby="a2hs-h" hidden>
+    <h2 class="label" id="a2hs-h">Home screen</h2>
+    <p class="sub">Put Aqua One on your home screen. It opens on the last saved snapshot, so finding the car is one tap.</p>
+    <button type="button" class="button" id="a2hs-b">Add to Home Screen</button>
   </section>
 
   <p class="hint" id="hint" hidden>Actions: use the Open Aqua One button under the chat</p>

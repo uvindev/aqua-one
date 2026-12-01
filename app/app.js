@@ -48,9 +48,28 @@ function snapshot() {
     const b = m ? m[1] : startParam();
     if (!b) return null;
     const b64 = b.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - b.length % 4) % 4);
-    const o = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(atob(b64), c => c.charCodeAt(0))));
-    return o && typeof o === 'object' && !Array.isArray(o) && o.v === 1 ? o : null;
+    return valid(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(atob(b64), c => c.charCodeAt(0)))));
   } catch { return null; }
+}
+const valid = o => o && typeof o === 'object' && !Array.isArray(o) && o.v === 1 ? o : null;
+const parse = j => { try { return JSON.parse(j); } catch { return null; } };
+
+// Snapshot cache. DeviceStorage (9.0, stays on the phone), else localStorage. Never CloudStorage: the
+// snapshot carries the car's position, often home. The nonce x is stripped before it is written.
+function local(k, v) { try { return v === undefined ? localStorage.getItem('aq.' + k) : localStorage.setItem('aq.' + k, v); } catch { return null; } }
+function devGet(k, cb) {
+  let done = false;
+  const fin = v => { if (!done) { done = true; cb(v); } };
+  setTimeout(() => fin(local(k)), 1500); // a client that never answers
+  if (has('9.0') && tg.DeviceStorage) try { return tg.DeviceStorage.getItem(k, (e, v) => fin(!e && v ? v : local(k))); } catch { /* unsupported */ }
+  fin(local(k));
+}
+function devSet(k, v) { local(k, v); run('9.0', t => t.DeviceStorage.setItem(k, v)); }
+function saveSnap(o) {
+  const c = { ...o };
+  delete c.x;
+  // Keyboard-button snapshots can be older than the menu's: never replace a newer one.
+  devGet('snap', old => { const p = valid(parse(old)); if (!(p && (when(p.t) || 0) > (when(c.t) || 0))) devSet('snap', JSON.stringify(c)); });
 }
 
 // The fragment is untrusted: type-check every field, show it with textContent only.
@@ -233,7 +252,7 @@ function li(text, dot) {
   return el;
 }
 
-function render(s) {
+function render(s, ro) {
   $('empty').hidden = true;
   const call = str(s.c, 40), name = str(s.n, 40), plate = str(s.p, 24);
   if (call) put($('call'), call);
@@ -257,7 +276,10 @@ function render(s) {
   else if (s.g === false) items.push(li('No GPS fix'));
   if (tt !== null) items.push(li(`as of ${new Date(tt * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`));
   strip.append(...items);
-  if (stale) {
+  if (ro) {
+    put($('stale'), `Saved snapshot${tt === null ? '' : ` from ${ago(age)} ago`}. Read-only: open Aqua One from the chat for live data and actions.`);
+    $('stale').hidden = false;
+  } else if (stale) {
     put($('stale'), `This snapshot is ${ago(age)} old. Send /app in the chat for a fresh one.`);
     $('stale').hidden = false;
   }
@@ -302,7 +324,10 @@ function render(s) {
 
   // 6 Actions: keyboard launch only, read-only otherwise
   // Keyboard launch: sendData. Any other launch inside Telegram (the HQ card): actions go via the private chat.
-  if (keyboardLaunch() || (inTelegram() && has('6.1'))) actions(); else $('hint').hidden = false;
+  // A cached snapshot is read-only: no action controls at all.
+  document.body.classList.toggle('ro', !!ro);
+  if (ro) return;
+  if (keyboardLaunch() || (inTelegram() && has('6.1'))) actions(); else { document.body.classList.add('ro'); $('hint').hidden = false; }
 }
 
 const P = (cx, cy, r, a) => [cx + r * Math.cos(a * Math.PI / 180), cy + r * Math.sin(a * Math.PI / 180)].map(v => v.toFixed(2)).join(' ');
@@ -498,5 +523,23 @@ $('f-retry').addEventListener('click', () => {
   fx.why = ''; fdraw(); poll();
 });
 
-const snap = snapshot();
-if (snap) render(snap);
+// ---------- Home screen ----------
+// The home-screen icon opens the Main Mini App with no snapshot: the cache below answers it.
+run('8.0', t => {
+  t.checkHomeScreenStatus(st => { $('a2hs').hidden = !(st === 'missed' || st === 'unknown'); });
+  t.onEvent('homeScreenAdded', () => { $('a2hs').hidden = true; });
+});
+$('a2hs-b').addEventListener('click', () => run('8.0', t => t.addToHomeScreen()));
+
+let snap = snapshot();
+if (snap) { render(snap); saveSnap(snap); } else {
+  $('empty').hidden = true; $('skel').hidden = false;
+  devGet('snap', j => {
+    $('skel').hidden = true;
+    const o = valid(parse(j));
+    if (!o) return void ($('empty').hidden = false);
+    delete o.x;
+    snap = o;
+    render(o, true);
+  });
+}
