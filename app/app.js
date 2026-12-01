@@ -75,7 +75,7 @@ function devGet(k, cb) {
 function devSet(k, v) { local(k, v); run('9.0', t => t.DeviceStorage.setItem(k, v)); }
 // Persist only #s= snapshots (the bot's own buttons), never start_param, and only inside Telegram (initData present).
 const trusted = () => { try { return fromHash && !!tg.initData; } catch { return false; } };
-const KEEP = 'v t c n p s k h la lo w tk td g d nav pt tr fu rm pl sl rd lm'.split(' ');
+const KEEP = 'v t c n p s k h la lo w tk td g d nav pt tr fu rm rk pl sl rd lm'.split(' ');
 function saveSnap(o) {
   if (!trusted() || typeof o.t !== 'number') return;
   const c = {};
@@ -643,8 +643,9 @@ function fuel(s) {
   put($('fu-kml'), kml ? `${(kml / 10).toFixed(1)} km/l` : '—');
   $('fu-none').hidden = !!(rs || kml);
   const rm = str(s.rm, 40);
-  // The reminder's key for `done` is taken from the first word ("Oil in 420 km" -> oil): a guess, see the report.
-  rmKey = ((/^\p{L}+/u.exec(rm) || [''])[0]).toLowerCase().slice(0, 16);
+  // rk: the car's key for that reminder. Without it, guess from the first word ("Oil in 420 km" -> oil).
+  const rk = typeof s.rk === 'string' && /^[\p{L}\p{N}_-]{1,24}$/u.test(s.rk) ? s.rk : '';
+  rmKey = rk || ((/^\p{L}+/u.exec(rm) || [''])[0]).toLowerCase().slice(0, 16);
   put($('rm-t'), rm); $('rm-card').hidden = !rm;
   $('rm-done').textContent = `Mark ${rmKey} done`; $('rm-done').hidden = !rmKey;
 }
