@@ -148,6 +148,7 @@ class MainActivity : Activity() {
         tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(id: String?) = runOnUiThread { setDot(Dot.SPEAKING) }
             override fun onDone(id: String?) = runOnUiThread { doneSpeaking() }
+            override fun onStop(id: String?, interrupted: Boolean) = runOnUiThread { doneSpeaking() } // tts.stop() lands here, not onDone
             override fun onError(id: String?, code: Int) = runOnUiThread { doneSpeaking() }
             @Deprecated("Required by the abstract class")
             override fun onError(id: String?) = runOnUiThread { doneSpeaking() }
