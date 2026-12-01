@@ -163,6 +163,7 @@ Collected from the player at `192.168.1.161` with `logcat`, `dumpsys`, `pm` and 
 | Wireless CarPlay / AirPlay / Android Auto | `com.imotor.phoneconnect/.Carplay`, `.Airplay`, `.AndroidAuto` |
 | Stock home | `com.android.launcher3` (with `com.imotor.launcher3` quickstep) |
 | Media session owner seen | `com.carletter.car` |
+| Google Maps (`com.google.android.apps.maps`) | Google's own UI, which no other app can restyle. To match the cockpit: Maps › profile › Settings › Theme › Always in dark theme (one tap on the player) |
 
 **Memory and start.** 0.6.1: 159 MB PSS (map). 0.7.0 with the speech model loaded: 153 to 169 MB PSS (native heap about 132 to 142 MB is the Vosk model), above the 120 MB budget, with about 700 MB still available on the player. Cold start (`am start -W`): 0.6.1 918 to 1062 ms; 0.7.0 923 to 1047 ms.
 
