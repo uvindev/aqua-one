@@ -96,7 +96,7 @@ curl -s -X POST $F/pushupdate -d "{\"callback_query\":{\"id\":\"c1\",\"from\":{\
 wait_poll
 check "Confirm tapped by someone else is ignored" "q \"sys.exit(0 if not any(x['p'].get('text','').startswith('Sent to the car: Galle Face Green') for x in c) else 1)\""
 curl -s -X POST $F/pushupdate -d "{\"callback_query\":{\"id\":\"c2\",\"from\":{\"id\":42},\"message\":{\"chat\":{\"id\":999}},\"data\":\"$CB\"}}" >/dev/null
-wait_poll
+wait_poll; wait_poll # the reply goes out at the poll after the tap
 check "Uvin's Confirm sets the destination, callback answered" "q \"sys.exit(0 if any(x['p'].get('text','').startswith('Sent to the car: Galle Face Green') for x in c) and any(x['m']=='answerCallbackQuery' for x in c) else 1)\""
 curl -s -X POST $F/pushupdate -d "{\"callback_query\":{\"id\":\"c3\",\"from\":{\"id\":42},\"message\":{\"chat\":{\"id\":999}},\"data\":\"$CB\"}}" >/dev/null
 wait_poll
@@ -122,6 +122,7 @@ wait_poll 12
 check "live location started in Parked (thread 13, live_period)" "q \"sys.exit(0 if any(x['m']=='sendLocation' and x['p'].get('message_thread_id')=='13' and 'live_period' in x['p'] for x in c) else 1)\""
 check "speeding alert in Alerts (thread 14)" "q \"sys.exit(0 if any(x['p'].get('text','').startswith('Speeding:') and x['p'].get('message_thread_id')=='14' for x in c) else 1)\""
 check "no hazard warning for the spot just marked" "q \"sys.exit(0 if not any('Hazard warning' in x['p'].get('text','') for x in c) else 1)\""
+$A emu geo fix 79.8612 6.9310 0 8 0 >/dev/null; sleep 2 # stopped before ACC off: the emulator keeps replaying the last fix
 $A shell input keyevent KEYCODE_SLEEP; wait_poll 14
 check "landing report in Trips (thread 12)" "q \"r=[x['p']['text'] for x in c if x['p'].get('message_thread_id')=='12' and x['p'].get('text','').startswith('Trip:')]; print('     ', r[:1]); sys.exit(0 if r else 1)\""
 check "live location stopped, final pin + Parked line in thread 13" "q \"sys.exit(0 if any(x['m']=='stopMessageLiveLocation' for x in c) and any(x['m']=='sendLocation' and 'live_period' not in x['p'] for x in c) and any(x['p'].get('text','').startswith('Parked at') for x in c) else 1)\""

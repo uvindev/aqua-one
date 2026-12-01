@@ -12,7 +12,24 @@ Code for M0 + M1 and the 8-angle car stage is written, builds clean (`assembleDe
 - v0.2.2: System › Offline (voice ready check, Maps and speech shortcuts). v0.2.1: welcome briefing + destination question, direct Telegram link (code-based linking), speed gauge, today stats, status line. QA on emulator: briefing in en-gb-x-gba, auto-listen, Telegram commands and attack cases (`tools/qa/fake_telegram.py`), guidance, route-card navigation, self-update 0.1.0 → 0.2.0 through GitHub.
 - Not done here: player install and photo, in-car diagnostics, real mic recognition, real bot token, night/lights check at 18:15. M3 plan: `docs/M3-GUIDE.md`.
 
-## Now: Telegram Mini App (v0.4.0, `docs/MINIAPP-PROMPT.md`)
+## Now: master fix list for 0.6.0 (2026-12-01)
+
+Player: Nakamichi `auto_rk_t20`, RK3326, Android 11, 1280×720 @160 dpi, Play Store present. One commit per item.
+
+- [x] 1 Headlights: `Settings.System carletter_night_mode` (1 on, 0 off) via ContentObserver; clock rule only when the key is missing. Emulator: `settings put system carletter_night_mode 1/0`, then delete
+- [x] 2 Speech: `<queries>` for RecognitionService + TTS_SERVICE; no RecognitionService → voice bar says "Install Google voice" and opens the Play listing
+- [x] 3 GPS: NETWORK_PROVIDER for position only after 10 s without a GPS fix; speed, distance and trips from GPS only
+- [x] 4 Map: play-services-maps, MapView in the cockpit after start-up, dark style, traffic, my-location dot, follows the car; tap → Google Maps; Home "Go" chip; key from `MAPS_API_KEY`, map hidden without it
+- [x] 5 System: Developer options button; notification access row shows granted or missing
+- [x] 6 Diagnostics summary block: GPS providers, satellites in view/used, fix age; recognition services, `voice_recognition_service`, mic; headlight key; notification access, Play services and app versions
+- [x] 7 Telegram HQ: run `tools/qa/hq_e2e.sh`, fix the failures, `/link` works in every topic (renamed or emoji names, `/link <topic>`)
+- [x] 8 Docs: HARDWARE › Results, ARCHITECTURE (maps, queries, key), lessons
+- [x] Added on request: one co-pilot pill per process (two showed on the player); bot token pre-filled from the clipboard plus a @BotFather / install-Telegram row in System
+- [x] Welcome briefing silent on the player: TTS init now retries at boot, language falls back en-GB → en-US → device, errors show as Voice in Diagnostics
+- [x] Map crash on old Play services (emulator GMS 20.18): `uses-library org.apache.http.legacy`
+- [ ] 9 `verify.sh` fails on a bot token in the repo or APK (proved with a planted token); bump to 0.6.0 (8); push main; GitHub release
+
+## Telegram Mini App (v0.4.0, `docs/MINIAPP-PROMPT.md`)
 
 Goal: the car sends a snapshot in a `web_app` button URL; a static Mini App on GitHub Pages shows it and sends actions back with `sendData`. No server.
 
