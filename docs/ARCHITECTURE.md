@@ -193,3 +193,12 @@ The keystore path and passwords go in `~/.gradle/gradle.properties`, never in th
 1. System › Check for update reads `version.json`. If `versionCode` is newer, it downloads `aqua-one-<versionCode>.apk` with `DownloadManager`, then checks the SHA-256, package name and version before opening the installer.
 2. It opens the installer through `DownloadManager.getUriForDownloadedFile` with the type `application/vnd.android.package-archive`. This needs no FileProvider or AndroidX.
 3. Permission: `REQUEST_INSTALL_PACKAGES`.
+
+## Live Mini App (0.7.13)
+
+The car broadcasts its snapshot to the Mini App while it is open, through Supabase Realtime Broadcast (project `zsyamtmlxhvgkeublkas`, Mumbai, no tables). `Live.kt` encrypts the snapshot JSON with AES-256-GCM (12-byte random IV, the channel id as associated data) and POSTs `{"c": base64url(iv‖ciphertext‖tag)}` to the public channel through `/realtime/v1/api/broadcast` with the publishable key, which is public by design. The channel id (16 random bytes) and the key (32 bytes) are made once on the car and kept in its prefs. They reach the Mini App only in the fragment of the bot's own button links (`#s=…&c=…&k=…`). Supabase, GitHub and the logs never see them or any plaintext. Unlinking Telegram makes new ones.
+
+- **Cadence:** every 5 s while driving and every 60 s parked, only when online. It sends at once at a trip end or a hazard mark, and synchronously at car off. `t` rises strictly with each send.
+- **Budget:** about 83,000 messages a month for 2 h of driving a day, plus one per message delivered to an open Mini App, against the free plan's 2M.
+- **Mini App:** loads supabase-js 2.120.0 pinned with SRI and decrypts with WebCrypto. It shows only a message that is fresh (2 min) and newer than the one shown. It keeps the ids only in the bot's DeviceStorage and rejoins after a server close.
+- **Pausing:** broadcast-only projects may pause after a quiet week, because Supabase counts database activity. After an hour of refused sends, the car posts one Telegram message a day to System.

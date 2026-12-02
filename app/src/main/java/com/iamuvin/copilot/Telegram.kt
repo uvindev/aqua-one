@@ -88,7 +88,8 @@ object Telegram {
     fun unlink(c: Context) = MainActivity.prefs(c).edit()
         .remove("tg_token").remove("tg_chat").remove("tg_user").remove("tg_user_name").remove("tg_code")
         .remove("tg_offset").remove("tg_out").remove("tg_link_until")
-        .remove("hq_chat").remove("hq_topics").remove("hq_card").remove("hq_card_text").remove("hq_live").remove("hq_live_at").apply()
+        .remove("hq_chat").remove("hq_topics").remove("hq_card").remove("hq_card_text").remove("hq_live").remove("hq_live_at")
+        .remove("live_ch").remove("live_k").apply() // new live channel and key at the next link: old Mini App links go dark
 
     // Guards only the prefs outbox, never a network call, so send() from the main thread never waits.
     private val outLock = Any()

@@ -87,4 +87,18 @@ class LogicTest {
         // haversine: 1 km of latitude
         assertEquals(1000.0, MainActivity.metres(la, 79.86, la + 1000 * deg, 79.86), 2.0)
     }
+
+    // Live Mini App: AES-256-GCM with the channel id bound in; anything tampered or keyed wrong never opens.
+    @Test fun liveSeal() {
+        val key = ByteArray(32) { it.toByte() }
+        val msg = """{"v":1,"t":1764650000,"k":48}""".toByteArray()
+        val sealed = Live.seal(key, "chanA", msg)
+        assertEquals(String(msg), String(Live.open(key, "chanA", sealed)))
+        assertTrue(Live.seal(key, "chanA", msg) != sealed) // a fresh IV every time
+        fun fails(f: () -> Unit) = try { f(); false } catch (e: Exception) { true }
+        assertTrue(fails { Live.open(key, "chanB", sealed) }) // another channel
+        assertTrue(fails { Live.open(ByteArray(32), "chanA", sealed) }) // another key
+        val bad = java.util.Base64.getUrlDecoder().decode(sealed).also { it[20] = (it[20].toInt() xor 1).toByte() }
+        assertTrue(fails { Live.open(key, "chanA", java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(bad)) })
+    }
 }

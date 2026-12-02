@@ -510,7 +510,8 @@ class MainActivity : Activity() {
             updateGlance()
             applyNight()
             updateStatus()
-            snapUrl = MINI_APP + snapshot()
+            snapUrl = MINI_APP + snapshot() + Live.fragment(this@MainActivity) // channel and key: in the fragment only
+            Live.tick(this@MainActivity, kmh >= MOVING_KMH, online) { snapJson().toString() }
             if (ownScreens == 0) { bubble.setSpeed(if (speedKnown) kmh else null); bubble.show() } else bubble.hide() // any Aqua One screen hides it
             if (kmh < MOVING_KMH) {
                 if (stoppedSince == 0L) stoppedSince = SystemClock.elapsedRealtime()
@@ -1709,7 +1710,11 @@ class MainActivity : Activity() {
      * Fields without a value are left out. Worst case (24-char names, 80-char route text) is about 570 URL characters in
      * Latin script and about 1,130 in Sinhala, under the 1,500 the Mini App allows.
      */
-    private fun snapshot(drop: Set<String> = emptySet(), nonce: String? = null): String {
+    private fun snapshot(drop: Set<String> = emptySet(), nonce: String? = null): String =
+        Base64.encodeToString(snapJson(drop, nonce).toString().toByteArray(), Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
+
+    /** The snapshot as JSON: the link (base64url, above) and the live broadcast (encrypted, Live.kt) share it. */
+    private fun snapJson(drop: Set<String> = emptySet(), nonce: String? = null): JSONObject {
         val gpsOk = speedKnown // a fresh GPS reading with speed
         val j = JSONObject().put("v", 1).put("t", System.currentTimeMillis() / 1000).put("c", callSign(this))
         prefs.getString("name", null)?.takeIf { it.isNotBlank() }?.let { j.put("n", it) }
@@ -1743,7 +1748,7 @@ class MainActivity : Activity() {
         drop.forEach { j.remove(it) }
         nonce?.let { j.put("x", it) } // group launches only: proves an action came from a card this car posted
         if (nonce != null) prefs.getString("tg_bot", null)?.takeIf { it.isNotBlank() }?.let { j.put("b", it) } // the app's t.me link
-        return Base64.encodeToString(j.toString().toByteArray(), Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
+        return j
     }
 
     /** Mini App text: no control or invisible format characters (bidi overrides, zero-width), at most 200 chars. */
@@ -1834,6 +1839,7 @@ class MainActivity : Activity() {
     private fun endTrip() {
         if (CarListener.turn == null) routeTo = null // trip over and Maps not navigating: stop the route check (a fuel stop keeps it)
         Logbook.endTrip(this)?.let { Telegram.send(this, it, "Trips") }
+        Live.force = true // trip over: the Mini App shows it at once
         Logbook.takeGpx()?.let { Telegram.sendFile(this, it, "Route of this trip (GPX)", "Trips") } // after the report, never before
         speedAlerted = false
         warnedHazards.clear()
@@ -1868,6 +1874,7 @@ class MainActivity : Activity() {
     private fun markHazard() {
         val l = lastLoc?.takeIf { satFix(it) } ?: run { speak("I don't have a GPS fix yet."); return }
         Logbook.markHazard(this, l.latitude, l.longitude)
+        Live.force = true
         warnedHazards.add(Logbook.hazardNear(this, l.latitude, l.longitude, 1f)) // no warning for the spot just marked
         speak("Hazard marked. I'll warn you here next time.")
     }
@@ -2045,6 +2052,8 @@ class MainActivity : Activity() {
                     phoneAt = 0L // no more long polls: the next round is a short one
                     kmh = 0f; stage.moving = false; gauge.setSpeed(0f) // car off is a real stop: no held speed into the next start
                     Thread { Telegram.flushNow(c) }.start() // before the player sleeps, not behind a poll in flight
+                    val parked = snapJson().toString()
+                    if (online) Thread { Live.sendNow(c, parked) }.start() // parked: the Mini App knows before the player sleeps
                     pollTelegram()
                     Ears.stop()
                     if (listening) stopListening() // a listen cut by ACC off must not block the mic at the next start

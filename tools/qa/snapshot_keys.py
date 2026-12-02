@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Fails if the car's snapshot (MainActivity.snapshot) has a field the Mini App (gh-pages app/app.js) never reads.
+"""Fails if the car's snapshot (MainActivity.snapJson) has a field the Mini App (gh-pages app/app.js) never reads.
 Any release that changes the snapshot therefore ships the Mini App with it. Run from the repo root (verify.sh does)."""
 import re, subprocess, sys
 
 src = open("app/src/main/java/com/iamuvin/copilot/MainActivity.kt", encoding="utf-8").read()
-start = src.index("private fun snapshot(")
+start = src.index("private fun snapJson(")
 body = src[start:src.index("\n    }\n", start)]
 keys = set(re.findall(r'\bj\.put\("([a-z]+)"', body))
 META = {"v"}  # the format version: read by the page's loader, not rendered
