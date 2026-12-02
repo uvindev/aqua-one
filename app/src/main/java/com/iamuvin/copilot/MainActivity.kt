@@ -227,6 +227,10 @@ class MainActivity : Activity() {
             addAction(Intent.ACTION_SCREEN_OFF)
         })
         watchPhone()
+        carSpeed.start()
+        // The head unit's navigation speed broadcast (what the stock launcher shows during navigation). Last fallback:
+        // used only when no GPS, NMEA, CAN or head-unit reading is fresh, and clamped to 0-250 (it can't be authenticated).
+        @android.annotation.SuppressLint("InlinedApi") registerReceiver(naviSpeed, IntentFilter(NAVI_SPEED), RECEIVER_EXPORTED)
         CarListener.onChange = { runOnUiThread { if (CarListener.turn == null) routeTo = null; showTurn(); guide() } } // Maps stopped: no more route checks
         contentResolver.registerContentObserver(Settings.System.getUriFor(LIGHTS_KEY), false, lightsWatch)
         readLights()
@@ -281,6 +285,8 @@ class MainActivity : Activity() {
         }
         getSystemService(BluetoothManager::class.java)?.adapter?.let { bt -> btProxies.forEach { (p, proxy) -> bt.closeProfileProxy(p, proxy) } }
         Ears.stop()
+        carSpeed.stop()
+        unregisterReceiver(naviSpeed)
         tts.shutdown()
         super.onDestroy()
     }
@@ -548,9 +554,12 @@ class MainActivity : Activity() {
     private fun onFix(l: Location) {
         if (!satFix(l)) return
         val prev = lastLoc
-        if (prev != null && prev.time == l.time && prev.provider == l.provider) return // the same fix from two listeners
+        seen(l.provider ?: "?", if (l.hasSpeed()) l.speed * 3.6f else null)
+        // The same fix from two listeners (gps + passive): compare Android's arrival clock, never the chip's timestamp,
+        // which some head-unit GPS chips repeat on every fix (that dropped every fix after the first).
+        if (prev != null && prev.provider == l.provider && kotlin.math.abs(l.elapsedRealtimeNanos - prev.elapsedRealtimeNanos) < 100_000_000L) return
         val prevSat = prev != null && satFix(prev)
-        val dt = if (prevSat) (l.time - prev!!.time) / 1000f else 0f
+        val dt = if (prevSat) secsBetween(prev!!, l) else 0f
         val mps = when {
             l.hasSpeed() -> l.speed
             prevSat && dt in 0.5f..3f -> prev!!.distanceTo(l) / dt
@@ -560,7 +569,7 @@ class MainActivity : Activity() {
         if (prevSat && mps != null && mps * 3.6f > 3f) {
             todayMetres += prev!!.distanceTo(l)
             Logbook.onMove(this, prev.distanceTo(l), mps * 3.6f, l.latitude, l.longitude)
-            todaySeconds += ((l.time - prev.time) / 1000L).coerceIn(0L, 5L)
+            todaySeconds += dt.toLong().coerceIn(0L, 5L)
             Logbook.track(this, l, mps * 3.6f, satsUsed)
         }
         if (prevSat && prev!!.hasSpeed() && l.hasSpeed()) tripEvents(prev, l)
@@ -573,13 +582,25 @@ class MainActivity : Activity() {
             heading = COMPASS[(((l.bearing + 22.5f) / 45f).toInt()) % 8]
             bearing = l.bearing.roundToInt() % 360
         }
-        if (mps != null) onSpeed(v)
+        if (mps != null && SystemClock.elapsedRealtime() - carSpeedAt > 2000) onSpeed(v) // the car's own speed wins while fresh
         watchRoad(l, v)
         Roads.check(this, l.latitude, l.longitude, kmh >= MOVING_KMH, online) { runOnUiThread { if (!isDestroyed) onRoad() } }
         if (kmh >= MOVING_KMH) Roads.traffic(this, l.latitude, l.longitude, bearing, online) { runOnUiThread { if (!isDestroyed) onRoad() } }
         routeCheck(l)
         if (fixAt - weatherAt > (if (kmh >= MOVING_KMH) WEATHER_DRIVING else WEATHER_EVERY)) fetchWeather()
     }
+
+    /** Seconds between two fixes by Android's monotonic arrival clock (the chip's own time can repeat or jump). */
+    private fun secsBetween(a: Location, b: Location) = (b.elapsedRealtimeNanos - a.elapsedRealtimeNanos) / 1e9f
+
+    /** Diagnostics: readings per speed source and the last value, so one look while driving shows which source works. */
+    private fun seen(src: String, kmh: Float?) {
+        val e = sourceSeen.getOrPut(src) { intArrayOf(0, -1) }
+        e[0]++
+        if (kmh != null) e[1] = kmh.roundToInt()
+        speedSeen = sourceSeen.entries.joinToString(" · ") { (k, v) -> "$k ${v[0]}" + (if (v[1] >= 0) " (${v[1]} km/h)" else "") }
+    }
+    private val sourceSeen = linkedMapOf<String, IntArray>()
 
     private fun listener(onLoc: (Location) -> Unit) = object : LocationListener {
         override fun onLocationChanged(l: Location) = onLoc(l)
@@ -600,7 +621,8 @@ class MainActivity : Activity() {
     private val nmea = android.location.OnNmeaMessageListener { msg, _ ->
         val k = rmcKmh(msg) ?: return@OnNmeaMessageListener
         nmeaAt = SystemClock.elapsedRealtime()
-        if (nmeaAt - fixAt > 1500) ui.post { onSpeed(if (k <= 3.6f) 0f else k) }
+        ui.post { seen("nmea", k) }
+        if (nmeaAt - fixAt > 1500 && nmeaAt - carSpeedAt > 2000) ui.post { onSpeed(if (k <= 3.6f) 0f else k) }
     }
 
     /** Wi-Fi/cell position, used only after 10 s without a GPS fix. Never speed, distance or trips. */
@@ -735,7 +757,7 @@ class MainActivity : Activity() {
 
     /** Minutes over the limit and harsh brakes/accelerations (over 3.5 m/s² down, 3 m/s² up, one per 3 s), from GPS speed. */
     private fun tripEvents(prev: Location, l: Location) {
-        val dt = (l.time - prev.time) / 1000f
+        val dt = secsBetween(prev, l)
         if (dt <= 0f || dt > 5f) return
         if (l.speed * 3.6f > limit()) Logbook.addOver(this, dt)
         if (dt > 2.5f) return // a gap in fixes isn't an acceleration
@@ -1814,6 +1836,24 @@ class MainActivity : Activity() {
 
     private var speedKnown = false
     private var nmeaAt = 0L
+    private var carSpeedAt = -60_000L
+    /** CAN box or Bluetooth OBD-II: the car's own speed, ahead of GPS while it keeps coming (2 s). */
+    private val carSpeed = CarSpeed(this) { kmh, src ->
+        seen(src, kmh)
+        carSpeedAt = SystemClock.elapsedRealtime()
+        if (speedSource != src) { speedSource = src; Logbook.gpsLog(this, "speed from $src") }
+        onSpeed(kmh)
+    }
+    private var speedSource = "GPS"
+    private val naviSpeed = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) {
+            val v = i.getIntExtra(NAVI_SPEED_EXTRA, -1)
+            if (v !in 0..250) return
+            seen("navi", v.toFloat())
+            val now = SystemClock.elapsedRealtime()
+            if (now - fixAt > 3000 && now - nmeaAt > 3000 && now - carSpeedAt > 3000) onSpeed(v.toFloat())
+        }
+    }
     private var cn0 = 0f
     private var gpsFirstAt = 0L
     private var assistAt = 0L
@@ -1880,6 +1920,10 @@ class MainActivity : Activity() {
         private const val FASTER = "faster route"
         private const val FUSED = "fused" // LocationManager.FUSED_PROVIDER is public from API 31; the provider exists on 30
         @Volatile var speedSources = listOf<String>()
+        /** Readings seen per source since start, with the last value: "gps 812 (54 km/h) · nmea 0 · headunit 790 (54 km/h)". */
+        @Volatile var speedSeen = "none yet"
+        private const val NAVI_SPEED = "AUTONAVI_STANDARD_EDIT_SPEED_IMOTOR"
+        private const val NAVI_SPEED_EXTRA = "AUTONAVI_STANDARD_SPEED_IMOTOR"
         /** Satellites used and the top-4 signal strength, for Diagnostics and gps.log. */
         @Volatile var gpsSignal = "no GNSS status yet"
         /** The player's internet route for Diagnostics: Wi-Fi, Bluetooth, mobile, Ethernet, other or none. */

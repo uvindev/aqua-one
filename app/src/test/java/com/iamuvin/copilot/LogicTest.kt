@@ -62,4 +62,12 @@ class LogicTest {
         val emoji = String(Character.toChars(0x1F697)).repeat(201)          // never cut inside a surrogate pair
         assertEquals(200, MainActivity.clean(emoji).let { it.codePointCount(0, it.length) })
     }
+
+    @Test fun obdSpeed() {
+        assertEquals(60, CarSpeed.obdSpeed("41 0D 3C\r"))
+        assertEquals(60, CarSpeed.obdSpeed("410D3C"))
+        assertEquals(0, CarSpeed.obdSpeed("SEARCHING...\r41 0D 00"))
+        assertNull(CarSpeed.obdSpeed("NO DATA"))
+        assertNull(CarSpeed.obdSpeed("41 0C 1A F8")) // RPM, not speed
+    }
 }
