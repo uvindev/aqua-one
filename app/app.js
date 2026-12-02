@@ -278,20 +278,30 @@ function li(text, dot) {
   return el;
 }
 
-// "Live" under 2 min old, else when the car went quiet (CarPlay holds its Wi-Fi). Re-checked every 30 s.
+// "Live" under 2 min old, else when the car went quiet (CarPlay holds its Wi-Fi). With the live channel: "Live · 3 s ago"
+// from this phone's clock at each message (no car clock skew), "Car offline since" 2 min after the last one. Every second.
 const LIVE_S = 120;
-let shown = null;
+let shown = null, liveAt = 0;
 function freshness() {
   if (!shown) return;
   const el = $('stale'), tt = when(shown.s.t);
-  if (tt === null) { el.hidden = true; return; }
-  const live = !shown.ro && nowS() - tt < LIVE_S;
-  const at = new Date(tt * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-  put(el, live ? 'Live' : `Car offline since ${at} · last known state${shown.ro ? ', read-only' : ''}`);
-  el.classList.toggle('live', live);
+  if (tt === null && !liveAt) { el.hidden = true; return; }
+  const age = liveAt ? (Date.now() - liveAt) / 1000 : nowS() - tt;
+  const live = (liveAt || !shown.ro) && age < LIVE_S;
+  const at = new Date(liveAt || tt * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const since = age < 60 ? `${Math.max(0, Math.round(age))} s` : `${Math.round(age / 60)} min`;
+  const said = live ? 'Live' : `Car offline since ${at} · last known state${shown.ro ? ', read-only' : ''}`;
+  const tail = live && liveAt ? ` · ${since} ago` : '';
+  if (el.textContent !== said + tail) { // a screen reader hears "Live" or "Car offline since", not every second
+    if (el.dataset.said !== said) { put(el, said); el.dataset.said = said; }
+    let t = el.querySelector('.ago');
+    if (tail && !t) { t = Object.assign(document.createElement('span'), { className: 'ago' }); t.setAttribute('aria-hidden', 'true'); el.append(t); }
+    if (t) { if (tail) t.replaceChildren(...nums(tail)); else t.remove(); }
+  }
+  el.classList.toggle('live', !!live);
   el.hidden = false;
 }
-setInterval(freshness, 30_000);
+setInterval(freshness, 1000);
 
 function render(s, ro) {
   $('empty').hidden = true;
@@ -309,6 +319,7 @@ function render(s, ro) {
 
   // 2 Live strip
   const strip = $('strip'), items = [];
+  strip.replaceChildren(); // render runs again on each live message
   if (driving) items.push(li(k !== null ? `Driving ${k} km/h` : 'Driving', stale ? 'off' : 'live'));
   else if (parked) items.push(li('Parked', 'parked'));
   if (hd !== null) items.push(li(`Heading ${point(hd)}`));
@@ -356,7 +367,7 @@ function render(s, ro) {
       $('maps').hidden = false;
       car = [la, lo];
       $('to-find').hidden = false;
-    } else $('coords').textContent = 'No position yet';
+    } else { $('coords').textContent = 'No position yet'; $('maps').hidden = true; $('to-find').hidden = true; }
     $('place').hidden = false;
   }
 
@@ -365,22 +376,26 @@ function render(s, ro) {
 
   // 5 Route
   const d = str(s.d), nav = str(s.nav);
-  if (d) { put($('dest-t'), tf !== null && tf >= 1 ? `${d} · traffic +${Math.round(tf)} min` : d); $('dest').hidden = false; }
-  if (nav) { put($('turn-t'), nav); $('turn').hidden = false; }
+  if (d) put($('dest-t'), tf !== null && tf >= 1 ? `${d} · traffic +${Math.round(tf)} min` : d);
+  if (nav) put($('turn-t'), nav);
+  $('dest').hidden = !d; $('turn').hidden = !nav; // render runs on every live message: a cleared route clears
   $('route').hidden = !d && !nav;
 
   // 6 Actions: keyboard launch only, read-only otherwise
   // Keyboard launch: sendData. Any other launch inside Telegram (the HQ card): actions go via the private chat.
-  trips(tripOk(s.tr));
+  const trj = JSON.stringify(s.tr === undefined ? null : s.tr);
+  if (trj !== shownTr) { shownTr = trj; trips(tripOk(s.tr)); } // history writes only when the last trip changes
   fuel(s);
-  places(s);
+  const plj = JSON.stringify(s.pl === undefined ? null : s.pl);
+  if (plj !== shownPl) { shownPl = plj; places(s); }
 
   // A cached snapshot is read-only: no action controls at all. Elsewhere: keyboard launch or HQ card.
   const act = !ro && (keyboardLaunch() || (inTelegram() && has('6.1')));
   document.body.classList.toggle('ro', !act);
   limit(upTo(s.sl, 200), act);
-  if (act) actions(); else if (!ro) $('hint').hidden = false;
+  if (act && !actionsOn) { actionsOn = true; actions(); } else if (!act && !ro) $('hint').hidden = false;
 }
+let shownTr = undefined, shownPl = undefined, actionsOn = false;
 // sl: the alert limit in use, a 50/70/100 chip or the road's legal limit. Chips send lim.
 function limit(sl, act) {
   for (const c of $('chips').children) { c.setAttribute('aria-pressed', +c.dataset.l === sl); c.disabled = !act; }
@@ -715,11 +730,75 @@ run('8.0', t => {
 });
 $('a2hs-b').addEventListener('click', () => run('8.0', t => t.addToHomeScreen()));
 
+// ---------- Live: Supabase Realtime broadcast, end-to-end encrypted ----------
+// The car makes a random channel id and an AES-256-GCM key and puts them only in this page's link fragment (&c=…&k=…):
+// Supabase relays ciphertext it can't read. They stay on this phone (DeviceStorage, else localStorage; never CloudStorage)
+// so the HQ card's launches, which carry no fragment, go live too. A message that doesn't decrypt to a valid snapshot
+// newer than the one shown is ignored. This page only listens: it never sends anything to Supabase.
+const SB = {
+  url: 'https://zsyamtmlxhvgkeublkas.supabase.co',
+  key: 'sb_publishable_KMZVsWdFppyX5I4vCnFWPQ_l5Da_zP5', // public by design: public channels only (gitleaks:allow, Supabase publishable key)
+  js: 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/dist/umd/supabase.js',
+  sri: 'sha384-52qrr4g2otI6DO3GY9aVkrMvpcIQmZsUFXzMF3SqV/x7cWDxfdXmNBaNj1lio1MV', // a changed CDN file never runs
+};
+const b64u = x => Uint8Array.from(atob(x.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - x.length % 4) % 4)), c => c.charCodeAt(0));
+// Kept in this bot's DeviceStorage only: per bot, so another bot's button can't plant ids for ours, and never in
+// localStorage, which every page on this origin can read. Clients without DeviceStorage go live from the link only.
+function liveIds(cb) {
+  const c = /[&?]c=([A-Za-z0-9_-]{22})(?![A-Za-z0-9_-])/.exec(location.hash), k = /[&?]k=([A-Za-z0-9_-]{43})(?![A-Za-z0-9_-])/.exec(location.hash);
+  if (c && k) { if (trusted()) run('9.0', t => t.DeviceStorage.setItem('live', c[1] + '.' + k[1])); return cb(c[1], k[1]); }
+  run('9.0', t => t.DeviceStorage.getItem('live', (e, v) => {
+    const m = !e && /^([A-Za-z0-9_-]{22})\.([A-Za-z0-9_-]{43})$/.exec(v || '');
+    if (m) cb(m[1], m[2]);
+  }));
+}
+const script = (src, sri) => new Promise((ok, no) => {
+  const e = Object.assign(document.createElement('script'), { src, integrity: sri, crossOrigin: 'anonymous', onload: ok, onerror: no });
+  document.head.append(e);
+});
+let savedAt = 0;
+async function onLive(key, ch, p) {
+  try {
+    const all = b64u(String(p && p.c));
+    if (all.length < 29 || all.length > 65536) return;
+    const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: all.slice(0, 12), additionalData: new TextEncoder().encode(ch) }, key, all.slice(12));
+    const o = valid(parse(new TextDecoder('utf-8', { fatal: true }).decode(plain)));
+    // Only fresh (2 min) and newer than shown: an old genuine message re-sent to the channel is never "live".
+    if (!o || typeof o.t !== 'number' || nowS() - o.t > LIVE_S || (snap && typeof snap.t === 'number' && o.t <= snap.t)) return;
+    if (snap) for (const f of ['x', 'b']) if (f in snap) o[f] = snap[f]; // the card's nonce and bot stay from the link
+    snap = o;
+    liveAt = Date.now();
+    $('empty').hidden = true; $('skel').hidden = true;
+    render(o, shown ? shown.ro : true); // no link snapshot: read-only, like the cached view
+    if (Date.now() - savedAt > 60_000) { savedAt = Date.now(); saveSnap(o); } // the offline cache, at most once a minute
+  } catch { /* not ours, tampered or malformed: ignored */ }
+}
+function goLive() {
+  if (!(window.crypto && crypto.subtle)) return;
+  liveIds(async (ch, k) => {
+    try {
+      const key = await crypto.subtle.importKey('raw', b64u(k), 'AES-GCM', false, ['decrypt']);
+      await script(SB.js, SB.sri);
+      const client = window.supabase.createClient(SB.url, SB.key, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } });
+      let wait = 5000;
+      const join = () => {
+        const chan = client.channel(ch).on('broadcast', { event: 's' }, m => onLive(key, ch, m && m.payload));
+        chan.subscribe(st => {
+          if (st === 'SUBSCRIBED') wait = 5000;
+          if (st === 'CLOSED') { client.removeChannel(chan); setTimeout(join, wait); wait = Math.min(wait * 2, 60_000); } // a server close isn't rejoined by the library
+        });
+      };
+      join();
+    } catch { /* no live updates: the link's snapshot stays */ }
+  });
+}
+
 let snap = snapshot();
 if (snap) { render(snap); saveSnap(snap); } else {
   $('empty').hidden = true; $('skel').hidden = false;
   devGet('snap', j => {
     $('skel').hidden = true;
+    if (liveAt) return; // a live message already came in: it is newer than any cache
     const o = valid(parse(j));
     if (!o || typeof o.t !== 'number') return void ($('empty').hidden = false);
     delete o.x; delete o.b;
@@ -727,3 +806,4 @@ if (snap) { render(snap); saveSnap(snap); } else {
     render(o, true);
   });
 }
+goLive();

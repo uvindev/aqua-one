@@ -266,7 +266,7 @@ footer a { color: var(--text2); display: inline-flex; align-items: center; min-h
 }
 
 /* Freshness banner: green "Live" pill, else the offline note */
-.banner.live { color: #30D158; border-color: rgba(48, 209, 88, .35); background: rgba(48, 209, 88, .10); }
+.banner.live { display: block; color: #30D158; border-color: rgba(48, 209, 88, .35); background: rgba(48, 209, 88, .10); }
 .banner.live::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 8px; border-radius: 50%; background: #30D158; vertical-align: 1px; }
 @media (prefers-reduced-motion: no-preference) { .banner.live::before { animation: livepulse 2s ease-in-out infinite; } }
 @keyframes livepulse { 50% { opacity: .35; } }
