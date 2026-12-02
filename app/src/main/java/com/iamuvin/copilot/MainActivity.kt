@@ -448,6 +448,7 @@ class MainActivity : Activity() {
             val el = SystemClock.elapsedRealtime()
             if (speedKnown && el - speedAt > 3000) speedUnknown() // no fresh reading: "—", never a made-up 0
             if (!speedKnown && kmh > 0f && el - speedAt > 60_000) { kmh = 0f; stage.moving = false; updateGlance() } // a long gap is a stop
+            if (naviShownAt > 0 && !speedKnown && el - naviShownAt > 3000) { naviShownAt = 0; speedUnknown() } // broadcast stopped: back to "—"
             if (!gpsWarned && startedAt > 0 && fixAt < startedAt && el - startedAt >= 120_000 && !needsSetup()) {
                 gpsWarned = true
                 Logbook.gpsLog(this@MainActivity, "no fix after 2 min: ${MainActivity.gpsSignal}")
@@ -1845,13 +1846,20 @@ class MainActivity : Activity() {
         onSpeed(kmh)
     }
     private var speedSource = "GPS"
+    private var naviShownAt = 0L
     private val naviSpeed = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
             val v = i.getIntExtra(NAVI_SPEED_EXTRA, -1)
             if (v !in 0..250) return
             seen("navi", v.toFloat())
             val now = SystemClock.elapsedRealtime()
-            if (now - fixAt > 3000 && now - nmeaAt > 3000 && now - carSpeedAt > 3000) onSpeed(v.toFloat())
+            // Display only: any app can send this broadcast, so it never sets kmh, moving, keyboard locks, chimes or trips.
+            if (!speedKnown && now - fixAt > 3000 && now - nmeaAt > 3000 && now - carSpeedAt > 3000) {
+                naviShownAt = now
+                speed.text = v.toString()
+                gauge.setSpeed(v.toFloat())
+                bubble.setSpeed(v.toFloat())
+            }
         }
     }
     private var cn0 = 0f
