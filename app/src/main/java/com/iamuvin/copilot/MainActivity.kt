@@ -175,7 +175,7 @@ class MainActivity : Activity() {
         art.clipToOutline = true // album art takes the plate's rounded corners
         playPause = findViewById(R.id.playPause)
         more = findViewById(R.id.more)
-        chips = listOf(50 to findViewById(R.id.limit50), 70 to findViewById(R.id.limit70), 100 to findViewById(R.id.limit100))
+        chips = listOf(50 to findViewById(R.id.limit50), 70 to findViewById(R.id.limit70), 120 to findViewById(R.id.limit120), 150 to findViewById(R.id.limit150))
         dot = findViewById(R.id.dot)
         hint = findViewById(R.id.hint)
         startup = findViewById(R.id.startup)
@@ -187,7 +187,7 @@ class MainActivity : Activity() {
         clock.setOnLongClickListener { openSystem(); true }
         turn.setOnClickListener { pendingDest?.let { navigate(it); pendingDest = null; showTurn() } }
         listOf(R.id.tileNav, R.id.voice, R.id.tilePhone, R.id.tileRadio, R.id.tileMusic, R.id.tileMore, R.id.prev, R.id.playPause,
-            R.id.next, R.id.turn, R.id.limit50, R.id.limit70, R.id.limit100, R.id.moreClose, R.id.moreTrips, R.id.moreFuel,
+            R.id.next, R.id.turn, R.id.limit50, R.id.limit70, R.id.limit120, R.id.limit150, R.id.moreClose, R.id.moreTrips, R.id.moreFuel,
             R.id.moreReminders, R.id.moreParked, R.id.moreWeather, R.id.moreTelegram, R.id.moreCarPlay, R.id.moreApps, R.id.moreSystem)
             .forEach { press(findViewById(it)) }
         findViewById<View>(R.id.voice).setOnClickListener { listen() }
@@ -465,7 +465,11 @@ class MainActivity : Activity() {
                 if (stoppedSince == 0L) stoppedSince = SystemClock.elapsedRealtime()
                 else if (Logbook.tripRunning(this@MainActivity) && SystemClock.elapsedRealtime() - stoppedSince >= 10 * 60_000) endTrip()
             } else stoppedSince = 0L
-            if (++ticks % 10 == 0) { updateHq(); pollTelegram(); saveToday() }
+            if (++ticks % 10 == 0) {
+                updateHq(); pollTelegram(); saveToday()
+                // Drive diagnosis over adb (no location): which source carries the speed, and the signal.
+                Log.i(TAG, "speed ${speed.text} from $speedSource, known $speedKnown, sats $satsUsed/$satsInView, ${cn0.toInt()} dB-Hz · $speedSeen")
+            }
             if (needsSetup() && setupDialog == null && startup.visibility == View.GONE && kmh < MOVING_KMH) {
                 setupDialog = showSetup(this@MainActivity, first = true) {
                     setupDialog = null
@@ -1011,7 +1015,8 @@ class MainActivity : Activity() {
             } ?: "I haven't read the road yet. It needs a GPS fix and internet.")
             "limit fifty" -> setLimit(50, spoken = true)
             "limit seventy" -> setLimit(70, spoken = true)
-            "limit hundred", "limit one hundred" -> setLimit(100, spoken = true)
+            "limit one twenty", "limit one hundred twenty", "limit hundred twenty" -> setLimit(120, spoken = true)
+            "limit one fifty", "limit one hundred fifty", "limit hundred fifty" -> setLimit(150, spoken = true)
             "say hello" -> speak("Welcome aboard. Good to have you with us.")
             else -> speak("I can take you home or to a saved place, play music, set the limit, and tell you the time, speed and weather.")
         }
@@ -1404,9 +1409,15 @@ class MainActivity : Activity() {
         if (polling || Telegram.token(this) == null) return
         polling = true
         Thread {
-            Telegram.poll(this, { m -> runOnUiThread { onTelegram(m) } }, { topic, m -> runOnUiThread { onTopic(topic, m) } },
+            val t0 = SystemClock.elapsedRealtime()
+            val n = Telegram.poll(this, { m -> runOnUiThread { onTelegram(m) } }, { topic, m -> runOnUiThread { onTopic(topic, m) } },
                 { data -> runOnUiThread { onConfirm(data) } })
-            runOnUiThread { polling = false }
+            Log.i(TAG, "telegram round ${SystemClock.elapsedRealtime() - t0} ms, ${if (n < 0) "offline" else "$n updates"}, net $netRoute")
+            runOnUiThread {
+                polling = false
+                // Replies to these updates are queued on the UI thread after this round's flush: send them in 1.5 s, not 10.
+                if (n > 0 && !isDestroyed) ui.postDelayed({ pollTelegram() }, 1500)
+            }
         }.start()
     }
 
@@ -1453,8 +1464,8 @@ class MainActivity : Activity() {
             }
             "fuel" -> Telegram.send(this, Logbook.fuel(this, q), "Fuel & Costs")
             "done" -> Telegram.send(this, Logbook.done(this, q), "Service & Reminders")
-            "lim" -> q.toIntOrNull()?.takeIf { it in listOf(50, 70, 100) }?.let { setLimit(it, spoken = false); Telegram.send(this, "Limit set to $it on the car.") }
-                ?: Telegram.send(this, "The limit can be 50, 70 or 100.")
+            "lim" -> q.toIntOrNull()?.takeIf { it in LIMITS }?.let { setLimit(it, spoken = false); Telegram.send(this, "Limit set to $it on the car.") }
+                ?: Telegram.send(this, "The limit can be 50, 70, 120 or 150.")
             "sp" -> {
                 val (at, name) = placeFrom(q) ?: (null to "")
                 if (at == null || name.isEmpty()) Telegram.send(this, "Send a position and a name, for example the gym.")
@@ -1921,11 +1932,14 @@ class MainActivity : Activity() {
         /** Fixed phrases the offline voice listens for (saved places are added per listen). */
         private val COMMANDS = listOf("take me home", "go home", "save this as home", "open car play", "phone link", "play", "pause",
             "next", "previous", "what time is it", "how fast", "weather", "status", "good morning", "who are you", "open settings",
-            "show me the car", "mark hazard", "what road is this", "which road", "limit fifty", "limit seventy", "limit hundred", "limit one hundred", "say hello",
+            "show me the car", "mark hazard", "what road is this", "which road", "limit fifty", "limit seventy", "limit one twenty", "limit one hundred twenty", "limit hundred twenty",
+            "limit one fifty", "limit one hundred fifty", "limit hundred fifty", "say hello",
             "not now", "no", "cancel", "no thanks", "nothing", "not yet")
         private const val WEATHER_EVERY = 30 * 60_000L
         private const val WEATHER_DRIVING = 15 * 60_000L
         private const val FASTER = "faster route"
+        /** Uvin's limit chips (car, voice and Mini App). */
+        val LIMITS = listOf(50, 70, 120, 150)
         private const val FUSED = "fused" // LocationManager.FUSED_PROVIDER is public from API 31; the provider exists on 30
         @Volatile var speedSources = listOf<String>()
         /** Readings seen per source since start, with the last value: "gps 812 (54 km/h) · nmea 0 · headunit 790 (54 km/h)". */

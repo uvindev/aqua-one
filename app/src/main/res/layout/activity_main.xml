@@ -151,27 +151,27 @@
                             android:layout_width="match_parent"
                             android:layout_height="match_parent" />
 
+                        <!-- Digital speed in the centre of the arc: fixed heights, so it never collapses when the route card shows -->
                         <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="match_parent"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_gravity="center"
+                            android:layout_marginTop="14dp"
                             android:gravity="center_horizontal"
-                            android:orientation="vertical"
-                            android:paddingHorizontal="120dp"
-                            android:paddingTop="176dp"
-                            android:paddingBottom="2dp">
+                            android:orientation="vertical">
 
                             <TextView
                                 android:id="@+id/speed"
-                                android:layout_width="match_parent"
-                                android:layout_height="0dp"
-                                android:layout_weight="1"
-                                android:autoSizeMaxTextSize="64sp"
-                                android:autoSizeMinTextSize="28sp"
+                                android:layout_width="200dp"
+                                android:layout_height="84dp"
+                                android:autoSizeMaxTextSize="80sp"
+                                android:autoSizeMinTextSize="40sp"
                                 android:autoSizeTextType="uniform"
                                 android:fontFamily="@font/schibsted_500"
                                 android:fontFeatureSettings="tnum"
                                 android:gravity="center"
                                 android:includeFontPadding="false"
+                                android:letterSpacing="-0.03"
                                 android:maxLines="1"
                                 android:text="—"
                                 android:textColor="@color/text" />
@@ -188,18 +188,17 @@
                                 style="@style/Label"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
-                                android:layout_marginTop="4dp"
+                                android:layout_marginTop="6dp"
                                 android:fontFeatureSettings="tnum"
+                                android:maxLines="1"
                                 android:textColor="@color/text2" />
 
+                            <!-- Today lives in More › Trips; kept for the code, hidden here for space -->
                             <TextView
                                 android:id="@+id/today"
-                                style="@style/Label"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
-                                android:layout_marginTop="2dp"
-                                android:fontFeatureSettings="tnum"
-                                android:textColor="@color/text2" />
+                                android:visibility="gone" />
                         </LinearLayout>
                     </FrameLayout>
 
@@ -211,7 +210,8 @@
 
                         <TextView android:id="@+id/limit50" style="@style/Chip" android:text="50" />
                         <TextView android:id="@+id/limit70" style="@style/Chip" android:text="70" />
-                        <TextView android:id="@+id/limit100" style="@style/Chip" android:text="100" />
+                        <TextView android:id="@+id/limit120" style="@style/Chip" android:text="120" />
+                        <TextView android:id="@+id/limit150" style="@style/Chip" android:text="150" />
                     </LinearLayout>
                 </LinearLayout>
 

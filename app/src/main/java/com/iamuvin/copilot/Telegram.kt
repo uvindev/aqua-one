@@ -111,12 +111,13 @@ object Telegram {
      * One round: link on /start inside the window, flush the outbox, then hand each message
      * from the owner to [onMessage]. Messages from anyone else are dropped unread. One poller at a time.
      */
+    /** Returns how many updates this round brought in (-1 offline or no token), so the caller can follow up quickly. */
     fun poll(c: Context, onMessage: (JSONObject) -> Unit, onTopic: (String, JSONObject) -> Unit = { _, _ -> },
-             onConfirm: (String) -> Unit = {}) {
-        val t = token(c) ?: return
+             onConfirm: (String) -> Unit = {}): Int {
+        val t = token(c) ?: return -1
         val p = MainActivity.prefs(c)
         val res = call(t, "getUpdates", mapOf("offset" to (p.getLong("tg_offset", 0L) + 1).toString(), "timeout" to "0")) as? JSONArray
-            ?: return // offline: try again next round
+            ?: return -1 // offline: try again next round
         val force = freshNow // internet just came back (MainActivity.updateStatus): refresh everything this round
         freshNow = false
         offlineGap = if (force && offlineSince > 0) System.currentTimeMillis() - offlineSince else 0L
@@ -181,6 +182,7 @@ object Telegram {
                 "text" to "${MainActivity.callSign(c)} is back online after ${away / 60_000} min.", "disable_notification" to "true",
                 "reply_markup" to keyboard(url)))
         }
+        return res.length()
     }
 
     /** Persistent one-button keyboard under the chat: "Open Aqua One" opens the Mini App with this snapshot. */
