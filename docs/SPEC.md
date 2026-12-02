@@ -136,7 +136,7 @@ Then it listens: a place navigates there, "home" goes home, "not now" ends it. I
 | "show me the car" · "mark hazard" · "open settings" · "who are you" | As before |
 | "not now" · "no" · "cancel" … | Ends "Where to?" |
 
-**Start-up voice (0.7.0).** Spoken 3 s after start once TTS is ready, under 8 s: "Good afternoon, Uvin. Aqua is ready." (the name only when the owner's phone is the connected Bluetooth device, else "Welcome."), at most one useful line (a real problem, a Telegram voice note, a due reminder, or the weather), then "Where to?" only when the offline voice is ready (asked once it loads if it wasn't). GPS is mentioned only after 2 minutes without a fix. The name is spoken as "Name as spoken" from setup, else a U + consonant + vowel name gets "Oo" (Uvin → Oovin); IAMUVIN is "I am Oovin".
+**Start-up voice (0.7.0).** Spoken 3 s after start once TTS is ready, under 8 s: "Good afternoon, Uvin. Aqua is ready." (always with the owner's name from setup, Uvin's rule since 2026-12-02; "Welcome aboard." only when no name is set), at most one useful line (a real problem, a Telegram voice note, a due reminder, or the weather), then "Where to?" only when the offline voice is ready (asked once it loads if it wasn't). GPS is mentioned only after 2 minutes without a fix. The name is spoken as "Name as spoken" from setup, else a U + consonant + vowel name gets "Oo" (Uvin → Oovin); IAMUVIN is "I am Oovin".
 
 **From ACC on (0.7.9).**
 

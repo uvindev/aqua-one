@@ -26,4 +26,6 @@ for apk in sys.argv[2:]:
         if any(pat.search(v) for v in views): print(f"{apk}: {n}"); bad = True
 sys.exit(1 if bad else 0)
 PY
+# The Mini App ships with the car: every snapshot field must be rendered on gh-pages.
+python3 tools/qa/snapshot_keys.py
 echo "verify: ok"

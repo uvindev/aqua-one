@@ -117,6 +117,7 @@ object Telegram {
              onConfirm: (String) -> Unit = {}, wait: Int = 0): Int {
         val t = token(c) ?: return -1
         val p = MainActivity.prefs(c)
+        if (wait > 0) flush(c, t) // a long poll can hold for seconds: replies and the car-off reminder go first
         val res = call(t, "getUpdates", mapOf("offset" to (p.getLong("tg_offset", 0L) + 1).toString(), "timeout" to wait.toString())) as? JSONArray
             ?: return -1 // offline: try again next round
         val force = freshNow // internet just came back (MainActivity.updateStatus): refresh everything this round
@@ -248,7 +249,13 @@ object Telegram {
         false
     }
 
-    private fun flush(c: Context, t: String) {
+    /** Sends the outbox now, outside a poll round (car off: before the player sleeps). Never two flushes at once. */
+    fun flushNow(c: Context) { token(c)?.let { flush(c, it) } }
+    private val flushLock = Any()
+
+    private fun flush(c: Context, t: String) = synchronized(flushLock) { flushLocked(c, t) }
+
+    private fun flushLocked(c: Context, t: String) {
         val chat = chat(c)
         if (chat == 0L) return
         val p = MainActivity.prefs(c)

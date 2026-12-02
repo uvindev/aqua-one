@@ -22,6 +22,7 @@ class CarSpeed(private val c: Context, private val onSpeed: (Float, String) -> U
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var running = false
     private var vm: VehicleManager? = null
+    @Volatile private var socket: android.bluetooth.BluetoothSocket? = null
 
     private val can = object : VehicleSignalListener() {
         // 1001: the car's speed from a CAN box. 1000: the head unit's own GPS speed, which the stock software shows even
@@ -39,7 +40,7 @@ class CarSpeed(private val c: Context, private val onSpeed: (Float, String) -> U
 
     private fun post(kmh: Float, src: String) {
         if (kmh < 0f || kmh > 260f) return // a decoder glitch, not a speed
-        main.post { onSpeed(kmh, src) }
+        main.post { if (running) onSpeed(kmh, src) } // nothing lands on a cockpit that has stopped
     }
 
     fun start() {
@@ -54,6 +55,8 @@ class CarSpeed(private val c: Context, private val onSpeed: (Float, String) -> U
 
     fun stop() {
         running = false
+        main.removeCallbacksAndMessages(null)
+        try { socket?.close() } catch (e: Exception) { } // a read blocked on the adapter throws and the thread ends
         try { vm?.unregisterSignalListener(can) } catch (e: Throwable) { }
     }
 
@@ -66,17 +69,29 @@ class CarSpeed(private val c: Context, private val onSpeed: (Float, String) -> U
             try {
                 bt?.cancelDiscovery()
                 dev.createRfcommSocketToServiceRecord(SPP).use { s ->
+                    socket = s
+                    if (!running) return@use // stop() came before the socket existed
                     s.connect()
                     val inp = s.inputStream
                     val out = s.outputStream
-                    fun ask(cmd: String): String {
+                    // One answer per command, ending at the '>' prompt. Leftovers from a slow answer are drained first, so
+                    // replies never shift by one command; reads only what has arrived, so a stalled adapter can't hang it.
+                    fun ask(cmd: String, wait: Long = 2000): String {
+                        while (inp.available() > 0) inp.read()
                         out.write("$cmd\r".toByteArray()); out.flush()
                         val sb = StringBuilder()
-                        val t0 = System.currentTimeMillis()
-                        while (System.currentTimeMillis() - t0 < 2000) { val b = inp.read(); if (b < 0 || b == '>'.code) break; sb.append(b.toChar()) }
-                        return sb.toString()
+                        val t0 = android.os.SystemClock.elapsedRealtime() // monotonic: a clock sync can't stretch or cut it
+                        while (running && android.os.SystemClock.elapsedRealtime() - t0 < wait) {
+                            if (inp.available() == 0) { Thread.sleep(10); continue }
+                            val b = inp.read()
+                            if (b < 0 || b == '>'.code) return sb.toString()
+                            sb.append(b.toChar())
+                        }
+                        throw java.io.IOException("no answer to $cmd") // reconnect rather than read a shifted reply
                     }
-                    for (init in listOf("ATZ", "ATE0", "ATL0", "ATS0", "ATH0", "ATSP0")) ask(init)
+                    ask("ATZ", 4000) // a reset takes up to a second or two on clones
+                    for (init in listOf("ATE0", "ATL0", "ATS0", "ATH0", "ATSP0")) ask(init)
+                    ask("010D", 10_000) // the first request searches the protocol ("SEARCHING..."): give it time once
                     obdState = "connected to ${dev.name}"
                     while (running) {
                         obdSpeed(ask("010D"))?.let { post(it.toFloat(), "OBD") }
@@ -84,6 +99,8 @@ class CarSpeed(private val c: Context, private val onSpeed: (Float, String) -> U
                     }
                 }
             } catch (e: Exception) {
+                socket = null
+                if (!running) break
                 obdState = "${dev.name}: ${e.javaClass.simpleName}, retrying in 15 s"
                 Log.i(MainActivity.TAG, "obd: ${e.javaClass.simpleName}")
                 sleep(15_000)

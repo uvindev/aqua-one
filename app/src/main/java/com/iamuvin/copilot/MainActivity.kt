@@ -389,7 +389,7 @@ class MainActivity : Activity() {
     private fun preflight(): String {
         val lines = mutableListOf("${greetWord()}. It's ${timeNow()}.")
         weatherLine?.let { lines += it }
-        lines += if (speedKnown) "GPS is locked." else "No GPS fix yet."
+        lines += gpsWords().replaceFirstChar { it.uppercase() } + "."
         if (Telegram.linked(this)) lines += "Telegram is connected."
         if (todayMetres >= 500) lines += "You've driven ${String.format(Locale.UK, "%.0f", todayMetres / 1000f)} kilometres today."
         Logbook.nextReminder(this, withinDays = 14, withinKm = 500)?.let { lines += "Reminder: $it." }
@@ -403,7 +403,7 @@ class MainActivity : Activity() {
      */
     /**
      * The iPhone takes 5 to 20 s to reconnect over Bluetooth after the car starts, so the greeting waits up to 15 s
-     * for it (the name is said only with the owner's phone connected), then gives the pilot-style briefing.
+     * for it (so the systems check can report the phone; the name is always said), then gives the pilot-style briefing.
      */
     private fun greetAndAsk() {
         val deadline = SystemClock.elapsedRealtime() + 20_000 // the iPhone reconnects 5-20 s after ACC on
@@ -426,9 +426,10 @@ class MainActivity : Activity() {
         val name = prefs.getString("name", "").orEmpty()
         val phone = ownerPhone()
         val lines = mutableListOf(
-            (if (name.isNotBlank() && phone) "${greetWord()}, $name." else "${greetWord()}. Welcome aboard.") + " It's ${timeNow()}.",
+            // Uvin's rule (2026-12-02): the greeting always says the owner's name, phone connected or not.
+            (if (name.isNotBlank()) "${greetWord()}, $name." else "${greetWord()}. Welcome aboard.") + " It's ${timeNow()}.",
             "${callSign(this)} systems check. " + listOfNotNull(
-                when { speedKnown -> "GPS locked"; satsInView == 0 -> "GPS searching"; else -> "GPS acquiring, $satsInView satellites" },
+                gpsWords(),
                 if (Ears.ready) "voice control online" else if (Ears.state.startsWith("failed")) null else "voice control starting",
                 if (!Telegram.linked(this)) null else if (online) "Telegram connected" else "Telegram offline, messages will wait",
                 if (phone) "your iPhone is connected" else null,
@@ -489,15 +490,21 @@ class MainActivity : Activity() {
             // No fresh reading: "—", never a made-up 0. Fused (Wi-Fi positioning on this player, whose GPS chip reports
             // nothing) arrives about every 10 s, so its reading holds 12 s; GPS, NMEA and the car hold 3 s.
             // The iPhone's points (Telegram live location) come every few seconds: 15 s.
-            if (speedKnown && el - speedAt > when (speedSource) { "fused" -> 12_000; "iPhone" -> 15_000; else -> 3000 }) speedUnknown()
-            if (!speedKnown && kmh > 0f && el - speedAt > 60_000) { kmh = 0f; stage.moving = false; updateGlance() } // a long gap is a stop
-            if (naviShownAt > 0 && !speedKnown && el - naviShownAt > 3000) { naviShownAt = 0; speedUnknown() } // broadcast stopped: back to "—"
+            if (speedKnown && el - speedAt > when (speedSource) { "fused" -> 20_000; "iPhone" -> 15_000; else -> 3000 }) speedUnknown()
+            // A long gap is a stop only if the last real reading was slow; a fast car losing its source stays moving (fails closed).
+            // ...but never for more than 5 minutes: a parked phone sends nothing, and the car must not stay "moving" overnight.
+            if (!speedKnown && kmh > 0f && el - speedAt > (if (kmh < 20f) 60_000L else 300_000L)) { kmh = 0f; stage.moving = false; gauge.setSpeed(0f); updateGlance() }
+            if (naviShownAt > 0 && !speedKnown && el - naviShownAt > 3000) { naviShownAt = 0; speedUnknown(); gauge.setSpeed(0f) } // broadcast stopped: back to "—", display-only, no held needle
             driveSecond(el)
-            if (!gpsWarned && !speedKnown && startedAt > 0 && fixAt < startedAt && el - startedAt >= 120_000 && !needsSetup()) {
+            // The chip itself, not "any speed": a Wi-Fi or iPhone speed must not hide a dead GPS from the owner.
+            if (!gpsWarned && gpsChipAt < startedAt && startedAt > 0 && el - startedAt >= 120_000 && !needsSetup()) {
                 gpsWarned = true
                 Logbook.gpsLog(this@MainActivity, "no fix after 2 min: ${MainActivity.gpsSignal}")
-                speak(if (satsInView == 0 || cn0 in 1f..25f) "The GPS signal is very weak. The GPS antenna may be loose or covered."
-                      else "No GPS fix yet. Speed shows once the sky is clear.")
+                speak(when {
+                    speedKnown -> "The car's GPS has no fix. ${gpsWords().replaceFirstChar { it.uppercase() }}." // speed is showing from another source
+                    satsInView == 0 || cn0 in 1f..25f -> "The GPS signal is very weak. The GPS antenna may be loose or covered."
+                    else -> "No GPS fix yet. Speed shows once the sky is clear."
+                })
             }
             breakCheck(el)
             updateGlance()
@@ -602,6 +609,8 @@ class MainActivity : Activity() {
         val la = loc.optDouble("latitude", Double.NaN)
         val lo = loc.optDouble("longitude", Double.NaN)
         if (la.isNaN() || lo.isNaN()) return
+        // A backlog replayed after a restart is not where the car is now (2 min: the clock syncs only online).
+        if (kotlin.math.abs(System.currentTimeMillis() / 1000 - sec) > 120) return
         if (phonePts.lastOrNull()?.let { it.first >= sec && it.second == la && it.third == lo } == true) return // a repeat
         if (System.currentTimeMillis() - phoneSeenAt > 30 * 60_000L) {
             Log.i(TAG, "iPhone live location started")
@@ -623,6 +632,22 @@ class MainActivity : Activity() {
         onFix(l)
     }
 
+    /** What the GPS really is, for the briefing, status and /status: the chip, else which other source carries speed. */
+    private fun gpsWords(): String {
+        val el = SystemClock.elapsedRealtime()
+        return when {
+            el - gpsChipAt < 5000 -> "GPS locked"
+            speedKnown && speedSource == "iPhone" -> "speed from your iPhone's GPS"
+            speedKnown && speedSource == "headunit" -> "speed from the head unit's GPS"
+            speedKnown && speedSource in CAR_ORDER -> "speed from the car"
+            speedKnown && speedSource == "fused" -> "no GPS, speed is a Wi-Fi estimate"
+            satsInView == 0 && el - startedAt > 120_000 -> "no GPS satellites, check the antenna"
+            satsInView == 0 -> "GPS searching"
+            else -> "GPS acquiring, $satsInView satellites"
+        }
+    }
+    private var gpsChipAt = -1L // elapsedRealtime of the last fix from the GPS chip itself
+
     private fun satFix(l: Location) = l.provider == LocationManager.GPS_PROVIDER ||
         (l.provider == FUSED && l.hasAccuracy() && l.accuracy <= 25f) ||
         (l.provider == IPHONE && l.hasAccuracy() && l.accuracy <= 50f)
@@ -632,19 +657,22 @@ class MainActivity : Activity() {
      * fix's own Doppler speed, else derived from the last fix (distance / time) when the chip leaves it out.
      */
     private fun onFix(l: Location) {
-        if (!satFix(l)) return
+        if (!satFix(l)) { seen("${l.provider}-rejected", null); return } // diagnostics: silent and rejected differ
         val prev = lastLoc
-        seen(l.provider ?: "?", if (l.hasSpeed()) l.speed * 3.6f else null)
         // The iPhone's GPS beats Wi-Fi positioning: while its points arrive, fused fixes are only counted, never shown.
         if (l.provider == FUSED && SystemClock.elapsedRealtime() - phoneAt < 15_000) return
+        if (l.provider == FUSED && SystemClock.elapsedRealtime() - gpsChipAt < 3000) return // the GPS chip beats Wi-Fi too
         // The same fix from two listeners (gps + passive): compare Android's arrival clock, never the chip's timestamp,
         // which some head-unit GPS chips repeat on every fix (that dropped every fix after the first).
         if (prev != null && prev.provider == l.provider && l.provider != IPHONE && kotlin.math.abs(l.elapsedRealtimeNanos - prev.elapsedRealtimeNanos) < 100_000_000L) return
+        seen(l.provider ?: "?", if (l.hasSpeed()) l.speed * 3.6f else null)
+        if (l.provider == LocationManager.GPS_PROVIDER) gpsChipAt = SystemClock.elapsedRealtime()
         val prevSat = prev != null && satFix(prev)
         val dt = if (prevSat) secsBetween(prev!!, l) else 0f
         val mps = when {
             l.hasSpeed() -> l.speed
-            prevSat && dt in 0.5f..3f -> prev!!.distanceTo(l) / dt
+            // Derived only between two fixes of the same provider; iPhone speed comes only from phoneSpeed (server times).
+            prevSat && prev!!.provider == l.provider && l.provider != IPHONE && dt in 0.5f..3f -> prev.distanceTo(l) / dt
             else -> null
         }
         if (mps != null && mps * 3.6f > 3f) Logbook.track(this, l, mps * 3.6f, satsUsed) // the GPX route (distance: driveSecond)
@@ -660,7 +688,7 @@ class MainActivity : Activity() {
             bearing = l.bearing.roundToInt() % 360
         }
         if (mps != null && SystemClock.elapsedRealtime() - carSpeedAt > 2000) { speedSource = when (l.provider) { FUSED -> "fused"; IPHONE -> "iPhone"; else -> "GPS" }; onSpeed(v) } // the car's own speed wins while fresh
-        watchRoad(l, v)
+        watchHazards(l, v)
         Roads.check(this, l.latitude, l.longitude, kmh >= MOVING_KMH, online) { runOnUiThread { if (!isDestroyed) onRoad() } }
         if (kmh >= MOVING_KMH) Roads.traffic(this, l.latitude, l.longitude, bearing, online) { runOnUiThread { if (!isDestroyed) onRoad() } }
         routeCheck(l)
@@ -699,7 +727,7 @@ class MainActivity : Activity() {
         val k = rmcKmh(msg) ?: return@OnNmeaMessageListener
         nmeaAt = SystemClock.elapsedRealtime()
         ui.post { seen("nmea", k) }
-        if (nmeaAt - fixAt > 1500 && nmeaAt - carSpeedAt > 2000) ui.post { onSpeed(if (k <= 3.6f) 0f else k) }
+        if (nmeaAt - fixAt > 1500 && nmeaAt - carSpeedAt > 2000) ui.post { speedSource = "GPS"; gpsChipAt = SystemClock.elapsedRealtime(); onSpeed(if (k <= 3.6f) 0f else k) }
     }
 
     /** Wi-Fi/cell position, used only after 10 s without a GPS fix. Never speed, distance or trips. */
@@ -718,6 +746,7 @@ class MainActivity : Activity() {
     /** A real speed reading: a GPS fix with speed. */
     private fun onSpeed(v: Float) {
         speedKnown = true
+        gauge.alpha = 1f
         speedAt = SystemClock.elapsedRealtime()
         kmh = v
         speed.text = v.roundToInt().toString()
@@ -731,6 +760,7 @@ class MainActivity : Activity() {
         stage.moving = v >= MOVING_KMH
         if (stage.moving) { pulse?.cancel(); keyDialog?.dismiss(); keyDialog = null } // no keyboard while moving (rule 5)
         colourSpeed(v)
+        watchSpeeding(v)
         gauge.setLimit(limit())
         updateGlance()
     }
@@ -741,7 +771,8 @@ class MainActivity : Activity() {
         // kmh and stage.moving keep the last real reading: a GPS dropout under a flyover is not a stop (rule 5 fails closed)
         speed.text = "—" // one dash: unknown, never a made-up 0
         bubble.setSpeed(null)
-        gauge.setSpeed(0f)
+        gauge.alpha = 0.4f // the needle stays where it was, dimmed: a dropout is not a stop
+        overSince = 0L
         speedLabel.text = "KM/H"
         colourSpeed(null)
     }
@@ -841,7 +872,6 @@ class MainActivity : Activity() {
     private fun tripEvents(prev: Location, l: Location) {
         val dt = secsBetween(prev, l)
         if (dt <= 0f || dt > 5f) return
-        if (l.speed * 3.6f > limit()) Logbook.addOver(this, dt)
         if (dt > 2.5f) return // a gap in fixes isn't an acceleration
         val a = (l.speed - prev.speed) / dt
         val now = SystemClock.elapsedRealtime()
@@ -857,6 +887,7 @@ class MainActivity : Activity() {
         lastDriveTick = now
         if (!speedKnown || kmh < 3.6f || dt <= 0f) return // the stock launcher's rule: under 1 m/s is standing still
         val m = kmh / 3.6f * dt
+        if (speedSource != "fused" && kmh > limit()) Logbook.addOver(this, dt) // any real source, not only 1 Hz GPS
         todayMetres += m
         todaySeconds += 1
         val pos = lastLoc?.takeIf { satFix(it) && now - fixAt < 10_000 }
@@ -1233,6 +1264,8 @@ class MainActivity : Activity() {
                 routeBusy = false
                 if (r == null || isDestroyed) return@runOnUiThread
                 val delayMin = (r.first - r.second) / 60
+                trafficMin = delayMin.coerceAtLeast(0) // the Mini App shows it with the route
+                trafficAt = SystemClock.elapsedRealtime()
                 val eta = SimpleDateFormat(if (DateFormat.is24HourFormat(this)) "HH:mm" else "h:mm a", Locale.US).format(Date(System.currentTimeMillis() + r.first * 1000L))
                 if (delayMin >= 5 && (routeDelaySaid < 0 || kotlin.math.abs(delayMin - routeDelaySaid) >= 3)) {
                     routeDelaySaid = delayMin
@@ -1398,7 +1431,7 @@ class MainActivity : Activity() {
         else -> "Finding GPS · $satsInView sats"
     }
 
-    private fun statusLine() = listOfNotNull(if (speedKnown) "GPS locked" else "No GPS ($satsInView satellites in view)",
+    private fun statusLine() = listOfNotNull(gpsWords().replaceFirstChar { it.uppercase() },
         if (online) "Online" else "Offline", if (Telegram.linked(this)) "Telegram" else null).joinToString(" · ")
 
     // ---- Dock: player apps, places, More ------------------------------------------------------
@@ -1580,7 +1613,8 @@ class MainActivity : Activity() {
 
     private fun onTelegram(m: JSONObject) {
         val loc = m.optJSONObject("location")
-        if (loc != null && (loc.has("live_period") || m.has("edit_date"))) { // the iPhone's live location, never a destination
+        val fwd = m.has("forward_origin") || m.has("forward_date") // a friend's live location, forwarded: a destination
+        if (loc != null && !fwd && (loc.has("live_period") || m.has("edit_date"))) { // the iPhone's live location, never a destination
             if (loc.has("live_period")) onPhoneFix(loc, m.optLong("edit_date", m.optLong("date")))
             return
         }
@@ -1594,7 +1628,7 @@ class MainActivity : Activity() {
         if (t.startsWith("/start ")) { startAction(t.removePrefix("/start ").trim()); return }
         when {
             t.startsWith("/app") -> Telegram.send(this, "Here's your car.") // the reply carries the Open Aqua One button
-            t.startsWith("/where") -> Telegram.send(this, lastLoc?.let { "${if (kmh >= MOVING_KMH) "Driving ${kmh.roundToInt()} km/h" else "Parked"}. ${mapLink(it)}" } ?: "No GPS fix yet.")
+            t.startsWith("/where") -> Telegram.send(this, lastLoc?.let { "${motionWords()}. ${mapLink(it)}" } ?: "No GPS fix yet.")
             t.startsWith("/status") -> Telegram.send(this, statusText())
             t.startsWith("/say ") -> {
                 speak("Message from Telegram. " + t.removePrefix("/say ").trim().take(200))
@@ -1610,8 +1644,14 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun motionWords() = when {
+        kmh < MOVING_KMH -> "Parked"
+        !speedKnown -> "Driving, no speed reading"
+        else -> "Driving ${kmh.roundToInt()} km/h" + if (speedSource == "fused") " (Wi-Fi estimate)" else ""
+    }
+
     private fun statusText() = listOfNotNull(
-        if (kmh >= MOVING_KMH) "Driving ${kmh.roundToInt()} km/h" else "Parked",
+        motionWords(),
         weather.text.toString().takeIf { it.isNotBlank() },
         todayText(), statusLine()).joinToString("\n")
 
@@ -1681,6 +1721,10 @@ class MainActivity : Activity() {
         weather.text.toString().takeIf { it.isNotBlank() }?.let { j.put("w", it) }
         if (todayKey.isNotEmpty()) j.put("tk", Math.round(todayMetres / 100.0) / 10.0).put("td", todaySeconds)
         j.put("g", gpsOk)
+        // Which source carries the speed, and what the GPS chip really is (0.7.10+: Wi-Fi estimate, iPhone GPS).
+        if (speedKnown) j.put("ss", when (speedSource) { "fused" -> "wifi"; "iPhone" -> "iphone"; "GPS" -> "gps"; "headunit" -> "headunit"; else -> "car" })
+        j.put("gs", gpsWords().take(60))
+        if (routeTo != null && trafficMin >= 0 && SystemClock.elapsedRealtime() - trafficAt < 15 * 60_000) j.put("tf", trafficMin)
         if (pendingDest != null) j.put("d", pendingLabel.take(80))
         CarListener.turn?.let { j.put("nav", it.take(80)) }
         Logbook.tripArray(this)?.let { j.put("tr", it) }
@@ -1751,7 +1795,7 @@ class MainActivity : Activity() {
     /** startapp allows 512 characters of A-Z a-z 0-9 _ -: drop the longest optional fields until it fits. */
     private fun startSnapshot(): String {
         val x = cardNonce()
-        val order = listOf("pl", "nav", "d", "rm", "rk", "rd", "w", "tr", "n", "c", "fu", "p")
+        val order = listOf("pl", "gs", "tf", "nav", "d", "rm", "rk", "rd", "w", "tr", "n", "c", "fu", "p")
         return (0..order.size).asSequence().map { snapshot(order.take(it).toSet(), x) }.firstOrNull { it.length <= 512 }
             ?: snapshot(order.toSet(), x)
     }
@@ -1797,16 +1841,22 @@ class MainActivity : Activity() {
     }
 
     /** Speeding above the alert speed for 10 s (once a trip) and marked hazards within 300 m go to Alerts. */
-    private fun watchRoad(l: Location, v: Float) {
+    /** Above the alert speed for 10 s on a real reading (never a Wi-Fi estimate): once a trip, to Alerts. */
+    private fun watchSpeeding(v: Float) {
         val now = SystemClock.elapsedRealtime()
         val limit = prefs.getInt("speed_alert", 100)
+        if (speedSource == "fused") return // an estimate neither starts nor clears the 10 s count
         if (v > limit) {
             if (overSince == 0L) overSince = now
             if (!speedAlerted && now - overSince >= 10_000) {
                 speedAlerted = true
-                Telegram.send(this, "Speeding: ${v.roundToInt()} km/h, alert set at $limit. ${mapLink(l)}", "Alerts")
+                Telegram.send(this, "Speeding: ${v.roundToInt()} km/h, alert set at $limit." + (lastLoc?.let { " " + mapLink(it) } ?: ""), "Alerts")
             }
         } else overSince = 0L
+    }
+
+    /** Marked hazards within 300 m go to Alerts and are spoken, once each. */
+    private fun watchHazards(l: Location, v: Float) {
         if (v < MOVING_KMH) return
         val h = Logbook.hazardNear(this, l.latitude, l.longitude)
         if (h >= 0 && warnedHazards.add(h)) {
@@ -1825,7 +1875,7 @@ class MainActivity : Activity() {
     /** A message in an HQ topic from Uvin. Replies go back to the same topic. */
     private fun onTopic(topic: String, m: JSONObject) {
         // A location in HQ: the owner's live location feeds speed like the private chat; a pin there is not a note.
-        m.optJSONObject("location")?.let { loc -> if (loc.has("live_period")) onPhoneFix(loc, m.optLong("edit_date", m.optLong("date"))); return }
+        m.optJSONObject("location")?.let { loc -> if (loc.has("live_period") && !m.has("forward_origin") && !m.has("forward_date")) onPhoneFix(loc, m.optLong("edit_date", m.optLong("date"))); return }
         val t = m.optString("text").trim()
         val cmd = t.substringBefore(' ').substringBefore('@').lowercase(Locale.ROOT)
         val args = t.substringAfter(' ', "")
@@ -1839,7 +1889,7 @@ class MainActivity : Activity() {
                 else -> ""
             } + " Anywhere: /status, /where, /version.", to)
             cmd == "/status" -> Telegram.send(this, statusText(), to)
-            cmd == "/where" -> Telegram.send(this, lastLoc?.let { "${if (kmh >= MOVING_KMH) "Driving ${kmh.roundToInt()} km/h" else "Parked"}. ${mapLink(it)}" } ?: "No GPS fix yet.", to)
+            cmd == "/where" -> Telegram.send(this, lastLoc?.let { "${motionWords()}. ${mapLink(it)}" } ?: "No GPS fix yet.", to)
             cmd == "/fuel" -> Telegram.send(this, Logbook.fuel(this, args), to)
             cmd == "/remind" -> Telegram.send(this, Logbook.remind(this, args), to)
             cmd == "/done" -> Telegram.send(this, Logbook.done(this, args), to)
@@ -1992,7 +2042,10 @@ class MainActivity : Activity() {
                     updateHq()
                     // The iPhone keeps its GPS on until the share ends: say so, to save its battery.
                     if (System.currentTimeMillis() - phoneSeenAt < 10 * 60_000L) Telegram.send(c, "Car off. Tap Stop Sharing on your live location to save your iPhone's battery.")
-                    pollTelegram() // try to deliver before the player sleeps
+                    phoneAt = 0L // no more long polls: the next round is a short one
+                    kmh = 0f; stage.moving = false; gauge.setSpeed(0f) // car off is a real stop: no held speed into the next start
+                    Thread { Telegram.flushNow(c) }.start() // before the player sleeps, not behind a poll in flight
+                    pollTelegram()
                     Ears.stop()
                     if (listening) stopListening() // a listen cut by ACC off must not block the mic at the next start
                     lines.clear(); speaking = null
@@ -2026,6 +2079,11 @@ class MainActivity : Activity() {
     /** CAN box or Bluetooth OBD-II: the car's own speed, ahead of GPS while it keeps coming (2 s). */
     private val carSpeed = CarSpeed(this) { kmh, src ->
         seen(src, kmh)
+        // The vehicle service reports 0 with no CAN box fitted (2026-12-02): a source counts only once it has shown movement.
+        val run = if (kmh > 0f) (carMoving[src] ?: 0) + 1 else 0
+        carMoving[src] = run
+        if (run >= 5) carLive += src // five moving readings in a row, never one stray value
+        if (src !in carLive) return@CarSpeed
         val now = SystemClock.elapsedRealtime()
         sourceAt[src] = now
         // A fixed order, so two sources never alternate: CAN, then OBD, then the head unit's own GPS speed.
@@ -2035,6 +2093,8 @@ class MainActivity : Activity() {
         onSpeed(kmh)
     }
     private var speedSource = "GPS"
+    private val carLive = mutableSetOf<String>()
+    private val carMoving = mutableMapOf<String, Int>()
     private val sourceAt = mutableMapOf<String, Long>()
     private var naviShownAt = 0L
     private val naviSpeed = object : BroadcastReceiver() {
@@ -2062,6 +2122,8 @@ class MainActivity : Activity() {
     private var routeAt = -300_000L
     private var routeBusy = false
     private var routeDelaySaid = -1
+    private var trafficMin = -1 // Google's traffic delay on the current route, minutes; -1 unknown
+    private var trafficAt = 0L
     private var routeSetAt = 0L
     private var routeMaps = false
     private val saidIncidents = mutableSetOf<String>() // each incident is said once

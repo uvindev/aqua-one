@@ -150,6 +150,8 @@ for i in $(seq 1 35); do $A logcat -d -s AquaOne:D | grep 'say:' | grep -q 'Voic
 check "voice note spoken in the briefing" "$A logcat -d -s AquaOne:D | grep 'say:' | grep -q 'Voice note: Pick up milk on the way home'"
 $A logcat -d -s AquaOne:D | grep 'say:' | grep -q 'Voice note: Pick up milk' || $A logcat -d -s AquaOne:D | grep 'say:' | sed 's/^/     said: /'
 
+check "the greeting says the owner's name with no phone connected" "$A logcat -d -s AquaOne:D | grep 'say:' | grep -qE 'Good (morning|afternoon|evening), Oovin\\.'"
+
 echo "== /wipe two-step"
 $A logcat -c
 push "$(topic_msg 19 System /wipe)"; wait_poll 13

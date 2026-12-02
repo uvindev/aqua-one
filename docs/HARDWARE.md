@@ -33,7 +33,7 @@
 | Reverse | Reverse trigger for AV IN | [UNVERIFIED] | Diagnostics |
 | Steering buttons | Player's steering-wheel learning | [UNVERIFIED] whether the keys reach apps | Diagnostics |
 | Car power on/off | Player sleep and wake → `SCREEN_OFF` and `SCREEN_ON` | likely | Diagnostics |
-| Phone identity | Player Bluetooth, Android stack (A2DP sink + HFP client) | available | 0.7.0: name in the greeting only with the owner's phone |
+| Phone identity | Player Bluetooth, Android stack (A2DP sink + HFP client) | available | 0.7.0: phone reported in the systems check; the name is always said (0.7.12) |
 | Doors | — | not available | M4: CAN box or OBD |
 | Fuel litres, hybrid battery, temperatures, EV mode | — | not available | M4: Bluetooth OBD |
 
@@ -203,3 +203,10 @@ Keys live in the player's prefs only, sent with `adb shell am start -n com.iamuv
 - Head unit needs adapter named "OBD": https://hybridassistant.blogspot.com/2016/09
 
 **2026-12-02 drive test (0.7.9/0.7.10).** Android's GPS gave nothing for 25 minutes of driving: no GnssStatus, no NMEA, no fix, and the framework's last GPS location was null for the whole 6-day uptime. The chip (Unisoc marlin3lite) powers on and loads its firmware on every start (`WCN BASE: GNSS download finished and ok`), then reports nothing. Earlier runs did see satellites (21 dB-Hz, 0 used), so the antenna lead is the first suspect. The iMotor vehicle service answers (ACC on) but vehicle speed (1001) and head-unit speed (1000) read 0 while driving: no CAN speed box feeds it. The only live source was Google Play's fused location (Wi-Fi), one fix about every 10 s; Aqua One shows it as "KM/H · ESTIMATE", holds it 12 s and never chimes on it. Exact speed needs the GPS antenna fixed or a Bluetooth OBD-II adapter (already supported).
+
+**Speed sources, ranked (research 2026-12-02, sources in the session's research notes).** Every GPS reads true speed; the Aqua's dashboard reads high by design (UN R39 allows 0 to +10% +4 km/h), so a GPS number a few km/h under the needle is correct.
+1. Bluetooth OBD-II (PID 010D): the car's own speed, every drive, no phone. Classic SPP adapters work with CarSpeed.kt today; BLE-only adapters (Vgate iCar Pro BLE, OBDLink CX) need GATT code. Unplug a cheap clone when parked (no sleep mode).
+2. Built-in GPS revived: full power-off reboot, then a GPS test app under open sky; then the antenna lead or a new active antenna (LKR ~2,000).
+3. The iPhone's GPS: Telegram live location to the bot (0.7.11, provider "iphone", speed over 8-30 s of points, about 5 s lag, long-polls only while points flow); GPS2IP (iPhone app streaming NMEA over the hotspot at 1 Hz) is the faster next step.
+4. Wi-Fi fused: estimate only, labelled ESTIMATE, never alerts.
+Ruled out: a CAN decoder box (an active bus node; reported ABS faults on a Prius), the SPD wire (no input on this unit), GPS config files (root), Wi-Fi OBD (breaks the hotspot), a Mini App (phone screen on while driving).
