@@ -4,7 +4,9 @@ import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Matrix
 import android.graphics.RectF
+import android.graphics.SweepGradient
 import android.util.AttributeSet
 import android.view.View
 import android.view.animation.DecelerateInterpolator
@@ -22,8 +24,9 @@ class SpeedGauge(context: Context, attrs: AttributeSet?) : View(context, attrs) 
 
     private val d = resources.displayMetrics.density
     private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 8 * d; strokeCap = Paint.Cap.ROUND; color = 0x1FFFFFFF }
-    private val fill = Paint(track).apply { color = context.getColor(R.color.champagne) }
-    private val glow = Paint(track).apply { strokeWidth = 20 * d }
+    // Flat ends on the fill: a round cap at the start would reach back across the gradient seam and show red.
+    private val fill = Paint(track).apply { color = context.getColor(R.color.champagne); strokeCap = Paint.Cap.BUTT }
+    private val glow = Paint(track).apply { strokeWidth = 20 * d; strokeCap = Paint.Cap.BUTT }
     private val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x59FFFFFF }
     private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = context.getColor(R.color.text3)
@@ -65,6 +68,26 @@ class SpeedGauge(context: Context, attrs: AttributeSet?) : View(context, attrs) 
 
     private fun angle(v: Float) = START + SWEEP * (v.coerceIn(0f, MAX) / MAX)
 
+    /**
+     * The fill's colours along the arc, revealed as the speed climbs: blue, green, champagne up to the limit, then
+     * amber and red above it (Apple dark-mode colours). Rebuilt only when the size or the limit changes.
+     */
+    private fun spectrum(cx: Float, cy: Float): SweepGradient {
+        val key = "${cx}x${cy}@$limit"
+        spectrumCache?.takeIf { spectrumKey == key }?.let { return it }
+        fun at(v: Float) = (SWEEP * (v.coerceIn(0f, MAX) / MAX)) / 360f
+        val l = limit.toFloat()
+        val stops = mutableListOf(0f to BLUE, at(l * 0.5f) to GREEN, at(l) to CHAMPAGNE, at(l + 5) to AMBER, at(l + 10) to RED, at(MAX) to DEEP_RED)
+        for (i in 1 until stops.size) if (stops[i].first <= stops[i - 1].first) stops[i] = (stops[i - 1].first + 0.001f) to stops[i].second
+        val g = SweepGradient(cx, cy, stops.map { it.second }.toIntArray(), stops.map { it.first.coerceAtMost(1f) }.toFloatArray())
+        g.setLocalMatrix(Matrix().apply { setRotate(START, cx, cy) }) // the gradient starts where the arc starts
+        spectrumCache = g
+        spectrumKey = key
+        return g
+    }
+    private var spectrumCache: SweepGradient? = null
+    private var spectrumKey = ""
+
     override fun onDraw(c: Canvas) {
         val pad = 16 * d
         val r = min(width / 2f, height / 2f + 12 * d) - pad
@@ -74,6 +97,7 @@ class SpeedGauge(context: Context, attrs: AttributeSet?) : View(context, attrs) 
         if (glow.color == 0) glow.color = 0x33CBB089
         c.drawArc(arc, START, SWEEP, false, track)
         if (shown > 0.5f) {
+            fill.shader = spectrum(cx, cy)
             c.drawArc(arc, START, SWEEP * shown / MAX, false, glow)
             c.drawArc(arc, START, SWEEP * shown / MAX, false, fill)
         }
@@ -98,5 +122,11 @@ class SpeedGauge(context: Context, attrs: AttributeSet?) : View(context, attrs) 
         private const val MAX = 180f
         private const val START = 135f
         private const val SWEEP = 270f
+        private const val BLUE = 0xFF64D2FF.toInt()
+        private const val GREEN = 0xFF30D158.toInt()
+        private const val CHAMPAGNE = 0xFFCBB089.toInt()
+        private const val AMBER = 0xFFFF9F0A.toInt()
+        private const val RED = 0xFFFF453A.toInt()
+        private const val DEEP_RED = 0xFFFF2D55.toInt()
     }
 }

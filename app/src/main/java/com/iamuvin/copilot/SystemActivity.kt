@@ -286,6 +286,9 @@ class SystemActivity : Activity() {
         p.edit().putString("voice", v.name).apply()
         t.voice = v
         t.setSpeechRate(0.95f)
+        // Same channel as the co-pilot: media reaches the amplifier on this head unit (the assistant channel did not).
+        t.setAudioAttributes(android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+            .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build())
         voiceButton.text = "Co-pilot voice ${vs.indexOf(v) + 1} of ${vs.size}${if (v.name in MainActivity.FEMALE_GB) ", female" else ""}"
         t.speak("Hello, I'm ${MainActivity.callSign(this)}. In 200 metres, turn left.", TextToSpeech.QUEUE_FLUSH, null, "sample")
     }

@@ -133,7 +133,9 @@ class MainActivity : Activity() {
     private var media: MediaController? = null
 
     private val speechAttrs = AudioAttributes.Builder()
-        .setUsage(AudioAttributes.USAGE_ASSISTANT)
+        // Media, not ASSISTANT: on this head unit only the media path reaches the external amplifier. The player's
+        // log showed the voice playing as usage 16 (assistant) and Uvin heard nothing; music (usage 1) is heard.
+        .setUsage(AudioAttributes.USAGE_MEDIA)
         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
         .build()
 
@@ -366,7 +368,7 @@ class MainActivity : Activity() {
             }
             start()
         }
-        ui.postDelayed({ if (!needsSetup()) greetAndAsk() }, 3000) // TTS is up by then; the line lands after the mark
+        ui.postDelayed({ if (!needsSetup()) greetAndAsk() }, 3000) // TTS is up by then; waits up to 15 s more for the iPhone
         ui.postDelayed(revealCar, 2300)
     }
 
@@ -393,14 +395,44 @@ class MainActivity : Activity() {
      * Start-up voice, under 8 s: the greeting, at most one useful line, then "Where to?" only when the offline
      * voice can hear the answer. The name is used only when the owner's phone is the connected Bluetooth device.
      */
+    /**
+     * The iPhone takes 5 to 20 s to reconnect over Bluetooth after the car starts, so the greeting waits up to 15 s
+     * for it (the name is said only with the owner's phone connected), then gives the pilot-style briefing.
+     */
     private fun greetAndAsk() {
+        val deadline = SystemClock.elapsedRealtime() + 15_000
+        fun go() {
+            if (isDestroyed) return
+            if (!ownerPhone() && kmh < MOVING_KMH && SystemClock.elapsedRealtime() < deadline) { ui.postDelayed({ go() }, 500); return }
+            val mic = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+            val ask = Ears.ready && mic
+            askWhenReady = !ask && mic && !Ears.state.startsWith("failed") // the model is still loading: ask once it's in
+            speak(briefing(ask), id = if (ask) ASK else GREET)
+        }
+        go()
+    }
+
+    /**
+     * Pilot-style start-up briefing, real values only: greeting and time, a systems check (GPS, voice, Telegram,
+     * phone), any problem, Uvin's voice notes, the weather, today and the last trip, the next reminder, all systems go.
+     */
+    private fun briefing(ask: Boolean): String {
         val name = prefs.getString("name", "").orEmpty()
-        val hello = if (name.isNotBlank() && ownerPhone()) "${greetWord()}, $name." else "Welcome."
-        val mic = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-        val ask = Ears.ready && mic
-        askWhenReady = !ask && mic && !Ears.state.startsWith("failed") // the model is still loading: ask once it's in
-        val text = listOfNotNull("$hello Aqua is ready.", usefulLine(), if (ask) "Where to?" else null).joinToString(" ")
-        speak(text, id = if (ask) ASK else GREET)
+        val phone = ownerPhone()
+        val lines = mutableListOf(
+            (if (name.isNotBlank() && phone) "${greetWord()}, $name." else "${greetWord()}. Welcome aboard.") + " It's ${timeNow()}.",
+            "${callSign(this)} systems check. " + listOfNotNull(
+                when { speedKnown -> "GPS locked"; satsInView == 0 -> "GPS searching"; else -> "GPS acquiring, $satsInView satellites" },
+                if (Ears.ready) "voice control online" else if (Ears.state.startsWith("failed")) null else "voice control starting",
+                if (!Telegram.linked(this)) null else if (online) "Telegram connected" else "Telegram offline, messages will wait",
+                if (phone) "your iPhone is connected" else null,
+            ).joinToString(", ") + ".")
+        usefulLine()?.let { lines += it } // a real problem first, then any voice notes (cleared once spoken)
+        weatherLine?.let { w -> if (lines.none { it == w }) lines += w }
+        if (todayMetres >= 500) (todayMetres / 1000f).roundToInt().coerceAtLeast(1).let { k -> lines += "Today: $k kilometre${if (k == 1) "" else "s"} so far." }
+        Logbook.nextReminder(this, withinDays = 14, withinKm = 500)?.let { r -> if (lines.none { it.contains(r) }) lines += "Reminder: $r." }
+        lines += if (ask) "All systems go. Where to?" else "All systems go."
+        return lines.joinToString(" ")
     }
 
     /** The greeting went out before the model loaded: ask now, unless the car is already moving or something else spoke. */
