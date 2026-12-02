@@ -315,8 +315,13 @@ function render(s, ro) {
   const rd = str(s.rd, 40), lm = upTo(s.lm, 200);
   if (rd || lm) items.push(li(rd && lm ? `${rd} · limit ${lm}` : rd || `Limit ${lm}`, 'road'));
   if (str(s.w)) items.push(li(str(s.w), 'wx'));
-  if (s.g === true) items.push(li('GPS fix'));
+  // What the GPS really is (0.7.11+), else the older yes/no.
+  const gs = str(s.gs, 60);
+  if (gs) items.push(li(gs.charAt(0).toUpperCase() + gs.slice(1)));
+  else if (s.g === true) items.push(li('GPS fix'));
   else if (s.g === false) items.push(li('No GPS fix'));
+  const tf = upTo(s.tf, 600);
+  if (tf !== null && tf >= 5) items.push(li(`Traffic +${Math.round(tf)} min`, 'road'));
   if (tt !== null) items.push(li(`as of ${new Date(tt * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`));
   strip.append(...items);
   shown = { s, ro };
@@ -331,7 +336,9 @@ function render(s, ro) {
     put($('speed'), speed === null ? '—' : speed);
     const sl0 = upTo(s.sl, 200);
     $('speed').classList.toggle('over', !!(speed && sl0 && speed > sl0));
-    $('unit').textContent = hd !== null ? `km/h · ${point(hd)}` : 'km/h';
+    // Where the number comes from: a Wi-Fi estimate is labelled as one, as on the car.
+    const src = { wifi: 'estimate', iphone: 'iPhone GPS', car: 'car', headunit: 'head unit' }[s.ss] || '';
+    $('unit').textContent = ['km/h', src, hd !== null ? point(hd) : ''].filter(Boolean).join(' · ');
     if (tk !== null) $('tk').replaceChildren(...nums(tk.toFixed(1) + ' '), Object.assign(document.createElement('small'), { textContent: 'km' }));
     if (td !== null) { const m = Math.floor(td / 60); put($('td'), `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`); }
     $('inst').hidden = false;
@@ -358,7 +365,7 @@ function render(s, ro) {
 
   // 5 Route
   const d = str(s.d), nav = str(s.nav);
-  if (d) { put($('dest-t'), d); $('dest').hidden = false; }
+  if (d) { put($('dest-t'), tf !== null && tf >= 1 ? `${d} · traffic +${Math.round(tf)} min` : d); $('dest').hidden = false; }
   if (nav) { put($('turn-t'), nav); $('turn').hidden = false; }
   $('route').hidden = !d && !nav;
 
