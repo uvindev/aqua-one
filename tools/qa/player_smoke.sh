@@ -64,12 +64,9 @@ tap 1136 640; tap 639 600 3
 check "More › Stock apps opens the drawer" "[[ '$(top)' == com.iamuvin.copilot/.AppsActivity ]]"
 shot apps; adbp shell input keyevent BACK; sleep 2
 
-# Speed sources registered with LocationManager.
-loc=$(adbp shell dumpsys location)
-for src in gps network passive fused; do
-  check "listening on $src" "grep -q 'UpdateRecord\[$src [0-9]*/com.iamuvin.copilot' <<< \"\$loc\""
-done
-check "GnssStatus listener" "grep -A8 'GnssStatus Listeners' <<< \"\$loc\" | grep -q copilot"
+# Speed sources: never run `dumpsys location` here. On this player it calls IGnssDebug::getDebugData, which the GNSS
+# HAL doesn't implement: the HAL aborts and restarts, and GPS loses its fix (tasks/lessons.md, 2026-12-02).
+check "speed log line" "adbp logcat -d -s AquaOne | grep -q 'speed —'"
 
 # Health.
 pid=$(adbp shell pidof com.iamuvin.copilot | tr -d '\r')
