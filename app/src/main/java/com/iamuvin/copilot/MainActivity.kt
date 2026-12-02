@@ -975,7 +975,8 @@ class MainActivity : Activity() {
 
     private fun play(l: Line) {
         speaking = l
-        Log.i(TAG, "say [${l.id}]: ${l.text}") // what was spoken and when: the only way to check the voice from a log
+        // What was spoken and when. Release builds log no text: greetings and voice notes carry the name and Telegram notes.
+        Log.i(TAG, if (BuildConfig.DEBUG) "say [${l.id}]: ${l.text}" else "say [${l.id}] ${l.text.length} chars")
         caption.text = l.text
         bubble.say(l.text)
         if (focus == null) focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
