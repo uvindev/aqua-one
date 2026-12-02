@@ -486,7 +486,9 @@ class MainActivity : Activity() {
             if (date.text.toString() != d) date.text = d
             refreshGreeting()
             val el = SystemClock.elapsedRealtime()
-            if (speedKnown && el - speedAt > 3000) speedUnknown() // no fresh reading: "—", never a made-up 0
+            // No fresh reading: "—", never a made-up 0. Fused (Wi-Fi positioning on this player, whose GPS chip reports
+            // nothing) arrives about every 10 s, so its reading holds 12 s; GPS, NMEA and the car hold 3 s.
+            if (speedKnown && el - speedAt > (if (speedSource == "fused") 12_000 else 3000)) speedUnknown()
             if (!speedKnown && kmh > 0f && el - speedAt > 60_000) { kmh = 0f; stage.moving = false; updateGlance() } // a long gap is a stop
             if (naviShownAt > 0 && !speedKnown && el - naviShownAt > 3000) { naviShownAt = 0; speedUnknown() } // broadcast stopped: back to "—"
             driveSecond(el)
@@ -622,7 +624,7 @@ class MainActivity : Activity() {
             heading = COMPASS[(((l.bearing + 22.5f) / 45f).toInt()) % 8]
             bearing = l.bearing.roundToInt() % 360
         }
-        if (mps != null && SystemClock.elapsedRealtime() - carSpeedAt > 2000) { speedSource = "GPS"; onSpeed(v) } // the car's own speed wins while fresh
+        if (mps != null && SystemClock.elapsedRealtime() - carSpeedAt > 2000) { speedSource = if (l.provider == LocationManager.FUSED_PROVIDER) "fused" else "GPS"; onSpeed(v) } // the car's own speed wins while fresh
         watchRoad(l, v)
         Roads.check(this, l.latitude, l.longitude, kmh >= MOVING_KMH, online) { runOnUiThread { if (!isDestroyed) onRoad() } }
         if (kmh >= MOVING_KMH) Roads.traffic(this, l.latitude, l.longitude, bearing, online) { runOnUiThread { if (!isDestroyed) onRoad() } }
@@ -686,7 +688,11 @@ class MainActivity : Activity() {
         speed.text = v.roundToInt().toString()
         bubble.setSpeed(v)
         gauge.setSpeed(v)
-        speedLabel.text = if (heading.isEmpty()) "KM/H" else "KM/H · $heading"
+        speedLabel.text = when {
+            speedSource == "fused" -> "KM/H · ESTIMATE" // Wi-Fi positioning, not GPS: say so (data must be honest)
+            heading.isEmpty() -> "KM/H"
+            else -> "KM/H · $heading"
+        }
         stage.moving = v >= MOVING_KMH
         if (stage.moving) { pulse?.cancel(); keyDialog?.dismiss(); keyDialog = null } // no keyboard while moving (rule 5)
         colourSpeed(v)
@@ -758,7 +764,8 @@ class MainActivity : Activity() {
         speed.setTextColor(c)
         gauge.setColour(c)
         val now = SystemClock.elapsedRealtime()
-        if (level == 2 && v != null && now - chimedAt >= 60_000) {
+        // A Wi-Fi estimate (fused, ~10 s apart, tens of metres) is too rough to accuse the driver of speeding.
+        if (level == 2 && v != null && speedSource != "fused" && now - chimedAt >= 60_000) {
             chimedAt = now
             chime()
             ui.postDelayed({ speak("Speed.", safety = true) }, 450)
