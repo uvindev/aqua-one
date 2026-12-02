@@ -28,16 +28,24 @@ object Logbook {
     fun km(c: Context): Double = p(c).getFloat("odo_m", 0f) / 1000.0
 
     /** Called for each moving GPS step. Starts a trip on the first one. */
-    fun onMove(c: Context, metres: Float, kmh: Float, la: Double, lo: Double) {
+    /** One second of driving: [metres] from the speed on screen (any source); the position only when one is known. */
+    fun onMove(c: Context, metres: Float, kmh: Float, la: Double?, lo: Double?) {
         val e = p(c).edit().putFloat("odo_m", p(c).getFloat("odo_m", 0f) + metres)
         val trip = p(c).getString("trip", null)?.let { JSONObject(it) }
-            ?: JSONObject().put("t0", System.currentTimeMillis()).put("la0", la).put("lo0", lo).put("m", 0.0).put("max", 0)
-        trip.put("m", trip.optDouble("m") + metres).put("max", maxOf(trip.optInt("max"), kmh.roundToInt()))
-            .put("la1", la).put("lo1", lo).put("t1", System.currentTimeMillis())
+            ?: JSONObject().put("t0", System.currentTimeMillis()).put("m", 0.0).put("max", 0)
+        if (la != null && lo != null) {
+            if (!trip.has("la0")) trip.put("la0", la).put("lo0", lo)
+            trip.put("la1", la).put("lo1", lo)
+        }
+        trip.put("m", trip.optDouble("m") + metres).put("max", maxOf(trip.optInt("max"), kmh.roundToInt())).put("t1", System.currentTimeMillis())
         e.putString("trip", trip.toString()).apply()
     }
 
     fun tripRunning(c: Context) = p(c).contains("trip")
+
+    private var pendingGpx: java.io.File? = null
+    /** The finished trip's GPX, once, for sending after its report. */
+    fun takeGpx(): java.io.File? = pendingGpx.also { pendingGpx = null }
 
     private fun bumpTrip(c: Context, key: String, by: Double) {
         val trip = p(c).getString("trip", null)?.let { JSONObject(it) } ?: return // only during a trip
@@ -91,10 +99,11 @@ object Logbook {
         val secs = ((trip.optLong("t1") - trip.optLong("t0")) / 1000).coerceAtLeast(0)
         trip.put("secs", secs)
         p(c).edit().putString("last_trip", trip.toString()).apply()
-        gpx(c, trip.optLong("t0"))?.let { Telegram.sendFile(c, it, "Route of this trip (GPX)", "Trips") }
+        pendingGpx = gpx(c, trip.optLong("t0")) // sent by the caller after the trip report
         val cost = costPerKm(c)?.let { " Fuel about Rs ${nf((m / 1000 * it).roundToInt())}." }.orEmpty()
-        return "Trip: ${km1(m)} km in ${hm(secs)}, top ${trip.optInt("max")} km/h, ${details(trip, secs)}.$cost\n" +
-            "From ${link(trip.optDouble("la0"), trip.optDouble("lo0"))}\nTo ${link(trip.optDouble("la1"), trip.optDouble("lo1"))}"
+        val route = if (trip.has("la0") && trip.has("la1"))
+            "\nFrom ${link(trip.optDouble("la0"), trip.optDouble("lo0"))}\nTo ${link(trip.optDouble("la1"), trip.optDouble("lo1"))}" else ""
+        return "Trip: ${km1(m)} km in ${hm(secs)}, top ${trip.optInt("max")} km/h, ${details(trip, secs)}.$cost$route"
     }
 
     fun lastTripLine(c: Context): String? {

@@ -146,7 +146,7 @@ echo "== Briefing reads the voice note at the next start"
 $A emu geo fix 79.8612 6.9255 0 8 0 >/dev/null; sleep 2   # stopped, as Drive 1 leaves it: no driving callouts over the greeting
 echo "     notes waiting before restart: $($A shell run-as com.iamuvin.copilot cat shared_prefs/aqua.xml | grep -c notes)"
 $A logcat -c; $A shell am force-stop com.iamuvin.copilot; $A shell am start -n com.iamuvin.copilot/.MainActivity >/dev/null
-for i in $(seq 1 20); do $A logcat -d -s AquaOne:D | grep 'say:' | grep -q 'Voice note: Pick up milk' && break; sleep 1; done
+for i in $(seq 1 35); do $A logcat -d -s AquaOne:D | grep 'say:' | grep -q 'Voice note: Pick up milk' && break; sleep 1; done  # greeting waits up to 20 s for the owner's phone
 check "voice note spoken in the briefing" "$A logcat -d -s AquaOne:D | grep 'say:' | grep -q 'Voice note: Pick up milk on the way home'"
 $A logcat -d -s AquaOne:D | grep 'say:' | grep -q 'Voice note: Pick up milk' || $A logcat -d -s AquaOne:D | grep 'say:' | sed 's/^/     said: /'
 

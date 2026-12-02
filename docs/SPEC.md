@@ -138,6 +138,27 @@ Then it listens: a place navigates there, "home" goes home, "not now" ends it. I
 
 **Start-up voice (0.7.0).** Spoken 3 s after start once TTS is ready, under 8 s: "Good afternoon, Uvin. Aqua is ready." (the name only when the owner's phone is the connected Bluetooth device, else "Welcome."), at most one useful line (a real problem, a Telegram voice note, a due reminder, or the weather), then "Where to?" only when the offline voice is ready (asked once it loads if it wasn't). GPS is mentioned only after 2 minutes without a fix. The name is spoken as "Name as spoken" from setup, else a U + consonant + vowel name gets "Oo" (Uvin → Oovin); IAMUVIN is "I am Oovin".
 
+**From ACC on (0.7.9).**
+
+| Time | What happens |
+|---|---|
+| 0 s | Cockpit starts (Home, BootReceiver or wake after 2+ min off). GPS, satellites, every speed source, Bluetooth proxies and the Telegram link start. If the player swaps in a second cockpit, it takes over a greeting not yet heard. |
+| 0 to 2.3 s | IAMUVIN mark; the car spins in. |
+| 3 s | TTS is ready (it retries every 3 s if not). The greeting waits for the owner's iPhone, up to 20 s (it reconnects 5 to 20 s after ACC on). |
+| 3.5 s | The offline voice model loads (first run unpacks it once). |
+| 3 to 23 s | **Pilot briefing:** "Good morning, Uvin. It's 7:41 AM. Aqua One systems check: GPS locked, voice control online, Telegram connected, your iPhone is connected." Then any real problem, Telegram voice notes, the weather (only if under 2 h old), today's distance and the next reminder. "All systems go. Where to?" asks only while stopped and only when the voice model is ready; otherwise it is asked once the model loads, after the briefing has finished. |
+| 10 s, then every 10 s | Telegram poll; a round that brings messages is followed 1.5 s later by one that sends the replies. Back online: the card, the menu button and the keyboard refresh at once. |
+| 2 min without any speed | "The GPS signal is very weak…" or "No GPS fix yet…", once. |
+
+**Speech priorities (0.7.9).** One line at a time. A line never cuts off a more important one; it waits. While the mic is open only turn instructions speak. Lines expire in the queue (safety 10 s, updates 45 s). Other lines wait 3 s after Google Maps changes its instruction.
+
+| Priority | Lines |
+|---|---|
+| 4 Turn | Google Maps turn instructions, "You've arrived" |
+| 3 Safety | "Speed." with the chime (limit+10, once a minute), "Hazard ahead." |
+| 2 Greeting | The start-up briefing and "Where to?" (an interrupted briefing is said again in full) |
+| 1 Updates | Heavy traffic on the route (Google, 10+ min: delay, arrival time, faster-route card), traffic cleared, incidents ahead (TomTom), rain within the hour, the 2-hour break reminder, GPS warning, Telegram messages and destinations, replies to voice commands |
+
 **Driving (0.7.0).** Speed colours against the limit (the road's mapped limit when known, else the chip) with a soft chime and "Speed." at limit+10, once a minute. Break reminder after 2 h without a 10-minute stop (spoken, Alerts). Rain warning when online and driving (Open-Meteo minutely_15, once an hour). Slow-traffic and closure callouts when a TomTom key is provisioned. Trip report: distance, time, top, average, minutes over the limit, harsh brakes and accelerations, and the GPX route in Trips.
 
 **Engines.**

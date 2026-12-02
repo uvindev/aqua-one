@@ -114,6 +114,13 @@ object Roads {
         conn.setRequestProperty("X-Android-Package", c.packageName)
         conn.setRequestProperty("X-Android-Cert", signingSha1(c) ?: RELEASE_SHA1) // the release key's SHA-1, as restricted in Cloud
         conn.outputStream.use { it.write(body.toByteArray()) }
+        val code = conn.responseCode
+        if (code !in 200..299) {
+            // A refused key (403) or quota (429) won't fix itself today: stop calling until tomorrow, and say why.
+            Logbook.gpsLog(c, "Google Routes HTTP $code")
+            if (code == 403 || code == 429) p.edit().putInt("gr_n", GOOGLE_DAILY_MAX).apply()
+            return null
+        }
         val r = JSONObject(conn.inputStream.bufferedReader().use { it.readText() }).optJSONArray("routes")?.optJSONObject(0) ?: return null
         fun secs(v: String) = v.removeSuffix("s").toDoubleOrNull()?.roundToInt()
         return (secs(r.optString("duration")) ?: return null) to (secs(r.optString("staticDuration")) ?: return null)

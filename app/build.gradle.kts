@@ -11,8 +11,8 @@ android {
         applicationId = "com.iamuvin.copilot"
         minSdk = 26
         targetSdk = 34
-        versionCode = 18
-        versionName = "0.7.8"
+        versionCode = 19
+        versionName = "0.7.9"
     }
 
     // Release key lives outside the repo: ~/.gradle/gradle.properties holds AQUA_STORE_FILE etc.

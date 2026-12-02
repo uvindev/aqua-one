@@ -75,8 +75,11 @@ class MainActivity : Activity() {
     private lateinit var audio: AudioManager
     private lateinit var tts: TextToSpeech
     private var ttsReady = false
-    private var pendingSpeech: String? = null
-    private var pendingId = "aqua"
+    // ---- Speech queue: one line at a time, by priority (see speak()) ----
+    private class Line(val text: String, val id: String, val prio: Int, val at: Long, val uid: String)
+    private val lines = mutableListOf<Line>()
+    private var speaking: Line? = null
+    private var lineSeq = 0
     private var awaitingDest = false
     private var focus: AudioFocusRequest? = null
     private var listening = false
@@ -144,7 +147,8 @@ class MainActivity : Activity() {
         setContentView(R.layout.activity_main)
         // One cockpit only. Android keeps a Home instance and starts a second, non-home one for an explicit launch
         // (BootReceiver, screen-on, the pill), even with singleTask; two showed two pills on the player. Newest wins.
-        current?.get()?.takeIf { it !== this && !it.isFinishing }?.finish()
+        val replaced = current?.get()?.takeIf { it !== this && !it.isFinishing }
+        replaced?.finish()
         current = java.lang.ref.WeakReference(this)
         signature()
         recordCrashes()
@@ -243,6 +247,11 @@ class MainActivity : Activity() {
 
         Telegram.snapshotUrl = { snapUrl }
         if (!started) { started = true; runStartup() }
+        else if (replaced != null && SystemClock.elapsedRealtime() < greetBy) {
+            // The player swapped in a second cockpit (boot or wake) before the greeting was heard: this one says it.
+            startedAt = greetBy - 60_000
+            ui.postDelayed({ if (!needsSetup()) greetAndAsk() }, 3000)
+        }
         ui.post(tick)
         // The speech model loads after the start-up mark (first run: unpacked to filesDir once, about 70 MB).
         ui.postDelayed({ Ears.load(this) { runOnUiThread { refreshIdentity(); voiceLoaded() } } }, 3500)
@@ -314,7 +323,7 @@ class MainActivity : Activity() {
                 tts.setAudioAttributes(speechAttrs)
                 ttsReady = true
                 voiceState = "ready, ${tts.defaultEngine}, ${lang?.toLanguageTag() ?: "no language data"}"
-                pendingSpeech?.let { pendingSpeech = null; speak(it, id = pendingId) }
+                pump() // anything queued while the engine started
             } else {
                 Log.w(TAG, "TTS init failed: $status (try $attempt)")
                 voiceState = "failed to start ($status), try $attempt of 10"
@@ -324,16 +333,12 @@ class MainActivity : Activity() {
         }, GOOGLE_TTS) // Google's engine carries the female en-GB voices; falls back to the default engine
         tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(id: String?) = runOnUiThread { setDot(Dot.SPEAKING) }
-            override fun onDone(id: String?) = runOnUiThread {
-                doneSpeaking()
-                // The greeting was spoken to the end: now its voice notes count as read (a cut-off greeting keeps them).
-                if ((id == ASK || id == GREET) && notesRead > 0) { Logbook.clearNotes(this@MainActivity, notesRead); notesRead = 0 }
-                if (id == ASK && !listening) listen(destination = true) // "Where would you like to go?"
-            }
-            override fun onStop(id: String?, interrupted: Boolean) = runOnUiThread { doneSpeaking() } // tts.stop() lands here, not onDone
-            override fun onError(id: String?, code: Int) = runOnUiThread { voiceState = "speak error $code"; Log.w(TAG, "TTS error $code"); doneSpeaking() }
+            override fun onDone(id: String?) = runOnUiThread { finished(id, completed = true) }
+            // tts.stop() and a QUEUE_FLUSH land here; a replaced line's uid no longer matches, so it changes nothing.
+            override fun onStop(id: String?, interrupted: Boolean) = runOnUiThread { finished(id, completed = false) }
+            override fun onError(id: String?, code: Int) = runOnUiThread { voiceState = "speak error $code"; Log.w(TAG, "TTS error $code"); finished(id, completed = false) }
             @Deprecated("Required by the abstract class")
-            override fun onError(id: String?) = runOnUiThread { doneSpeaking() }
+            override fun onError(id: String?) = runOnUiThread { finished(id, completed = false) }
         })
     }
 
@@ -342,6 +347,7 @@ class MainActivity : Activity() {
     private fun runStartup() {
         Log.i(TAG, "start-up sequence")
         startedAt = SystemClock.elapsedRealtime()
+        greetBy = startedAt + 60_000 // owed until heard (finished) or a minute has passed
         gpsWarned = false
         Telegram.send(this, "${callSign(this)} is on." + (lastLoc?.let { " " + mapLink(it) } ?: ""))
         val h = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
@@ -400,12 +406,12 @@ class MainActivity : Activity() {
      * for it (the name is said only with the owner's phone connected), then gives the pilot-style briefing.
      */
     private fun greetAndAsk() {
-        val deadline = SystemClock.elapsedRealtime() + 15_000
+        val deadline = SystemClock.elapsedRealtime() + 20_000 // the iPhone reconnects 5-20 s after ACC on
         fun go() {
             if (isDestroyed) return
             if (!ownerPhone() && kmh < MOVING_KMH && SystemClock.elapsedRealtime() < deadline) { ui.postDelayed({ go() }, 500); return }
             val mic = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-            val ask = Ears.ready && mic
+            val ask = Ears.ready && mic && kmh < MOVING_KMH // never open the mic for a question while moving
             askWhenReady = !ask && mic && !Ears.state.startsWith("failed") // the model is still loading: ask once it's in
             speak(briefing(ask), id = if (ask) ASK else GREET)
         }
@@ -428,7 +434,8 @@ class MainActivity : Activity() {
                 if (phone) "your iPhone is connected" else null,
             ).joinToString(", ") + ".")
         usefulLine()?.let { lines += it } // a real problem first, then any voice notes (cleared once spoken)
-        weatherLine?.let { w -> if (lines.none { it == w }) lines += w }
+        weatherLine?.takeIf { System.currentTimeMillis() - prefs.getLong("wx_at", 0L) < 2 * 3600_000L } // never old weather as current
+            ?.let { w -> if (lines.none { it == w }) lines += w }
         if (todayMetres >= 500) (todayMetres / 1000f).roundToInt().coerceAtLeast(1).let { k -> lines += "Today: $k kilometre${if (k == 1) "" else "s"} so far." }
         Logbook.nextReminder(this, withinDays = 14, withinKm = 500)?.let { r -> if (lines.none { it.contains(r) }) lines += "Reminder: $r." }
         lines += if (ask) "All systems go. Where to?" else "All systems go."
@@ -437,7 +444,8 @@ class MainActivity : Activity() {
 
     /** The greeting went out before the model loaded: ask now, unless the car is already moving or something else spoke. */
     private fun voiceLoaded() {
-        if (!askWhenReady || isDestroyed) return
+        if (!askWhenReady || isDestroyed || !Ears.ready) return
+        if (speaking?.id == GREET || lines.any { it.id == GREET }) return // the briefing is playing or queued: finished() asks
         askWhenReady = false
         if (kmh < MOVING_KMH && !listening && SystemClock.elapsedRealtime() - startedAt < 90_000) speak("Where to?", id = ASK)
     }
@@ -481,7 +489,8 @@ class MainActivity : Activity() {
             if (speedKnown && el - speedAt > 3000) speedUnknown() // no fresh reading: "—", never a made-up 0
             if (!speedKnown && kmh > 0f && el - speedAt > 60_000) { kmh = 0f; stage.moving = false; updateGlance() } // a long gap is a stop
             if (naviShownAt > 0 && !speedKnown && el - naviShownAt > 3000) { naviShownAt = 0; speedUnknown() } // broadcast stopped: back to "—"
-            if (!gpsWarned && startedAt > 0 && fixAt < startedAt && el - startedAt >= 120_000 && !needsSetup()) {
+            driveSecond(el)
+            if (!gpsWarned && !speedKnown && startedAt > 0 && fixAt < startedAt && el - startedAt >= 120_000 && !needsSetup()) {
                 gpsWarned = true
                 Logbook.gpsLog(this@MainActivity, "no fix after 2 min: ${MainActivity.gpsSignal}")
                 speak(if (satsInView == 0 || cn0 in 1f..25f) "The GPS signal is very weak. The GPS antenna may be loose or covered."
@@ -602,13 +611,7 @@ class MainActivity : Activity() {
             prevSat && dt in 0.5f..3f -> prev!!.distanceTo(l) / dt
             else -> null
         }
-        // Distance only between two satellite fixes: a network position can be hundreds of metres off.
-        if (prevSat && mps != null && mps * 3.6f > 3f) {
-            todayMetres += prev!!.distanceTo(l)
-            Logbook.onMove(this, prev.distanceTo(l), mps * 3.6f, l.latitude, l.longitude)
-            todaySeconds += dt.toLong().coerceIn(0L, 5L)
-            Logbook.track(this, l, mps * 3.6f, satsUsed)
-        }
+        if (mps != null && mps * 3.6f > 3f) Logbook.track(this, l, mps * 3.6f, satsUsed) // the GPX route (distance: driveSecond)
         if (prevSat && prev!!.hasSpeed() && l.hasSpeed()) tripEvents(prev, l)
         lastLoc = l
         fixAt = SystemClock.elapsedRealtime()
@@ -619,7 +622,7 @@ class MainActivity : Activity() {
             heading = COMPASS[(((l.bearing + 22.5f) / 45f).toInt()) % 8]
             bearing = l.bearing.roundToInt() % 360
         }
-        if (mps != null && SystemClock.elapsedRealtime() - carSpeedAt > 2000) onSpeed(v) // the car's own speed wins while fresh
+        if (mps != null && SystemClock.elapsedRealtime() - carSpeedAt > 2000) { speedSource = "GPS"; onSpeed(v) } // the car's own speed wins while fresh
         watchRoad(l, v)
         Roads.check(this, l.latitude, l.longitude, kmh >= MOVING_KMH, online) { runOnUiThread { if (!isDestroyed) onRoad() } }
         if (kmh >= MOVING_KMH) Roads.traffic(this, l.latitude, l.longitude, bearing, online) { runOnUiThread { if (!isDestroyed) onRoad() } }
@@ -758,7 +761,7 @@ class MainActivity : Activity() {
         if (level == 2 && v != null && now - chimedAt >= 60_000) {
             chimedAt = now
             chime()
-            ui.postDelayed({ speak("Speed.", guidance = true) }, 450)
+            ui.postDelayed({ speak("Speed.", safety = true) }, 450)
         }
     }
 
@@ -802,6 +805,22 @@ class MainActivity : Activity() {
         val now = SystemClock.elapsedRealtime()
         if ((a <= -3.5f || a >= 3f) && now - harshAt >= 3000) { harshAt = now; Logbook.onHarsh(this, brake = a < 0) }
     }
+
+    /**
+     * Distance, drive time and the trip, once a second from the speed on screen, whatever its source (GPS, CAN, OBD,
+     * head unit). Before, only Android GPS fixes counted, so a drive on car speed logged no kilometres.
+     */
+    private fun driveSecond(now: Long) {
+        val dt = ((now - lastDriveTick) / 1000f).coerceIn(0f, 2f)
+        lastDriveTick = now
+        if (!speedKnown || kmh < 3.6f || dt <= 0f) return // the stock launcher's rule: under 1 m/s is standing still
+        val m = kmh / 3.6f * dt
+        todayMetres += m
+        todaySeconds += 1
+        val pos = lastLoc?.takeIf { satFix(it) && now - fixAt < 10_000 }
+        Logbook.onMove(this, m, kmh, pos?.latitude, pos?.longitude)
+    }
+    private var lastDriveTick = 0L
 
     /** Two hours of driving without a stop of 10 minutes or more: spoken once, and posted to Alerts. */
     private fun breakCheck(now: Long) {
@@ -885,6 +904,7 @@ class MainActivity : Activity() {
                 }
             } catch (e: Exception) {
                 Log.i(TAG, "weather skipped: $e") // offline is normal; the last value stays on screen with its age
+                runOnUiThread { weatherAt = SystemClock.elapsedRealtime() - WEATHER_EVERY + 60_000 } // retry in a minute, not 30
             }
         }.start()
     }
@@ -912,18 +932,64 @@ class MainActivity : Activity() {
 
     // ---- Voice out --------------------------------------------------------------------------
 
-    private fun speak(text: String, guidance: Boolean = false, id: String = "aqua") {
-        caption.text = text
-        bubble.say(text)
+    /**
+     * Speech, one line at a time, by priority: a turn instruction (4) > safety, "Speed." and hazards (3) > the greeting
+     * and "Where to?" (2) > updates and replies (1). A line never cuts off a more important one; it waits its turn.
+     * A more important line takes over at once, and a cut greeting is said again in full afterwards. Lines go stale in
+     * the queue (safety 10 s, updates 45 s). While the mic is open only turn instructions speak. Other lines wait 3 s
+     * after Google Maps changes its instruction. [guidance] is a turn instruction; [safety] a safety callout.
+     */
+    private fun speak(text: String, guidance: Boolean = false, id: String = "aqua", safety: Boolean = false) {
+        val prio = when { guidance -> P_TURN; safety -> P_SAFETY; id == GREET || id == ASK -> P_GREET; else -> P_INFO }
+        if (lines.any { it.text == text } || speaking?.text == text) return // already queued or playing
+        lines += Line(text, id, prio, SystemClock.elapsedRealtime(), "$id#${++lineSeq}")
         if (BuildConfig.DEBUG) Log.d(TAG, "say: ${spoken(text)}")
-        val wait = CarListener.mapsChangedAt + 3000 - SystemClock.elapsedRealtime()
-        if (!guidance && wait > 0) { ui.postDelayed({ speak(text, id = id) }, wait); return } // let Google Maps finish
-        if (!ttsReady) { pendingSpeech = text; pendingId = id; return }
-        focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
-            .setAudioAttributes(speechAttrs).build().also { audio.requestAudioFocus(it) }
-        if (tts.speak(spoken(text), TextToSpeech.QUEUE_FLUSH, null, id) != TextToSpeech.SUCCESS) {
-            voiceState = "speak refused"; Log.w(TAG, "TTS speak refused"); doneSpeaking()
+        pump()
+    }
+
+    private fun pump() {
+        if (isDestroyed) return
+        val now = SystemClock.elapsedRealtime()
+        lines.removeAll { (it.prio == P_SAFETY && now - it.at > 10_000) || (it.prio == P_INFO && now - it.at > 45_000) }
+        val next = lines.maxByOrNull { it.prio * 1_000_000_000L - it.at } ?: return // most important, then oldest
+        if (!ttsReady) return
+        if (listening && next.prio < P_TURN) return // stopListening() pumps again
+        val wait = CarListener.mapsChangedAt + 3000 - now
+        if (next.prio < P_TURN && wait > 0) { ui.removeCallbacks(pumpLater); ui.postDelayed(pumpLater, wait); return }
+        val cur = speaking
+        if (cur != null) {
+            if (next.prio <= cur.prio) return // finished() pumps again
+            if (cur.prio == P_GREET) lines += Line(cur.text, cur.id, cur.prio, cur.at, "${cur.id}#${++lineSeq}") // say it again in full
         }
+        lines.remove(next)
+        play(next)
+    }
+    private val pumpLater = Runnable { pump() }
+
+    private fun play(l: Line) {
+        speaking = l
+        caption.text = l.text
+        bubble.say(l.text)
+        if (focus == null) focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+            .setAudioAttributes(speechAttrs).build().also { audio.requestAudioFocus(it) }
+        if (tts.speak(spoken(l.text), TextToSpeech.QUEUE_FLUSH, null, l.uid) != TextToSpeech.SUCCESS) {
+            voiceState = "speak refused"; Log.w(TAG, "TTS speak refused")
+            finished(l.uid, completed = false)
+        }
+    }
+
+    /** An utterance ended. Only the current line's uid counts: a replaced line's onStop must not touch the new one. */
+    private fun finished(uid: String?, completed: Boolean) {
+        val l = speaking?.takeIf { it.uid == uid } ?: return
+        speaking = null
+        if (completed && (l.id == GREET || l.id == ASK)) {
+            greetBy = 0L // the briefing was heard: a replacement cockpit doesn't say it again
+            if (notesRead > 0) { Logbook.clearNotes(this, notesRead); notesRead = 0 } // voice notes count as read only now
+        }
+        if (completed && l.id == ASK && !listening && kmh < MOVING_KMH) listen(destination = true)
+        if (completed && l.id == GREET && askWhenReady && Ears.ready) voiceLoaded()
+        if (lines.isEmpty()) doneSpeaking()
+        pump()
     }
 
     /** Caption text → what the voice says: the brand as words, the plate letter by letter. */
@@ -973,6 +1039,8 @@ class MainActivity : Activity() {
             return
         }
         if (!Ears.ready) { refreshIdentity(); return } // the tile reads Loading… or Voice off
+        speaking?.let { if (it.prio == P_TURN) lines += it } // a turn instruction is said again after the answer
+        speaking = null
         tts.stop()
         val ok = Ears.listen(phrases(), 7000) { text ->
             stopListening()
@@ -994,6 +1062,7 @@ class MainActivity : Activity() {
         if (awaitingDest) ui.postDelayed({ awaitingDest = false }, 500) // let the result read it first
         setDot(Dot.IDLE)
         refreshIdentity()
+        pump() // lines held back while the mic was open
     }
 
     /** Something outside the grammar. A destination can only be a saved place offline, so Maps does the search. */
@@ -1078,6 +1147,9 @@ class MainActivity : Activity() {
         // Exact coordinates (Home, a saved place, a pinned spot) get Google's traffic check on the way (routeCheck).
         routeTo = q.takeIf { Regex("^-?\\d+(\\.\\d+)?,-?\\d+(\\.\\d+)?$").matches(it) }
         routeDelaySaid = -1
+        routeAt = -300_000L // the first traffic check as soon as the car moves, not 5 min later
+        routeSetAt = SystemClock.elapsedRealtime()
+        routeMaps = false
         val i = Intent(Intent.ACTION_VIEW, Uri.parse("google.navigation:q=" + Uri.encode(q)))
         if (!start(Intent(i).setPackage(MAPS)) && !start(i)) speak("Google Maps isn't available.")
     }
@@ -1103,6 +1175,8 @@ class MainActivity : Activity() {
     private fun routeCheck(l: Location) {
         val to = routeTo ?: return
         val now = SystemClock.elapsedRealtime()
+        if (CarListener.turn != null) routeMaps = true
+        if (!routeMaps && now - routeSetAt > 180_000) { routeTo = null; return } // Maps never started this route
         if (kmh < MOVING_KMH || !online || routeBusy || now - routeAt < 5 * 60_000 || !prefs.contains("google_key")) return
         val arrived = FloatArray(1).also { to.split(',').let { p -> Location.distanceBetween(l.latitude, l.longitude, p[0].toDouble(), p[1].toDouble(), it) } }[0] < 300
         if (arrived) { routeTo = null; return }
@@ -1119,8 +1193,8 @@ class MainActivity : Activity() {
                     routeDelaySaid = delayMin
                     // Only traffic is announced, never every road: heavy traffic points at a better option.
                     if (delayMin >= 10) {
-                        pendingDest = to; pendingLabel = FASTER; showTurn() // a tap reopens Maps navigation, which reroutes
-                        speak("Heavy traffic: $delayMin minutes slower than usual, arriving about $eta. Google Maps can find a faster route. Tap the route card.")
+                        if (pendingDest == null) { pendingDest = to; pendingLabel = FASTER; showTurn() } // a tap reopens Maps, which reroutes
+                        speak("Heavy traffic: $delayMin minutes slower, arriving $eta. Tap the route card for a faster way.")
                     } else speak("Traffic adds $delayMin minutes on the way. Arriving about $eta.")
                 } else if (delayMin < 3 && routeDelaySaid >= 5) {
                     routeDelaySaid = delayMin
@@ -1250,7 +1324,9 @@ class MainActivity : Activity() {
         val cm = getSystemService(ConnectivityManager::class.java)
         val was = online
         val caps = cm.getNetworkCapabilities(cm.activeNetwork)
-        online = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+        // VALIDATED: the network really reaches the internet (an iPhone hotspot with mobile data off doesn't).
+        online = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
         netRoute = when {
             caps == null || !online -> "none"
             caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi"
@@ -1410,7 +1486,7 @@ class MainActivity : Activity() {
     @android.annotation.SuppressLint("MissingPermission") // BLUETOOTH is granted at install on the player's Android 11
     private fun ownerPhone(): Boolean {
         val devices = try { btProxies.flatMap { it.second.connectedDevices } } catch (e: SecurityException) { return false }
-        prefs.getString("owner_bt", null)?.let { saved -> return devices.any { it.address == saved } }
+        prefs.getString("owner_bt", null)?.let { saved -> if (devices.any { it.address == saved }) return true } // else maybe a new phone
         val name = prefs.getString("name", "").orEmpty().trim()
         if (name.length < 2) return false
         val d = devices.firstOrNull { (try { it.name } catch (e: SecurityException) { null }).orEmpty().contains(name, ignoreCase = true) }
@@ -1471,7 +1547,12 @@ class MainActivity : Activity() {
                 speak("Message from Telegram. " + t.removePrefix("/say ").trim().take(200))
                 Telegram.send(this, "Said it in the car.")
             }
-            t.startsWith("/go ") -> t.removePrefix("/go ").trim().takeIf { it.isNotEmpty() }?.let { setDestination(it, it) }
+            t.startsWith("/go ") -> t.removePrefix("/go ").trim().takeIf { it.isNotEmpty() }?.let { q ->
+                // Home and saved places go as coordinates, so Google's traffic check runs on the way.
+                val key = q.lowercase(Locale.UK)
+                val at = if (key == "home") prefs.getString("home", null) else places().optString(key).ifEmpty { null }
+                setDestination(at ?: q, q)
+            }
             else -> Telegram.send(this, "Commands: /app, /status, /where, /say <text>, /go <place>. Or share a location to send it to the car.")
         }
     }
@@ -1492,6 +1573,7 @@ class MainActivity : Activity() {
                 q.startsWith("@") -> exactPlace(q.drop(1))?.let { (at, name) -> setDestination(at, name) }
                     ?: Telegram.send(this, "Those coordinates don't look right.")
                 places().has(q.lowercase(Locale.UK)) -> setDestination(places().getString(q.lowercase(Locale.UK)), q)
+                q.equals("home", ignoreCase = true) && prefs.contains("home") -> setDestination(prefs.getString("home", "")!!, "Home")
                 else -> setDestination(q, q)
             }
             "fuel" -> Telegram.send(this, Logbook.fuel(this, q), "Fuel & Costs")
@@ -1653,8 +1735,9 @@ class MainActivity : Activity() {
     }
 
     private fun endTrip() {
-        routeTo = null // a finished trip ends the Google route check (an abandoned route never keeps going)
+        if (CarListener.turn == null) routeTo = null // trip over and Maps not navigating: stop the route check (a fuel stop keeps it)
         Logbook.endTrip(this)?.let { Telegram.send(this, it, "Trips") }
+        Logbook.takeGpx()?.let { Telegram.sendFile(this, it, "Route of this trip (GPX)", "Trips") } // after the report, never before
         speedAlerted = false
         warnedHazards.clear()
         Hq.driving = false
@@ -1674,7 +1757,7 @@ class MainActivity : Activity() {
         if (v < MOVING_KMH) return
         val h = Logbook.hazardNear(this, l.latitude, l.longitude)
         if (h >= 0 && warnedHazards.add(h)) {
-            speak("Hazard ahead.", guidance = true)
+            speak("Hazard ahead.", safety = true)
             Telegram.send(this, "Hazard warning: a marked hazard is within 300 m. ${mapLink(l)}", "Alerts")
         }
     }
@@ -1854,6 +1937,8 @@ class MainActivity : Activity() {
                     updateHq()
                     pollTelegram() // try to deliver before the player sleeps
                     Ears.stop()
+                    if (listening) stopListening() // a listen cut by ACC off must not block the mic at the next start
+                    lines.clear(); speaking = null
                     tts.stop()
                 }
                 Intent.ACTION_SCREEN_ON -> {
@@ -1884,11 +1969,16 @@ class MainActivity : Activity() {
     /** CAN box or Bluetooth OBD-II: the car's own speed, ahead of GPS while it keeps coming (2 s). */
     private val carSpeed = CarSpeed(this) { kmh, src ->
         seen(src, kmh)
-        carSpeedAt = SystemClock.elapsedRealtime()
+        val now = SystemClock.elapsedRealtime()
+        sourceAt[src] = now
+        // A fixed order, so two sources never alternate: CAN, then OBD, then the head unit's own GPS speed.
+        if (CAR_ORDER.take(CAR_ORDER.indexOf(src).coerceAtLeast(0)).any { now - (sourceAt[it] ?: -60_000L) < 2000 }) return@CarSpeed
+        carSpeedAt = now
         if (speedSource != src) { speedSource = src; Logbook.gpsLog(this, "speed from $src") }
         onSpeed(kmh)
     }
     private var speedSource = "GPS"
+    private val sourceAt = mutableMapOf<String, Long>()
     private var naviShownAt = 0L
     private val naviSpeed = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
@@ -1915,6 +2005,8 @@ class MainActivity : Activity() {
     private var routeAt = -300_000L
     private var routeBusy = false
     private var routeDelaySaid = -1
+    private var routeSetAt = 0L
+    private var routeMaps = false
     private val saidIncidents = mutableSetOf<String>() // each incident is said once
     private var keyDialog: AlertDialog? = null
     private var speedAt = 0L
@@ -1959,6 +2051,13 @@ class MainActivity : Activity() {
         private const val MINI_APP = "https://uvindev.github.io/aqua-one/app/?v=" + BuildConfig.VERSION_NAME + "#s=" // version: Telegram reloads the page after an update
         private const val ASK = "ask"
         private const val GREET = "greet"
+        private val CAR_ORDER = listOf("CAN", "OBD", "headunit")
+        private const val P_INFO = 1
+        private const val P_GREET = 2
+        private const val P_SAFETY = 3
+        private const val P_TURN = 4
+        /** elapsedRealtime until which a start-up greeting is still owed, so a replacement cockpit can say it. */
+        private var greetBy = 0L
         private val NAV = Regex("^(?:navigate to|take me to|go to) (.+)")
         private val NOT_NOW = setOf("no", "nowhere", "not now", "no thanks", "no thank you", "nothing", "cancel", "not yet")
         /** Fixed phrases the offline voice listens for (saved places are added per listen). */
