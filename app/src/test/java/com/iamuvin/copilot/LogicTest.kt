@@ -70,4 +70,21 @@ class LogicTest {
         assertNull(CarSpeed.obdSpeed("NO DATA"))
         assertNull(CarSpeed.obdSpeed("41 0C 1A F8")) // RPM, not speed
     }
+
+    // The iPhone's speed from Telegram live location points (whole-second stamps).
+    @Test fun phoneSpeed() {
+        val la = 6.9271
+        val deg = 1 / 111_195.0 // ~1 m of latitude
+        // 50 km/h = 13.89 m/s, a point every 2 s for 12 s: span 8+ s back from the newest
+        val pts = (0..6).map { i -> Triple(1000L + 2 * i, la + 13.89 * 2 * i * deg, 79.86) }
+        assertEquals(50f, MainActivity.phoneSpeed(pts)!! * 3.6f, 1f)
+        // one point: unknown, never a made-up 0
+        assertNull(MainActivity.phoneSpeed(pts.take(1)))
+        // two points 1 s apart: too coarse
+        assertNull(MainActivity.phoneSpeed(listOf(Triple(1L, la, 79.86), Triple(2L, la + 10 * deg, 79.86))))
+        // standing still: 0
+        assertEquals(0f, MainActivity.phoneSpeed(listOf(Triple(1L, la, 79.86), Triple(11L, la, 79.86)))!!, 0.01f)
+        // haversine: 1 km of latitude
+        assertEquals(1000.0, MainActivity.metres(la, 79.86, la + 1000 * deg, 79.86), 2.0)
+    }
 }

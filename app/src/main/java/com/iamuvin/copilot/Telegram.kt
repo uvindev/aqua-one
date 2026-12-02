@@ -44,7 +44,8 @@ object Telegram {
         val body = params.entries.joinToString("&") { "${it.key}=${URLEncoder.encode(it.value, "UTF-8")}" }
         val conn = URL("$api$token/$method").openConnection() as HttpURLConnection
         // getMe checks the token while linking: 10 s, so a slow first connection on the player doesn't fail it. Everything else 3 s.
-        val ms = if (method == "getMe") 10_000 else 3000
+        // getUpdates long-polls (timeout > 0) while the iPhone shares its live location: wait that long plus 5 s.
+        val ms = when (method) { "getMe" -> 10_000; "getUpdates" -> ((params["timeout"]?.toIntOrNull() ?: 0) + 5) * 1000; else -> 3000 }
         conn.connectTimeout = ms
         conn.readTimeout = ms
         conn.requestMethod = "POST"
@@ -113,10 +114,10 @@ object Telegram {
      */
     /** Returns how many updates this round brought in (-1 offline or no token), so the caller can follow up quickly. */
     fun poll(c: Context, onMessage: (JSONObject) -> Unit, onTopic: (String, JSONObject) -> Unit = { _, _ -> },
-             onConfirm: (String) -> Unit = {}): Int {
+             onConfirm: (String) -> Unit = {}, wait: Int = 0): Int {
         val t = token(c) ?: return -1
         val p = MainActivity.prefs(c)
-        val res = call(t, "getUpdates", mapOf("offset" to (p.getLong("tg_offset", 0L) + 1).toString(), "timeout" to "0")) as? JSONArray
+        val res = call(t, "getUpdates", mapOf("offset" to (p.getLong("tg_offset", 0L) + 1).toString(), "timeout" to wait.toString())) as? JSONArray
             ?: return -1 // offline: try again next round
         val force = freshNow // internet just came back (MainActivity.updateStatus): refresh everything this round
         freshNow = false
@@ -134,7 +135,8 @@ object Telegram {
                 if (fromOwner && inChat && chat(c) != 0L) onConfirm(q.optString("data"))
                 continue
             }
-            val msg = u.optJSONObject("message") ?: continue
+            // A live location arrives as edits of one message; other edits (a corrected /say) are never re-run.
+            val msg = u.optJSONObject("message") ?: u.optJSONObject("edited_message")?.takeIf { it.has("location") } ?: continue
             val chatObj = msg.getJSONObject("chat")
             val chatId = chatObj.getLong("id")
             val user = msg.optJSONObject("from") ?: continue

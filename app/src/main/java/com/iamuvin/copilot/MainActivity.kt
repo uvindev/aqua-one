@@ -488,7 +488,8 @@ class MainActivity : Activity() {
             val el = SystemClock.elapsedRealtime()
             // No fresh reading: "—", never a made-up 0. Fused (Wi-Fi positioning on this player, whose GPS chip reports
             // nothing) arrives about every 10 s, so its reading holds 12 s; GPS, NMEA and the car hold 3 s.
-            if (speedKnown && el - speedAt > (if (speedSource == "fused") 12_000 else 3000)) speedUnknown()
+            // The iPhone's points (Telegram live location) come every few seconds: 15 s.
+            if (speedKnown && el - speedAt > when (speedSource) { "fused" -> 12_000; "iPhone" -> 15_000; else -> 3000 }) speedUnknown()
             if (!speedKnown && kmh > 0f && el - speedAt > 60_000) { kmh = 0f; stage.moving = false; updateGlance() } // a long gap is a stop
             if (naviShownAt > 0 && !speedKnown && el - naviShownAt > 3000) { naviShownAt = 0; speedUnknown() } // broadcast stopped: back to "—"
             driveSecond(el)
@@ -592,8 +593,39 @@ class MainActivity : Activity() {
     // ---- GPS and weather ----------------------------------------------------------------------
 
     /** Satellite-grade fixes from any source: the GPS chip itself, or Play services' fused fix when it's sharp. */
+    /** The iPhone's GPS through Telegram live location: (server time s, lat, lon), the last 30 s. */
+    private val phonePts = ArrayDeque<Triple<Long, Double, Double>>()
+    @Volatile private var phoneAt = 0L // elapsedRealtime of the last iPhone point
+    private var phoneSeenAt = 0L // wall clock, for the car-off reminder
+
+    private fun onPhoneFix(loc: JSONObject, sec: Long) {
+        val la = loc.optDouble("latitude", Double.NaN)
+        val lo = loc.optDouble("longitude", Double.NaN)
+        if (la.isNaN() || lo.isNaN()) return
+        if (phonePts.lastOrNull()?.let { it.first >= sec && it.second == la && it.third == lo } == true) return // a repeat
+        if (System.currentTimeMillis() - phoneSeenAt > 30 * 60_000L) {
+            Log.i(TAG, "iPhone live location started")
+            Telegram.send(this, "Using your iPhone's GPS for speed and distance. Tap Stop Sharing when you park.")
+        }
+        phonePts.addLast(Triple(sec, la, lo))
+        while (phonePts.size > 1 && sec - phonePts.first().first > 30) phonePts.removeFirst()
+        phoneAt = SystemClock.elapsedRealtime()
+        phoneSeenAt = System.currentTimeMillis()
+        val l = Location(IPHONE).apply {
+            latitude = la
+            longitude = lo
+            time = sec * 1000
+            elapsedRealtimeNanos = SystemClock.elapsedRealtimeNanos()
+            accuracy = loc.optDouble("horizontal_accuracy", 10.0).toFloat()
+            if (loc.has("heading")) bearing = loc.optInt("heading").toFloat()
+            phoneSpeed(phonePts)?.let { speed = it }
+        }
+        onFix(l)
+    }
+
     private fun satFix(l: Location) = l.provider == LocationManager.GPS_PROVIDER ||
-        (l.provider == FUSED && l.hasAccuracy() && l.accuracy <= 25f)
+        (l.provider == FUSED && l.hasAccuracy() && l.accuracy <= 25f) ||
+        (l.provider == IPHONE && l.hasAccuracy() && l.accuracy <= 50f)
 
     /**
      * Every satellite fix, whichever listener delivered it (gps, passive or fused), lands here once. Speed is the
@@ -603,9 +635,11 @@ class MainActivity : Activity() {
         if (!satFix(l)) return
         val prev = lastLoc
         seen(l.provider ?: "?", if (l.hasSpeed()) l.speed * 3.6f else null)
+        // The iPhone's GPS beats Wi-Fi positioning: while its points arrive, fused fixes are only counted, never shown.
+        if (l.provider == FUSED && SystemClock.elapsedRealtime() - phoneAt < 15_000) return
         // The same fix from two listeners (gps + passive): compare Android's arrival clock, never the chip's timestamp,
         // which some head-unit GPS chips repeat on every fix (that dropped every fix after the first).
-        if (prev != null && prev.provider == l.provider && kotlin.math.abs(l.elapsedRealtimeNanos - prev.elapsedRealtimeNanos) < 100_000_000L) return
+        if (prev != null && prev.provider == l.provider && l.provider != IPHONE && kotlin.math.abs(l.elapsedRealtimeNanos - prev.elapsedRealtimeNanos) < 100_000_000L) return
         val prevSat = prev != null && satFix(prev)
         val dt = if (prevSat) secsBetween(prev!!, l) else 0f
         val mps = when {
@@ -614,7 +648,8 @@ class MainActivity : Activity() {
             else -> null
         }
         if (mps != null && mps * 3.6f > 3f) Logbook.track(this, l, mps * 3.6f, satsUsed) // the GPX route (distance: driveSecond)
-        if (prevSat && prev!!.hasSpeed() && l.hasSpeed()) tripEvents(prev, l)
+        // Not for iPhone points: several arrive in one Telegram round, so arrival times can't give acceleration.
+        if (prevSat && prev!!.hasSpeed() && l.hasSpeed() && l.provider != IPHONE) tripEvents(prev, l)
         lastLoc = l
         fixAt = SystemClock.elapsedRealtime()
         if (gpsFirstAt == 0L) { gpsFirstAt = fixAt; Logbook.gpsLog(this, "first fix from ${l.provider} after ${(fixAt - startedAt) / 1000} s, ${satsUsed}/${satsInView} sats, ±${l.accuracy.roundToInt()} m") }
@@ -624,7 +659,7 @@ class MainActivity : Activity() {
             heading = COMPASS[(((l.bearing + 22.5f) / 45f).toInt()) % 8]
             bearing = l.bearing.roundToInt() % 360
         }
-        if (mps != null && SystemClock.elapsedRealtime() - carSpeedAt > 2000) { speedSource = if (l.provider == LocationManager.FUSED_PROVIDER) "fused" else "GPS"; onSpeed(v) } // the car's own speed wins while fresh
+        if (mps != null && SystemClock.elapsedRealtime() - carSpeedAt > 2000) { speedSource = when (l.provider) { FUSED -> "fused"; IPHONE -> "iPhone"; else -> "GPS" }; onSpeed(v) } // the car's own speed wins while fresh
         watchRoad(l, v)
         Roads.check(this, l.latitude, l.longitude, kmh >= MOVING_KMH, online) { runOnUiThread { if (!isDestroyed) onRoad() } }
         if (kmh >= MOVING_KMH) Roads.traffic(this, l.latitude, l.longitude, bearing, online) { runOnUiThread { if (!isDestroyed) onRoad() } }
@@ -1528,19 +1563,27 @@ class MainActivity : Activity() {
         polling = true
         Thread {
             val t0 = SystemClock.elapsedRealtime()
+            // While the iPhone's live location flows, long-poll (8 s) and go straight round again: each point lands within
+            // about a second. One open request costs the iPhone's hotspot less than frequent short polls. Otherwise every 10 s.
+            val live = SystemClock.elapsedRealtime() - phoneAt < 60_000
             val n = Telegram.poll(this, { m -> runOnUiThread { onTelegram(m) } }, { topic, m -> runOnUiThread { onTopic(topic, m) } },
-                { data -> runOnUiThread { onConfirm(data) } })
+                { data -> runOnUiThread { onConfirm(data) } }, wait = if (live) 8 else 0)
             Log.i(TAG, "telegram round ${SystemClock.elapsedRealtime() - t0} ms, ${if (n < 0) "offline" else "$n updates"}, net $netRoute")
             runOnUiThread {
                 polling = false
                 // Replies to these updates are queued on the UI thread after this round's flush: send them in 1.5 s, not 10.
-                if (n > 0 && !isDestroyed) ui.postDelayed({ pollTelegram() }, 1500)
+                if (!isDestroyed && n >= 0 && SystemClock.elapsedRealtime() - phoneAt < 60_000) ui.post { pollTelegram() }
+                else if (n > 0 && !isDestroyed) ui.postDelayed({ pollTelegram() }, 1500)
             }
         }.start()
     }
 
     private fun onTelegram(m: JSONObject) {
         val loc = m.optJSONObject("location")
+        if (loc != null && (loc.has("live_period") || m.has("edit_date"))) { // the iPhone's live location, never a destination
+            if (loc.has("live_period")) onPhoneFix(loc, m.optLong("edit_date", m.optLong("date")))
+            return
+        }
         if (loc != null) {
             val title = m.optJSONObject("venue")?.optString("title").orEmpty().ifBlank { "a shared location" }
             setDestination("${loc.getDouble("latitude")},${loc.getDouble("longitude")}", title)
@@ -1781,6 +1824,8 @@ class MainActivity : Activity() {
 
     /** A message in an HQ topic from Uvin. Replies go back to the same topic. */
     private fun onTopic(topic: String, m: JSONObject) {
+        // A location in HQ: the owner's live location feeds speed like the private chat; a pin there is not a note.
+        m.optJSONObject("location")?.let { loc -> if (loc.has("live_period")) onPhoneFix(loc, m.optLong("edit_date", m.optLong("date"))); return }
         val t = m.optString("text").trim()
         val cmd = t.substringBefore(' ').substringBefore('@').lowercase(Locale.ROOT)
         val args = t.substringAfter(' ', "")
@@ -1945,6 +1990,8 @@ class MainActivity : Activity() {
                     if (!wasLive) lastLoc?.let { Telegram.send(c, "Parked. ${mapLink(it)}", "Parked") }
                     lastLoc?.let { prefs.edit().putString("parked", "${it.latitude},${it.longitude}").putLong("parked_at", System.currentTimeMillis()).apply() }
                     updateHq()
+                    // The iPhone keeps its GPS on until the share ends: say so, to save its battery.
+                    if (System.currentTimeMillis() - phoneSeenAt < 10 * 60_000L) Telegram.send(c, "Car off. Tap Stop Sharing on your live location to save your iPhone's battery.")
                     pollTelegram() // try to deliver before the player sleeps
                     Ears.stop()
                     if (listening) stopListening() // a listen cut by ACC off must not block the mic at the next start
@@ -2082,6 +2129,24 @@ class MainActivity : Activity() {
         /** Uvin's limit chips (car, voice and Mini App). */
         val LIMITS = listOf(50, 70, 120, 150)
         private const val FUSED = "fused" // LocationManager.FUSED_PROVIDER is public from API 31; the provider exists on 30
+        private const val IPHONE = "iphone" // the iPhone's GPS via Telegram live location
+
+        /**
+         * m/s from the iPhone's points: Telegram stamps them in whole seconds, so the span is the newest point back to the
+         * most recent one at least 8 s older (±1 s is then under 12%), else at least 3 s, never over 30 s. Null: too few.
+         */
+        fun phoneSpeed(pts: List<Triple<Long, Double, Double>>): Float? {
+            val b = pts.lastOrNull() ?: return null
+            val a = pts.lastOrNull { b.first - it.first in 8..30 } ?: pts.lastOrNull { b.first - it.first in 3..30 } ?: return null
+            return (metres(a.second, a.third, b.second, b.third) / (b.first - a.first)).toFloat()
+        }
+
+        /** Great-circle distance in metres (haversine); plain maths so the unit tests run off the device. */
+        fun metres(la1: Double, lo1: Double, la2: Double, lo2: Double): Double {
+            val r = Math.toRadians(1.0)
+            val h = Math.pow(Math.sin((la2 - la1) * r / 2), 2.0) + Math.cos(la1 * r) * Math.cos(la2 * r) * Math.pow(Math.sin((lo2 - lo1) * r / 2), 2.0)
+            return 2 * 6_371_000.0 * Math.asin(Math.sqrt(h))
+        }
         @Volatile var speedSources = listOf<String>()
         /** Readings seen per source since start, with the last value: "gps 812 (54 km/h) · nmea 0 · headunit 790 (54 km/h)". */
         @Volatile var speedSeen = "none yet"

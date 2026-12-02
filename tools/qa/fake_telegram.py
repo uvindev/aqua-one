@@ -11,13 +11,16 @@ Control:
   POST /pushupdate  queues a raw update body (e.g. {"callback_query": {...}}); update_id is added.
   POST /failthread/<thread_id>  sendMessage to that topic answers 400 "message thread not found" (a deleted topic).
   POST /notadmin  getChatMember answers that the bot is a plain member (default: admin that can pin).
+  GET  /polls  the timeout of each getUpdates call, in order. getUpdates with timeout > 0 long-polls like Telegram:
+              it waits up to that many seconds for an update.
 Run: python3 tools/qa/fake_telegram.py 8081"""
 import json, sys, time, urllib.parse
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 updates, sent, menu, next_id = [], [], [], [1]
 calls, msg_ids, next_msg, dead_threads = [], set(), [100], set()
 admin = [True]
+polls = []
 
 class H(BaseHTTPRequestHandler):
     def log_message(self, format, *args): pass  # noqa: A002 (base class name)
@@ -29,6 +32,7 @@ class H(BaseHTTPRequestHandler):
         if self.path == "/sent": return self.reply(sent)
         if self.path == "/menu": return self.reply(menu)
         if self.path == "/calls": return self.reply(calls)
+        if self.path == "/polls": return self.reply(polls)
         self.reply({"ok": False})
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("Content-Length", 0))).decode()
@@ -61,7 +65,9 @@ class H(BaseHTTPRequestHandler):
             return self.reply({"ok": True, "result": m})
         if method == "getMe": return self.reply({"ok": True, "result": {"username": "aqua_test_bot"}})
         if method == "getUpdates":
-            off = int(f.get("offset", 0))
+            off = int(f.get("offset", 0)); wait = int(f.get("timeout", 0)); polls.append(wait)
+            end = time.time() + wait
+            while wait > 0 and time.time() < end and not any(u["update_id"] >= off for u in updates): time.sleep(0.1)
             return self.reply({"ok": True, "result": [u for u in updates if u["update_id"] >= off]})
         if method == "sendMessage" and f.get("message_thread_id") in dead_threads:
             return self.reply({"ok": False, "error_code": 400, "description": "Bad Request: message thread not found"}, 400)
@@ -75,4 +81,4 @@ class H(BaseHTTPRequestHandler):
             return self.reply({"ok": True, "result": True})
         self.reply({"ok": False})
 
-HTTPServer(("127.0.0.1", int(sys.argv[1]) if len(sys.argv) > 1 else 8081), H).serve_forever()
+ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1]) if len(sys.argv) > 1 else 8081), H).serve_forever()
