@@ -12,6 +12,22 @@ Code for M0 + M1 and the 8-angle car stage is written, builds clean (`assembleDe
 - v0.2.2: System › Offline (voice ready check, Maps and speech shortcuts). v0.2.1: welcome briefing + destination question, direct Telegram link (code-based linking), speed gauge, today stats, status line. QA on emulator: briefing in en-gb-x-gba, auto-listen, Telegram commands and attack cases (`tools/qa/fake_telegram.py`), guidance, route-card navigation, self-update 0.1.0 → 0.2.0 through GitHub.
 - Not done here: player install and photo, in-car diagnostics, real mic recognition, real bot token, night/lights check at 18:15. M3 plan: `docs/M3-GUIDE.md`.
 
+## Now: speed, live Mini App (0.7.10–0.7.14, 2026-12-02)
+
+Root cause of "speed wrong" (measured on the player, drive 08:41–09:06): the GNSS driver was wedged after 6.6 days of sleep-only uptime (no GnssStatus at all), the CAN speed signal is 0 (no CAN box), so only Wi-Fi fused speed came through, about every 10 s. A reboot woke the driver; the signal is still 1 satellite at 13–21 dB-Hz beside the house.
+
+- [x] Fused speed labelled ESTIMATE, held 20 s, never chimes or alerts (0.7.10)
+- [x] iPhone GPS through Telegram live location: provider "iphone", long-poll only while points flow, car-off reminder to stop sharing (0.7.11, `tools/qa/live_e2e.sh` 10/10)
+- [x] 27 speed-pipeline defects from the audit and two reviews (0.7.12); greeting always says the name
+- [x] Mini App renders speed source, real GPS state, traffic delay; `tools/qa/snapshot_keys.py` in verify.sh keeps the car and the Mini App in step
+- [x] Live Mini App over Supabase Realtime, AES-256-GCM end to end, ids only in the link fragment and per-bot DeviceStorage (0.7.13; Playwright 28/28 incl. real Supabase)
+- [x] Released v0.7.13 on GitHub; installed on the player; player rebooted; GPS woke (1 satellite)
+- [x] Stuck-GPS advice: no GNSS status after 2 min with a day or more of uptime → "Restart the player" (0.7.14)
+- [ ] Open-sky GPS test: ≥ 8 satellites at 30+ dB-Hz means the antenna is fine; ≤ 2 under 25 means the antenna or its lead (Uvin, in the car)
+- [ ] Exact speed hardware, if wanted: Bluetooth OBD-II adapter (Classic SPP works today), or GPS2IP on the iPhone (≈50 lines on the player)
+- [ ] Supabase free project may pause after a quiet week (broadcast isn't activity); the car warns in HQ › System after an hour of refusals
+- [ ] Live Mini App on the iPhone: open from the bot's menu button once, then check "Live · N s ago" while the car is on
+
 ## Now: 0.7.0, fix everything on the real player, bigger and richer home (2026-12-01)
 
 Every new feature ships in 0.7.0. One commit per item. Player commands go through a guarded adb wrapper that refuses anything that isn't `auto_rk_t20`. Only a release-signed APK goes on the player (`adb install -r`), never `installDebug`: 0.6.1 there is release-signed and its prefs hold the Telegram link.

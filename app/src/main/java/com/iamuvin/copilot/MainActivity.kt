@@ -500,7 +500,12 @@ class MainActivity : Activity() {
             if (!gpsWarned && gpsChipAt < startedAt && startedAt > 0 && el - startedAt >= 120_000 && !needsSetup()) {
                 gpsWarned = true
                 Logbook.gpsLog(this@MainActivity, "no fix after 2 min: ${MainActivity.gpsSignal}")
+                // 2026-12-02: after days of sleep-only uptime the GNSS driver can wedge (no status at all); a restart wakes it.
+                val days = SystemClock.elapsedRealtime() / 86_400_000L
+                val stuck = gnssSeenAt == 0L && days >= 1
+                if (stuck) Telegram.send(this@MainActivity, "The GPS hasn't reported once since start, after $days days without a restart. Restart the player (power › Restart) to wake it.", "System")
                 speak(when {
+                    stuck -> "The GPS isn't responding. Restart the player to wake it."
                     speedKnown -> "The car's GPS has no fix. ${gpsWords().replaceFirstChar { it.uppercase() }}." // speed is showing from another source
                     satsInView == 0 || cn0 in 1f..25f -> "The GPS signal is very weak. The GPS antenna may be loose or covered."
                     else -> "No GPS fix yet. Speed shows once the sky is clear."
@@ -2073,6 +2078,7 @@ class MainActivity : Activity() {
 
     private val gnss = object : GnssStatus.Callback() {
         override fun onSatelliteStatusChanged(st: GnssStatus) {
+            gnssSeenAt = SystemClock.elapsedRealtime() // the driver is alive, even with 0 satellites
             satsInView = st.satelliteCount
             satsUsed = (0 until st.satelliteCount).count { st.usedInFix(it) }
             // Signal strength: the average of the 4 strongest satellites (dB-Hz). Open sky is 30+; ~20 means a weak antenna.
@@ -2083,6 +2089,7 @@ class MainActivity : Activity() {
     }
 
     private var speedKnown = false
+    private var gnssSeenAt = 0L
     private var nmeaAt = 0L
     private var carSpeedAt = -60_000L
     /** CAN box or Bluetooth OBD-II: the car's own speed, ahead of GPS while it keeps coming (2 s). */
