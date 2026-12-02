@@ -176,7 +176,7 @@ h1 { font: 400 46px/1.02 "Instrument Serif", serif; letter-spacing: -.02em; over
 .hint { color: var(--text2); font-size: 14px; border-radius: 18px; padding: 12px 14px; }
 
 /* Speed alert chips */
-.chips { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.chips { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
 .chip { min-height: 54px; border: 0; border-radius: 18px; color: var(--text); font: 500 24px/1 "Schibsted Grotesk", system-ui, sans-serif; letter-spacing: -.03em; font-variant-numeric: tabular-nums; cursor: pointer; }
 .chip[aria-pressed="true"] { background: var(--red); color: var(--ink); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .3); }
 .chip:disabled { cursor: default; color: var(--text2); }

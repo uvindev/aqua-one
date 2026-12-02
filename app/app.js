@@ -377,7 +377,7 @@ function render(s, ro) {
 // sl: the alert limit in use, a 50/70/100 chip or the road's legal limit. Chips send lim.
 function limit(sl, act) {
   for (const c of $('chips').children) { c.setAttribute('aria-pressed', +c.dataset.l === sl); c.disabled = !act; }
-  put($('sl-note'), sl === null ? 'No limit set yet.' : [50, 70, 100].includes(sl) ? `The car warns above ${sl} km/h.` : `Following the road's limit, ${sl} km/h.`);
+  put($('sl-note'), sl === null ? 'No limit set yet.' : [50, 70, 120, 150].includes(sl) ? `The car warns above ${sl} km/h.` : `Following the road's limit, ${sl} km/h.`);
   $('limit').hidden = false;
 }
 $('chips').addEventListener('click', e => { const c = e.target.closest('button'); if (c && !c.disabled) send('lim', c.dataset.l); });
