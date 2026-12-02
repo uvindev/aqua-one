@@ -975,6 +975,7 @@ class MainActivity : Activity() {
 
     private fun play(l: Line) {
         speaking = l
+        Log.i(TAG, "say [${l.id}]: ${l.text}") // what was spoken and when: the only way to check the voice from a log
         caption.text = l.text
         bubble.say(l.text)
         if (focus == null) focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
@@ -989,6 +990,7 @@ class MainActivity : Activity() {
     private fun finished(uid: String?, completed: Boolean) {
         val l = speaking?.takeIf { it.uid == uid } ?: return
         speaking = null
+        Log.i(TAG, "said [${l.id}] ${if (completed) "done" else "cut"}")
         if (completed && (l.id == GREET || l.id == ASK)) {
             greetBy = 0L // the briefing was heard: a replacement cockpit doesn't say it again
             if (notesRead > 0) { Logbook.clearNotes(this, notesRead); notesRead = 0 } // voice notes count as read only now
