@@ -10,7 +10,7 @@ android {
         applicationId = "com.iamuvin.copilot.link"
         minSdk = 34
         targetSdk = 37
-        versionCode = 2
+        versionCode = 3
         versionName = "0.8.3"
     }
 
