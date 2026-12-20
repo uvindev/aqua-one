@@ -36,7 +36,7 @@ Source of truth: the design canvas (3 screens), copied to `docs/design/*.dc.html
 - [ ] Car posts to Telegram HQ again (last post 2 Dec)
 - [ ] Photos: 4 day angles + 1 night, no backdrop, full tyres
 
-0.8.2 security pass (2026-12-20; emulator: unit 13/13, live 10/10, hq 45/45, link 16/16):
+0.8.2 security pass (released 2026-12-20, v0.8.2, versionCode 27; emulator: unit 13/13, live 10/10, hq 45/45, link 16/16; MobSF 62, 2 highs triaged):
 - [x] Vault.kt: tg_token, google_key, tomtom_key, link_secret wrapped with an AndroidKeyStore AES-256-GCM key; plain values migrated at start, then deleted
 - [x] network_security_config: no cleartext, system CAs, pins for api.telegram.org (tested on the emulator against the real host) and supabase.co (not tested: the project host is NXDOMAIN)
 - [x] verify.sh gate: 6 lint checks as errors, gitleaks on the repo, history and APKs, MobSF on the release APK against tools/qa/mobsf_triage.txt; release.sh runs it before publishing
