@@ -57,6 +57,7 @@ class SpeedGauge(context: Context, attrs: AttributeSet?) : View(context, attrs) 
 
     fun setSpeed(kmh: Float) {
         glide?.cancel()
+        if (!isShown) { shown = kmh.coerceIn(0f, max); invalidate(); return } // hidden gauge: no animator ticking off screen
         glide = ValueAnimator.ofFloat(shown, kmh.coerceIn(0f, max)).apply {
             duration = 900
             interpolator = DecelerateInterpolator(1.4f)
