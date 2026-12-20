@@ -233,18 +233,24 @@ class SystemActivity : Activity() {
     private lateinit var pixelButton: TextView
     private fun pixelLabel(): String {
         val p = MainActivity.prefs(this)
-        val code = PixelLink.code(this)
         return when {
-            code == null || !p.getBoolean("link_on", false) -> "Link the Pixel"
-            p.getBoolean("link_paired", false) -> "Pixel: paired (tap for a new code)"
-            else -> "Pixel: type $code in Aqua One Link"
+            PixelLink.secret(this) == null -> "Link the Pixel"
+            p.getBoolean("link_paired", false) -> "Pixel: paired (tap to pair again)"
+            else -> "Pixel: scan the QR with the Pixel's camera"
         }
     }
+    /** A QR of a fresh 256-bit link secret (docs/LINK.md): the Pixel's camera opens it in Aqua One Link. Parked only. */
     private fun pixelAction() {
         if (MainActivity.kmh >= MainActivity.MOVING_KMH) { toast("Available when the car is stopped."); return }
-        PixelLink.newCode(this)
+        val link = PixelLink.newPairing(this)
         pixelButton.text = pixelLabel()
-        toast("Type the code in Aqua One Link on the Pixel, with the player on the Pixel's hotspot.")
+        val img = android.widget.ImageView(this).apply {
+            setImageBitmap(MainActivity.qrBitmap(link, 360)); setPadding(24, 24, 24, 24); setBackgroundColor(0xFFFFFFFF.toInt())
+            contentDescription = "Pairing QR code for Aqua One Link"
+        }
+        AlertDialog.Builder(this, R.style.AquaDialog).setTitle("Pair the Pixel")
+            .setMessage("Join the car to the Pixel's hotspot, then point the Pixel's camera at this code and confirm in Aqua One Link. Show it only in the car: the code is the key.")
+            .setView(img).setPositiveButton("Done") { _, _ -> pixelButton.text = pixelLabel() }.show()
     }
 
     private fun telegramLabel() = when {

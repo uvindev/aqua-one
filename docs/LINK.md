@@ -8,22 +8,51 @@ The Pixel rides in the car as its internet, GPS and sensor hub. The **Link app**
 - Prefer Instant Hotspot (cross-device services, same Google account). Otherwise keep the Pixel hotspot always on, with "Turn off hotspot automatically" off.
 - "Car on" means the player's socket is connected. It never depends on charging. The Pixel sends fixes only while a player is connected.
 
-## Protocol (v1)
+## Protocol (v3)
 
-UTF-8, newline-delimited JSON: one object per line, at most 4 KB, field `t` = type. Unknown types are ignored. Times are Unix milliseconds.
+UTF-8, newline-delimited JSON: one object per line, at most 4 KB, field `t` = type (sealed after the handshake, below). Unknown types are ignored. Times are Unix milliseconds.
 
-**Handshake (v2, mutual challenge-response).** The code never crosses the network. Each side proves it knows the code with `HMAC-SHA256(key = code, msg = "role:n1:n2")`, as lowercase hex. `n1` and `n2` are 16 random bytes, as 32 hex characters. The player checks the Pixel's proof before it trusts anything, so a network that isn't the paired Pixel gets nothing and can inject nothing. The Pixel checks the player's proof the same way. After 5 failed proofs it refuses every connection for 10 minutes. Nothing else is sent before `ok`.
+**Pairing (QR, Uvin's security pass 2026-12-20).** No short code: one recorded handshake would let anyone brute-force it offline.
+- **The car:** System › Pixel makes 32 random bytes, the link secret, and shows them as a QR code of the deep link `aquaone-link://pair?k=<base64url, no padding>`.
+- **The Pixel:** its camera opens the link in the Link app, which asks for an on-screen confirm before it stores the secret.
+- **Re-pairing:** a new QR replaces the secret on both sides and closes any live connection.
+- **Storage:** both sides keep the secret wrapped with an Android Keystore AES-256-GCM key. On the Pixel the key is StrongBox-backed. The secret is never logged.
+
+**Handshake (v3), on every connection.** Plain JSON lines, each at most 4 KB (longer drops the connection), the whole handshake within 5 s.
+- `nCar` and `nPixel` are 16 fresh random bytes, sent as 32 lowercase hex characters.
+- A proof is `HMAC-SHA256(key = the 32 secret bytes, msg = "role:" + nCarHex + ":" + nPixelHex)` as lowercase hex.
 
 ```
-P→X {"t":"hello","v":2,"n":"<n1>"}
-X→P {"t":"chal","n":"<n2>","mac":"<HMAC(code, "pixel:n1:n2")>"}
-P→X {"t":"auth","mac":"<HMAC(code, "player:n1:n2")>"}      (only if the Pixel's mac is right; else the player drops the socket)
-X→P {"t":"ok","v":2,"device":"Pixel 8a"}                   or {"t":"bad"}, then close
+P→X {"t":"hello","v":3,"n":"<nCar>"}
+X→P {"t":"chal","n":"<nPixel>","mac":"<HMAC(secret, "pixel:nCar:nPixel")>"}     or {"t":"bad"} and close (no secret stored)
+P→X {"t":"auth","mac":"<HMAC(secret, "player:nCar:nPixel")>"}   (only if the Pixel's mac is right; else the car closes)
+X→P {"t":"ok","v":3,"device":"Pixel 8a"}                        or {"t":"bad"} and close
 ```
 
-**Limits.** Someone on the Pixel's hotspot who records a handshake could brute-force the 6-digit code offline. Messages after `ok` aren't individually authenticated. Both attacks need a device on the Pixel's own WPA2 hotspot. A PAKE and per-message MACs would close them; they aren't worth the code for one car (YAGNI). A `token` from the Pixel is accepted only while the car has no bot token, so it can never re-point an existing Telegram link.
+**Session.**
+- **Key:** `K = HMAC-SHA256(secret, "aqua-link-v3" ‖ nCar ‖ nPixel)`: the label as UTF-8, then both nonces as raw bytes. One key serves both directions.
+- **A sealed line:** `base64(iv ‖ AES-256-GCM(K, iv, json, aad))`, standard base64 with padding and no line breaks.
+  - `iv` is 12 fresh random bytes.
+  - `aad` is 1 direction byte (`0x01` Pixel → car, `0x02` car → Pixel) followed by an 8-byte big-endian counter.
+- **Counters:** each side counts its own sends from 1. The counter isn't in the line: the receiver uses the counter it expects next. So a dropped, replayed, reordered or reflected line fails the tag, and the connection closes.
 
-**Pairing.** The player makes a random 6-digit code once and shows it once (System › Pixel). Uvin types it in the Link app. Both keep it in private prefs. A new code on the player means pairing again.
+**Pixel server.**
+- It binds to the hotspot interface's IPv4 address only, never `0.0.0.0`.
+- It takes one connection at a time.
+- After 3 failed handshakes it refuses everything for 60 s.
+
+**Test vectors.** Secret = 32 bytes of `0xa5`, `nCar` = 16 bytes of `0x00`, `nPixel` = 16 bytes of `0x11`.
+
+| | |
+|---|---|
+| deep link | `aquaone-link://pair?k=paWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaU` |
+| pixel mac | `6af054763ffb47d079392191bfe4587cd4697ef1e83ae4cab3de8de075cb9d72` |
+| player mac | `a88df52bf0a48410ae66fb2ee1a40af176c549076dd4841305a8a32cfc810eaa` |
+| K | `0de620b96fc2330224486297726bd57370f750c59babe5383b1402191dc25af7` |
+| sealed Pixel → car, counter 1, iv = 12 × `0x22`, `{"t":"ping"}` | `IiIiIiIiIiIiIiIiIQ9ZtiuHYyv5CxnmiDKr4I29sosdzHre5TD7xA==` |
+| sealed car → Pixel, counter 1, same iv | `IiIiIiIiIiIiIiIiIQ9ZtiuHYyv5Cxnmh6s2sOcBX2dDTOA1Oz+qOQ==` |
+
+**What's left.** The secret has 256 bits and never crosses the network, so the proofs leak nothing useful. Someone who photographs the QR during pairing has the secret, so show it only in the car, and re-pair if it's ever exposed. A `token` from the Pixel is accepted only while the car has no bot token.
 
 **Pixel → player**
 

@@ -112,13 +112,25 @@ class LogicTest {
         assertEquals("AI", MainActivity.code("Ai"))
     }
 
-    // Aqua One Link v2: HMAC proofs differ by role and by nonce, and the comparison is exact.
-    @Test fun linkProofs() {
-        val a = PixelLink.mac("482913", "pixel", "00".repeat(16), "11".repeat(16))
-        assertEquals(64, a.length)
-        assertTrue(a != PixelLink.mac("482913", "player", "00".repeat(16), "11".repeat(16)))
-        assertTrue(a != PixelLink.mac("482914", "pixel", "00".repeat(16), "11".repeat(16)))
-        assertTrue(PixelLink.same(a, PixelLink.mac("482913", "pixel", "00".repeat(16), "11".repeat(16))))
-        assertTrue(!PixelLink.same(a, "0".repeat(64)))
+    // Aqua One Link v3: the test vectors in docs/LINK.md (the Pixel's tests check the same ones).
+    @Test fun linkVectors() {
+        val secret = ByteArray(32) { 0xa5.toByte() }; val nCar = ByteArray(16); val nPixel = ByteArray(16) { 0x11 }
+        assertEquals("aquaone-link://pair?k=paWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaU",
+            PixelLink.deepLink(java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(secret)))
+        assertEquals("6af054763ffb47d079392191bfe4587cd4697ef1e83ae4cab3de8de075cb9d72", PixelLink.proof(secret, "pixel", nCar, nPixel))
+        assertEquals("a88df52bf0a48410ae66fb2ee1a40af176c549076dd4841305a8a32cfc810eaa", PixelLink.proof(secret, "player", nCar, nPixel))
+        val k = PixelLink.sessionKey(secret, nCar, nPixel)
+        assertEquals("0de620b96fc2330224486297726bd57370f750c59babe5383b1402191dc25af7", PixelLink.hex(k))
+        val iv = ByteArray(12) { 0x22 }
+        assertEquals("IiIiIiIiIiIiIiIiIQ9ZtiuHYyv5CxnmiDKr4I29sosdzHre5TD7xA==", PixelLink.seal(k, PixelLink.FROM_PIXEL, 1, "{\"t\":\"ping\"}", iv))
+        assertEquals("IiIiIiIiIiIiIiIiIQ9ZtiuHYyv5Cxnmh6s2sOcBX2dDTOA1Oz+qOQ==", PixelLink.seal(k, PixelLink.TO_PIXEL, 1, "{\"t\":\"ping\"}", iv))
+        val line = PixelLink.seal(k, PixelLink.FROM_PIXEL, 7, "{\"t\":\"bat\"}")
+        assertEquals("{\"t\":\"bat\"}", PixelLink.open(k, PixelLink.FROM_PIXEL, 7, line))
+        fun fails(f: () -> Unit) = try { f(); false } catch (e: Exception) { true }
+        assertTrue(fails { PixelLink.open(k, PixelLink.FROM_PIXEL, 8, line) }) // replayed or reordered: wrong counter
+        assertTrue(fails { PixelLink.open(k, PixelLink.TO_PIXEL, 7, line) })   // reflected: wrong direction
+        val bad = java.util.Base64.getDecoder().decode(line).also { it[20] = (it[20].toInt() xor 1).toByte() }
+        assertTrue(fails { PixelLink.open(k, PixelLink.FROM_PIXEL, 7, java.util.Base64.getEncoder().encodeToString(bad)) })
+        assertTrue(fails { PixelLink.readLine(java.io.ByteArrayInputStream(ByteArray(5000) { 'a'.code.toByte() })) }) // 4 KB cap
     }
 }

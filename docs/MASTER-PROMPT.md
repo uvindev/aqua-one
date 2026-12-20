@@ -55,8 +55,8 @@ A new module, package `com.iamuvin.copilot.link`, platform APIs only.
    - `ServerSocket` on port 7014. The player connects to the Wi-Fi gateway IP.
    - Protocol: newline-delimited JSON.
      - Pixel → player: `fix {lat,lon,acc,spd,brg,alt,ts}` at 1 Hz, only while the player is connected; `bat {pct,chg}`; `imu {ev: brake|bump|corner, g}`; `place {name}`; `baro {alt}`.
-     - Player → Pixel: `hello {code}`, `listen`, `ask {q,ctx}`.
-   - Pairing: the player shows a 6-digit code once; Uvin types it on the Pixel.
+     - Player → Pixel: the mutual HMAC handshake in `docs/LINK.md` (v3: `hello`, `chal`, `auth`, `ok`; the secret never crosses the network; every later line AES-256-GCM sealed), then `listen`, `ask {q,ctx}`.
+   - Pairing: the player shows a QR code once (`aquaone-link://pair?k=<256-bit secret, base64url>`); the Pixel camera opens the Link app, which asks Uvin to confirm.
 3. **Player side:**
    - Use the Pixel fix when it is under 3 s old, else the player's own GPS.
    - Register as a mock location provider so Google Maps on the player gets the Pixel GPS ([UNVERIFIED] on this head unit).

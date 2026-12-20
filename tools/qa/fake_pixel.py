@@ -3,24 +3,35 @@
 Listens on 127.0.0.1:7014 (the emulator reaches it as 10.0.2.2). After a correct hello it streams fixes along a
 straight road at 50 km/h, a 18% battery, a place name and a barometer altitude; answers listen with HEARD and ask
 with ANSWER (or a 429 when ANSWER is "429"). Every line the player sends is appended to the log file.
-Run: python3 -I tools/qa/fake_pixel.py <code> <log> [heard] [answer]"""
-import hashlib, hmac, json, secrets, socket, sys, threading, time
-KEY_CODE, LOG = sys.argv[1], sys.argv[2]  # the code the fake Pixel was paired with
+Run: python3 -I tools/qa/fake_pixel.py <secret-base64url> <log> [heard] [answer]   (needs the cryptography package)"""
+import base64, hashlib, hmac, json, os, secrets, socket, struct, sys, threading, time
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+SECRET = base64.urlsafe_b64decode(sys.argv[1] + "=" * (-len(sys.argv[1]) % 4)); LOG = sys.argv[2]  # the pairing secret (base64url)
 HEARD = sys.argv[3] if len(sys.argv) > 3 else "what is the capital of france"
 ANSWER = sys.argv[4] if len(sys.argv) > 4 else "Paris, captain."
 def log(o):
     with open(LOG, "a") as f: f.write(json.dumps(o) + "\n")
 def serve(conn):
     f = conn.makefile("rwb")
-    def send(o): f.write((json.dumps(o) + "\n").encode()); f.flush()
+    def raw(text): f.write((text + "\n").encode()); f.flush()
+    def plain(o): raw(json.dumps(o))
     hello = json.loads(f.readline() or b"{}"); log(hello)
-    if hello.get("t") != "hello": send({"t": "bad"}); conn.close(); return
-    n1 = hello.get("n", ""); n2 = secrets.token_hex(16)
-    mac = lambda role: hmac.new(KEY_CODE.encode(), f"{role}:{n1}:{n2}".encode(), hashlib.sha256).hexdigest()
-    send({"t": "chal", "n": n2, "mac": mac("pixel")})
+    if hello.get("t") != "hello": plain({"t": "bad"}); conn.close(); return
+    nc = bytes.fromhex(hello.get("n", "")); npx = secrets.token_bytes(16)
+    proof = lambda role: hmac.new(SECRET, f"{role}:{nc.hex()}:{npx.hex()}".encode(), hashlib.sha256).hexdigest()
+    plain({"t": "chal", "n": npx.hex(), "mac": proof("pixel")})
     auth = json.loads(f.readline() or b"{}"); log(auth)
-    if auth.get("t") != "auth" or not hmac.compare_digest(auth.get("mac", ""), mac("player")): send({"t": "bad"}); conn.close(); return
-    send({"t": "ok", "v": 2, "device": "Fake Pixel"})
+    if auth.get("t") != "auth" or not hmac.compare_digest(auth.get("mac", ""), proof("player")): plain({"t": "bad"}); conn.close(); return
+    plain({"t": "ok", "v": 3, "device": "Fake Pixel"})
+    k = AESGCM(hmac.new(SECRET, b"aqua-link-v3" + nc + npx, hashlib.sha256).digest())
+    ctr = {"out": 0, "in": 0}; lock = threading.Lock()
+    def send(o):  # sealed (docs/LINK.md v3): random IV, direction 0x01 + counter as AAD
+        with lock:
+            ctr["out"] += 1; iv = os.urandom(12)
+            raw(base64.b64encode(iv + k.encrypt(iv, json.dumps(o).encode(), b"\x01" + struct.pack(">Q", ctr["out"]))).decode())
+    def recv(line):
+        ctr["in"] += 1; b = base64.b64decode(line)
+        return json.loads(k.decrypt(b[:12], b[12:], b"\x02" + struct.pack(">Q", ctr["in"])))
     send({"t": "bat", "pct": 18, "chg": False}); send({"t": "place", "name": "Wellawatte"}); send({"t": "token", "bot": "123456789:" + "A" * 35})
     alive = [True]
     def stream():
@@ -35,7 +46,7 @@ def serve(conn):
     threading.Thread(target=stream, daemon=True).start()
     try:
         for line in f:
-            o = json.loads(line); log(o)
+            o = recv(line.strip()); log(o)
             if o.get("t") == "ping": send({"t": "pong"})
             if o.get("t") == "listen": send({"t": "heard", "text": HEARD})
             if o.get("t") == "ask":
