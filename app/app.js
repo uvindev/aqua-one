@@ -101,9 +101,9 @@ const clean = s => String(s).replace(/[\u0000-\u001F\u007F-\u009F]/g, '').trim()
 
 // ---------- Telegram shell ----------
 run('', t => { t.ready(); t.expand(); });
-run('6.1', t => t.setBackgroundColor('#0B1530'));
-run('6.9', t => t.setHeaderColor('#0B1530')); // before 6.9 only theme keywords are accepted, so skip
-run('7.10', t => t.setBottomBarColor('#0A1430'));
+run('6.1', t => t.setBackgroundColor('#EDEFF2'));
+run('6.9', t => t.setHeaderColor('#F6F7F9')); // before 6.9 only theme keywords are accepted, so skip
+run('7.10', t => t.setBottomBarColor('#FFFFFF'));
 // Fullscreen on phones only: on desktop it would take over the whole screen.
 if (tg && /^(android|ios)/.test(String(tg.platform))) run('8.0', t => { if (!t.isFullscreen) t.requestFullscreen(); });
 function insets() {
@@ -423,18 +423,18 @@ function gauge(kmh, over) {
   const f = Math.min(kmh, max) / max;
   // The car screen's gauge: green to cyan to violet; red above the alert limit.
   return `<defs><linearGradient id="ga" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#2FE6A0"/><stop offset=".5" stop-color="#45C8F5"/><stop offset="1" stop-color="#9180FF"/></linearGradient></defs>`
-    + `<path d="${arc}" fill="none" stroke="url(#ga)" stroke-opacity=".22" stroke-width="9" stroke-linecap="round"/>`
-    + (kmh > 0.5 ? `<path d="${arc}" pathLength="1" stroke-dasharray="${f.toFixed(4)} 2" fill="none" stroke="${over ? '#F0506E' : 'url(#ga)'}" stroke-width="9" stroke-linecap="round"/>` : '')
-    + `<path d="${ticks}" stroke="rgba(255,255,255,.55)" stroke-width="1.5"/>`;
+    + `<path d="${arc}" fill="none" stroke="#E6E9EE" stroke-width="9" stroke-linecap="round"/>`
+    + (kmh > 0.5 ? `<path d="${arc}" pathLength="1" stroke-dasharray="${f.toFixed(4)} 2" fill="none" stroke="${over ? '#E5484D' : 'url(#ga)'}" stroke-width="9" stroke-linecap="round"/>` : '')
+    + `<path d="${ticks}" stroke="#B8BFC9" stroke-width="1.5"/>`;
 }
 
 function rose(h) {
   let ticks = '';
   for (let a = 0; a < 360; a += 15) ticks += `M${P(60, 60, 52, a)} L${P(60, 60, a % 90 ? 48 : 44, a)} `;
   const letters = [['N', 60, 26], ['E', 95, 64], ['S', 60, 101], ['W', 25, 64]]
-    .map(([l, x, y]) => `<text x="${x}" y="${y}" text-anchor="middle" fill="${l === 'N' ? '#F0506E' : '#C9D5EE'}" font-size="11" font-weight="600" font-family="Exo 2, sans-serif">${l}</text>`).join('');
-  const needle = h === null ? '' : `<g transform="rotate(${h} 60 60)"><path d="M60 14 L65 60 L55 60 Z" fill="#F0506E"/><path d="M60 106 L65 60 L55 60 Z" fill="#3A4F80"/><circle cx="60" cy="60" r="3.5" fill="#0B1530" stroke="#FFFFFF" stroke-width="1.5"/></g>`;
-  return `<circle cx="60" cy="60" r="57" fill="#0D1B42" stroke="rgba(255,255,255,.18)"/><path d="${ticks}" stroke="#5F739C" stroke-width="1.2"/>${letters}${needle}`;
+    .map(([l, x, y]) => `<text x="${x}" y="${y}" text-anchor="middle" fill="${l === 'N' ? '#E5484D' : '#6B7480'}" font-size="11" font-weight="600" font-family="Exo 2, sans-serif">${l}</text>`).join('');
+  const needle = h === null ? '' : `<g transform="rotate(${h} 60 60)"><path d="M60 14 L65 60 L55 60 Z" fill="#E5484D"/><path d="M60 106 L65 60 L55 60 Z" fill="#C9CED6"/><circle cx="60" cy="60" r="3.5" fill="#111418" stroke="#FFFFFF" stroke-width="1.5"/></g>`;
+  return `<circle cx="60" cy="60" r="57" fill="#F7F8FA" stroke="#E2E5EA"/><path d="${ticks}" stroke="#B8BFC9" stroke-width="1.2"/>${letters}${needle}`;
 }
 
 // ---------- 6 Actions ----------
@@ -466,7 +466,7 @@ function actions() {
   const list = $('list'), form = $('form'), input = $('q');
   let mode = '';
   const mainButton = () => run('', t => t.MainButton.setParams({
-    text: 'Send to car', color: '#3D5CF5', text_color: '#FFFFFF', is_active: true, is_visible: !!clean(input.value),
+    text: 'Send to car', color: '#111418', text_color: '#FFFFFF', is_active: true, is_visible: !!clean(input.value),
   }));
   const submit = () => { const q = clean(input.value); if (mode && q) send(mode, q); };
   window.closeForm = () => { if (mode) close(); };
@@ -603,8 +603,8 @@ function fdraw() {
 function ring() {
   let s = '';
   for (let a = 0; a < 360; a += 6) s += `M${P(120, 120, 116, a - 90)} L${P(120, 120, a % 30 ? 110 : 104, a - 90)} `;
-  return `<circle cx="120" cy="120" r="88" fill="none" stroke="rgba(255,255,255,.16)"/><path d="${s}" stroke="#7F93BC" stroke-width="1.2"/>`
-    + `<text x="120" y="38" text-anchor="middle" fill="#F0506E" font-size="13" font-weight="600" font-family="Exo 2, sans-serif">N</text>`;
+  return `<circle cx="120" cy="120" r="88" fill="none" stroke="#E2E5EA"/><path d="${s}" stroke="#B8BFC9" stroke-width="1.2"/>`
+    + `<text x="120" y="38" text-anchor="middle" fill="#E5484D" font-size="13" font-weight="600" font-family="Exo 2, sans-serif">N</text>`;
 }
 $('f-ring').innerHTML = ring();
 $('to-find').addEventListener('click', () => show('find'));
@@ -667,9 +667,9 @@ function hist(list) {
   $('trips-empty').hidden = true; $('hist').hidden = false;
   const sc = list.map(score), n = sc.length, x = i => n < 2 ? 150 : 6 + i * 288 / (n - 1), y = v => 58 - v * 0.52;
   const pts = sc.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(' ');
-  $('spark').innerHTML = `<path d="M6 6H294M6 32H294M6 58H294" stroke="rgba(255,255,255,.12)" stroke-width="1" vector-effect="non-scaling-stroke"/>`
-    + `<polyline points="${pts}" fill="none" stroke="#45C8F5" stroke-width="2.5" vector-effect="non-scaling-stroke" stroke-linejoin="round"/>`
-    + `<circle cx="${x(n - 1).toFixed(1)}" cy="${y(sc[n - 1]).toFixed(1)}" r="4" fill="#2FE6A0"/>`;
+  $('spark').innerHTML = `<path d="M6 6H294M6 32H294M6 58H294" stroke="#EEF0F3" stroke-width="1" vector-effect="non-scaling-stroke"/>`
+    + `<polyline points="${pts}" fill="none" stroke="#2BB6EC" stroke-width="2.5" vector-effect="non-scaling-stroke" stroke-linejoin="round"/>`
+    + `<circle cx="${x(n - 1).toFixed(1)}" cy="${y(sc[n - 1]).toFixed(1)}" r="4" fill="#34C46A"/>`;
   $('h-list').replaceChildren(...list.slice(-5).reverse().map(r => {
     const el = document.createElement('li'), a = document.createElement('span'), b = document.createElement('b');
     a.append(...nums(`${day(r[7])} · ${(r[0] / 10).toFixed(1)} km · ${hm(r[1])}`)); b.append(...nums(score(r)));
