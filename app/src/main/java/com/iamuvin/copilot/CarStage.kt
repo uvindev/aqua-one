@@ -8,13 +8,8 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.ComposeShader
-import android.graphics.LinearGradient
 import android.graphics.Paint
-import android.graphics.PorterDuff
-import android.graphics.PorterDuffXfermode
 import android.graphics.RectF
-import android.graphics.Shader
 import android.util.AttributeSet
 import android.util.Log
 import android.view.MotionEvent
@@ -26,7 +21,7 @@ import kotlin.math.abs
 import kotlin.math.min
 
 /**
- * The car on its stage: 8 studio angles at 45° steps (assets/car/car_000 … car_315, .webp or .png),
+ * The car on its stage: 8 cut-out angles (RGBA) at 45° steps (assets/car/car_000 … car_315, .webp or .png),
  * with optional car_XXX_lights frames for the night/lights state.
  *
  * The next angle follows the finger: it fades in and slides a few percent while the current one
@@ -60,7 +55,6 @@ class CarStage(context: Context, attrs: AttributeSet?) : View(context, attrs) {
     private var dragging = false
 
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
-    private val mask = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN) }
     private val dst = RectF()
 
     init { Thread(::load).start() }
@@ -78,7 +72,7 @@ class CarStage(context: Context, attrs: AttributeSet?) : View(context, attrs) {
         // One scale for every angle, set by the widest view (the profile), so the car keeps its size as it turns.
         val widest = found.mapNotNull { day[it]?.let(::carWidth) }.maxOrNull() ?: 0.8f
         post {
-            zoom = (0.88f / widest).coerceIn(1f, 1.4f) // clear of the 4% edge feather, so nose and tail stay solid
+            zoom = (0.88f / widest).coerceIn(1f, 1.4f) // a little air either side of nose and tail
             available = found.ifEmpty { listOf(0) }
             index = available.first()
             loaded = true
@@ -87,11 +81,11 @@ class CarStage(context: Context, attrs: AttributeSet?) : View(context, attrs) {
         }
     }
 
-    // Decode at most ~960 px wide: 12 frames stay near 25 MB on the 2 GB player.
+    // Decode at ~480 px wide (inSampleSize 2 for the 960 px frames): the stage is smaller than that, and 12 frames stay near 12 MB.
     private fun decode(path: String): Bitmap? = try {
         val o = BitmapFactory.Options().apply { inJustDecodeBounds = true; inSampleSize = 1 }
         context.assets.open(path).use { BitmapFactory.decodeStream(it, null, o) }
-        while (o.outWidth / (o.inSampleSize * 2) >= 960) o.inSampleSize *= 2
+        while (o.outWidth / (o.inSampleSize * 2) >= 480) o.inSampleSize *= 2
         o.inJustDecodeBounds = false
         context.assets.open(path).use { BitmapFactory.decodeStream(it, null, o) }
     } catch (e: Exception) {
@@ -99,13 +93,12 @@ class CarStage(context: Context, attrs: AttributeSet?) : View(context, attrs) {
         null
     }
 
-    /** The car's share of the frame width: columns with bright pixels (white paint, glass, lights) on the studio dark. */
+    /** The car's share of the frame width: columns with solid pixels (alpha > 128) in the cut-out frame. */
     private fun carWidth(b: Bitmap): Float {
         var lo = b.width
         var hi = -1
-        for (y in (b.height * 30 / 100) until (b.height * 80 / 100) step 6) for (x in 0 until b.width step 3) {
-            val c = b.getPixel(x, y)
-            if (Color.red(c) + Color.green(c) + Color.blue(c) > 300) { if (x < lo) lo = x; if (x > hi) hi = x }
+        for (y in 0 until b.height step 4) for (x in 0 until b.width step 2) {
+            if (Color.alpha(b.getPixel(x, y)) > 128) { if (x < lo) lo = x; if (x > hi) hi = x }
         }
         return if (hi > lo) (hi - lo).toFloat() / b.width else 0.8f
     }
@@ -171,7 +164,6 @@ class CarStage(context: Context, attrs: AttributeSet?) : View(context, attrs) {
     override fun onDraw(canvas: Canvas) {
         val cur = frame(index) ?: return
         fit(cur)
-        val layer = canvas.saveLayer(shown, null)
         val incoming = if (next >= 0 && t > 0f) frame(next) else null
         if (incoming == null) draw(canvas, cur, 0f, 255)
         else {
@@ -179,8 +171,6 @@ class CarStage(context: Context, attrs: AttributeSet?) : View(context, attrs) {
             draw(canvas, cur, -dir * shift * t, 255)
             draw(canvas, incoming, dir * shift * (1f - t), (dissolve(t) * 255).toInt())
         }
-        canvas.drawRect(shown, mask) // feather the edges so the studio backdrop melts into the cockpit
-        canvas.restoreToCount(layer)
         drawDial(canvas)
     }
 
@@ -217,11 +207,9 @@ class CarStage(context: Context, attrs: AttributeSet?) : View(context, attrs) {
         c.restore()
     }
 
-    private val shown = RectF()
-
     /**
-     * Scaled so the car in its widest view spans 95% of the stage ([zoom], measured in [load]), never taller than
-     * the stage allows; the empty studio margins fall outside the view. The feather follows the visible part, so the edges still melt into the cockpit.
+     * Scaled so the car in its widest view spans 88% of the stage ([zoom], measured in [load]), never taller than
+     * the stage allows; the frames are cut out, so the transparent margins may fall outside the view.
      */
     private fun fit(b: Bitmap) {
         val s = min(width * zoom / b.width, height * 1.12f / b.height)
@@ -231,11 +219,6 @@ class CarStage(context: Context, attrs: AttributeSet?) : View(context, attrs) {
         val top = (height - h) / 2
         if (dst.left == l && dst.top == top && dst.width() == w && dst.height() == h) return
         dst.set(l, top, l + w, top + h)
-        shown.set(maxOf(dst.left, 0f), maxOf(dst.top, 0f), minOf(dst.right, width.toFloat()), minOf(dst.bottom, height.toFloat()))
-        val stops = intArrayOf(Color.TRANSPARENT, Color.BLACK, Color.BLACK, Color.TRANSPARENT)
-        val hz = LinearGradient(shown.left, 0f, shown.right, 0f, stops, floatArrayOf(0f, 0.04f, 0.96f, 1f), Shader.TileMode.CLAMP)
-        val vt = LinearGradient(0f, shown.top, 0f, shown.bottom, stops, floatArrayOf(0f, 0.18f, 0.82f, 1f), Shader.TileMode.CLAMP)
-        mask.shader = ComposeShader(hz, vt, PorterDuff.Mode.DST_IN)
     }
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
