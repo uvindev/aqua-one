@@ -36,7 +36,16 @@ Source of truth: the design canvas (3 screens), copied to `docs/design/*.dc.html
 - [ ] Car posts to Telegram HQ again (last post 2 Dec)
 - [ ] Photos: 4 day angles + 1 night, no backdrop, full tyres
 
-0.8.x Pixel 8a "Aqua One Link" (com.iamuvin.copilot.link): connection (Instant hotspot, else always-on hotspot), foreground service, socket 7014 NDJSON, pairing code, Pixel fix as the speed source, Geocoder place names, battery, secrets typed on the Pixel.
+0.8.2 security pass (2026-12-20; emulator: unit 13/13, live 10/10, hq 45/45, link 16/16):
+- [x] Vault.kt: tg_token, google_key, tomtom_key, link_secret wrapped with an AndroidKeyStore AES-256-GCM key; plain values migrated at start, then deleted
+- [x] network_security_config: no cleartext, system CAs, pins for api.telegram.org (tested on the emulator against the real host) and supabase.co (not tested: the project host is NXDOMAIN)
+- [x] verify.sh gate: 6 lint checks as errors, gitleaks on the repo, history and APKs, MobSF on the release APK against tools/qa/mobsf_triage.txt; release.sh runs it before publishing
+- [x] Skipped items listed in ARCHITECTURE.md › Security
+- [ ] Supabase project host in Live.kt returns NXDOMAIN: Uvin decides (restore the project or give the new ref)
+- [ ] Kotlin 2.0.21 has CVE-2026-53914 (build-cache deserialization, build machine only; fixed in 2.4.20); Gradle 8.11.1 has CVE-2026-22865 (fixed in 8.14.4). Bumping needs Uvin's OK, and compatibility with AGP 8.7.3 is [UNVERIFIED]
+- [ ] On the player: `getprop ro.adb.secure` __, `ro.debuggable` __ (if adb.secure is 0: wireless debugging off when not developing)
+
+0.8.x Pixel 8a "Aqua One Link" (com.iamuvin.copilot.link): hotspot-only bind, foreground service, socket 7014, v3 handshake (HMAC + AES-GCM, docs/LINK.md), QR pairing with car code, Pixel fix as the speed source, Geocoder place names, battery, secrets by adb extra, Keystore-wrapped.
 0.9 airline layer: flight phases (fp in the snapshot), original chime, offline announcement templates, Gemini on the Pixel (free tier, no billing; prompts carry a place name at most; no Maps grounding), Ask Captain Aqua.
 
 ## Now: speed, live Mini App (0.7.10–0.7.14, 2026-12-02)

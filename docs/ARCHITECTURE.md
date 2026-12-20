@@ -102,6 +102,17 @@ SharedPreferences hold `name`, `home` (lat,lng), `call_sign`, `pin_hash`, `car_t
 | Hard reset, full (M3) | Calls `DELETE /v1/car` first, which wipes the server rows and removes the Telegram link, then runs the local wipe. |
 | Factory reset | Opens the player's Settings. Show the path: System › Reset options › Erase all data. |
 
+### Skipped on purpose (security pass, 2026-12-20)
+
+There is no backend that trusts the app, no user login and one owner per device. Each of these would add a library without protecting anything real.
+
+- **Play Integrity:** no server checks the verdict, so nothing would act on it.
+- **Root and emulator detection:** QA runs on an emulator, and anyone the check would stop can patch it out.
+- **RASP:** nothing on the device needs guarding from its owner, and it costs start-up time on the RK3326.
+- **String encryption:** the secrets are not in the APK (they arrive by adb extras or from the Pixel and sit Keystore-wrapped). Obfuscating public strings protects nothing.
+- **Passkeys:** there is no account or server login to put a passkey on.
+- **Biometric login:** there is no user account to unlock. Whether the player has a biometric sensor at all is [UNVERIFIED].
+
 ## Permissions
 
 | Permission | Why |

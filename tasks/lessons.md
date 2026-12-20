@@ -23,3 +23,42 @@ Format: date · what happened · root cause · rule.
 - 2026-12-02 · I reported "31" Mini App scenarios when the suite had 28 · I counted from memory instead of from the runner's output. Count PASS/FAIL lines (`grep -c`) before stating a number.
 - 2026-12-20 · Look changed from Graphite & Champagne to IAMUVIN Airlines (Uvin's decision, design canvas in docs/design) · Not a correction, a direction change: CLAUDE.md rule 6 and DESIGN.md now name the blue glass cockpit, Exo 2 and the airline layer. Map card back (Uvin: yes, after removing it on 1 Dec), on the parked screen only. Boarding music is YouTube Music on the Pixel over Bluetooth, not a bundled track: Android Auto projection would turn the player's Wi-Fi into an access point and drop the hotspot, like CarPlay. Two build-side facts learned: Android 11's XML gradients take only multiples of 45° (the 155° background is a pre-rendered WebP), and its vector parser rejects SVG's packed arc flags ("0 00-9 9"), so tools/design/icons.py spells them out.
 
+## 2026-12-20 security gate triage
+
+Gate: `.claude/verify.sh` now runs Android lint with six security checks as errors (both apps), gitleaks on the working tree, the history and every built APK (dex strings extracted, since gitleaks skips binaries), and MobSF on the release APK (`tools/qa/mobsf.sh`, cached by sha256 in `app/build/mobsf/`; accepted highs in `tools/qa/mobsf_triage.txt`). Finding values are never copied here; titles only.
+
+- Lint (ExportedService, SetJavaScriptEnabled, TrustAllX509TrustManager, BadHostnameVerifier, HardcodedDebugMode, UnsafeProtectedBroadcastReceiver) · none fired in the car app (AGP 8.7.3) or the Pixel app (AGP 9.5.3), no UnknownIssueId · nothing to fix.
+- gitleaks 8.30.1 · working tree, 153 commits of history and the car debug, car release and Pixel debug APKs: no findings. The Supabase publishable key's `gitleaks:allow` lines still hold. No Maps key in any APK (it left with the map in 0.7.0), so no allowlist for it. One false positive: once MobSF ran, `gitleaks dir .` flagged 2 generic-api-key hits in `app/build/mobsf/report.json`, two adjacent Kaldi strings from libvosk.so ("key-scale" next to a value). Accepted: `.gitleaks.toml` (default rules extended) mutes only generic-api-key, only on that one gitignored file; every other rule still runs on it, which matters because gitleaks skips the APK's native libraries as binary.
+- MobSF v4.7.2 on the signed app-release.apk 0.8.1 (26): score 69. Scorecard: 0 high, 8 warning, 1 info, 1 hotspot (6 dangerous permissions), no trackers. Native libraries (outside the scorecard; verify.sh adds them): 2 high, 3 warning.
+- High · `libvosk.so: stack_canary` · accepted: prebuilt by vosk-android, no `__stack_chk_fail` import (llvm-nm); fix is rebuilding Vosk; input is local mic audio. In mobsf_triage.txt. Recheck on each vosk bump.
+- High · `libjnidispatch.so: stack_canary` · accepted: prebuilt JNA 5.18.1 via Vosk, same check, no external input. In mobsf_triage.txt.
+- Warning · `libvosk.so: fortify`, `libjnidispatch.so: fortify` (no fortified libc calls) · accepted: prebuilt third-party binaries, same reason as the canaries.
+- Warning · `libjnidispatch.so: symbol` (symbols not stripped) · accepted: prebuilt JNA; JNA is open source, so symbols reveal nothing new.
+- Warning · minSdk 26 installable on vulnerable Android · accepted: one player, Android 11 (API 30); raising minSdk is Uvin's product call, not a fix.
+- Warning · SystemActivity exported behind `android.permission.DUMP` · accepted: deliberate, so `adb shell am start` can provision the bot token; DUMP is not grantable to third-party apps.
+- Warning · CarListener exported behind `BIND_NOTIFICATION_LISTENER_SERVICE` · accepted: the platform requires it; only the system holds that permission.
+- Warning · BootReceiver exported, unprotected · accepted: it acts only on `BOOT_COMPLETED`, a protected broadcast other apps can't send, and at most opens the launcher. Not a one-liner in scope (manifest).
+- Warning · external storage read/write (updater APK in `getExternalFilesDir`, Vosk `StorageService` model unpack) · accepted: app-specific dir, closed to other apps on Android 11; the updater checks sha256, package name and versionCode before install.
+- Warning · temp file created (`com.sun.jna.Native`) · accepted: JNA library code, no app data written.
+- Warning · SHA-1 weak hash · accepted: used only to form the signing-certificate fingerprint Google's `X-Android-Cert` key restriction requires, not for integrity.
+- Warning · possible hardcoded secrets (49 strings) · accepted: 47 are strings in `libvosk.so`, 1 in `libjnidispatch.so`, 1 in dex is the release certificate's public SHA-1 fingerprint. No credential.
+- Info · app logs information · accepted: a grep of `Log.` calls naming token, secret, key or PIN finds four, each logging an event or HTTP code with a "never the token/secret/key" comment. Not a full log audit.
+
+Dependency security check (no versions bumped; each bump is Uvin's call):
+
+| Component | In use | Latest | Security | Recommendation | Source |
+|---|---|---|---|---|---|
+| vosk-android | 0.3.75 | 0.3.75 (2025-12-08) | No OSV or GitHub advisory | Keep | https://repo1.maven.org/maven2/com/alphacephei/vosk-android/maven-metadata.xml, https://api.osv.dev/v1/query |
+| JNA (via vosk) | 5.18.1 | 5.19.1 | No OSV advisory | Keep; follows vosk | https://repo1.maven.org/maven2/net/java/dev/jna/jna/maven-metadata.xml |
+| AGP (car) | 8.7.3 | 8.7.3 in 8.7.x; 8.13.2 in 8.x; 9.5.3 stable | No OSV advisory; release notes list no security fix | Keep | https://dl.google.com/android/maven2/com/android/tools/build/gradle/maven-metadata.xml, https://developer.android.com/build/releases/gradle-plugin |
+| Kotlin (car) | 2.0.21 | 2.5.0 | CVE-2026-53914 (GHSA-r937-wjx7-w2jp, moderate): unsafe deserialization in build cache metadata, build-time code execution, fixed in 2.4.20 | Bump to 2.4.20+ when convenient; build machine only, nothing ships in the APK. AGP 8.7.3 compatibility with Kotlin 2.4 [UNVERIFIED] | https://osv.dev/vulnerability/GHSA-r937-wjx7-w2jp, https://nvd.nist.gov/vuln/detail/CVE-2026-53914 |
+| AGP (Pixel) | 9.5.3 | 9.5.3 (9.6.0-rc01 pre-release) | No OSV advisory; 9.5.3 notes list no fixes. Its built-in Kotlin, kotlin-gradle-plugin 2.2.10 (AGP POM, confirmed by `./gradlew buildEnvironment`), is in the CVE-2026-53914 range | Keep AGP; recheck when an AGP release ships Kotlin 2.4.20+ | https://dl.google.com/android/maven2/com/android/tools/build/gradle/9.5.3/gradle-9.5.3.pom |
+| Gradle wrapper (car, extra) | 8.11.1 | 8.14.x / 9.x | CVE-2026-22865: failing repositories not disabled during resolution, fixed in 8.14.4 and 9.3.0. Pixel's 9.9.4 is fixed | Bump the car wrapper to 8.14.4+; AGP 8.7.3 on Gradle 8.14 [UNVERIFIED] | https://osv.dev/vulnerability/CVE-2026-22865 |
+
+## 2026-12-20 Vault: a Keystore error never proves the key is dead
+
+- **What went wrong:** the first car Vault deleted and regenerated its single key when `put` hit InvalidKeyException or UnrecoverableKeyException. The evaluator and three verifiers failed it.
+- **Root cause:** on Android 11 (AOSP android11-release), `KeyStore.getInvalidKeyException` turns any unrecognised begin error into a plain InvalidKeyException, and `getKeyCharacteristics` turns SYSTEM_ERROR (binder death, daemon restart) into UnrecoverableKeyException. `getKey` returns null when the `contains()` binder call fails, and KeyGenerator deletes any existing entry under the alias before it generates. None of these tells a passing TEE hiccup from a dead key. Replacing the key on one of them destroys four good secrets.
+- **Rule:** never replace a key automatically. Generate only when nothing is sealed yet (no `<name>_w` in prefs). Any other failure costs one write and reads as absent. A key that is really dead is fixed by System › Hard reset (clearApplicationUserData), and Diagnostics › Secure store shows "can't read it". Main thread: cached reads only, lock-free; every put runs on a worker.
+- **QA flake (pre-existing):** hq_e2e "right code erases the app" sometimes misses its fixed 16 s window when a Telegram long poll to the fake server times out first. The erase still happens. A rerun passes.
+- **Second slip, same day:** a re-check `secret(c) != secret` dropped every Pixel handshake. Kotlin `==`/`!=` on ByteArray compares identity, not contents, and `secret()` decodes a new array each call. Use `contentEquals` for arrays. link_e2e caught it (6/16); run it before sending a fix to review.
