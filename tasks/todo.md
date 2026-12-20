@@ -27,7 +27,7 @@ Source of truth: the design canvas (3 screens), copied to `docs/design/*.dc.html
 - [ ] Car frames: `_lights` + `car_270` cut with rembg isnet-general-use (960×540 canvas, holes filled, largest blob); `tools/spin` cut step; 7 day frames from PR #1 after it merges
 
 0.8.x Pixel 8a "Aqua One Link" (com.iamuvin.copilot.link): connection (Instant hotspot, else always-on hotspot), foreground service, socket 7014 NDJSON, pairing code, Pixel fix as the speed source, Geocoder place names, battery, secrets typed on the Pixel.
-0.9 airline layer: flight phases (fp in the snapshot), original chime, offline announcement templates, Gemini on the Pixel (paid tier), Ask Captain Aqua.
+0.9 airline layer: flight phases (fp in the snapshot), original chime, offline announcement templates, Gemini on the Pixel (free tier, no billing; prompts carry a place name at most; no Maps grounding), Ask Captain Aqua.
 
 ## Now: speed, live Mini App (0.7.10–0.7.14, 2026-12-02)
 
