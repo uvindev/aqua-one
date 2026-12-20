@@ -1,0 +1,207 @@
+package com.iamuvin.copilot.link
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.ByteArrayInputStream
+import java.io.IOException
+
+/** docs/LINK.md: line framing, JSON lines, the v3 handshake proofs, session key, sealed lines, pairing link, the lockout, the privacy guard, imu events. */
+class LinkTest {
+    private fun lines(s: String) = ByteArrayInputStream(s.toByteArray())
+
+    @Test fun readsLines() {
+        val inp = lines("{\"t\":\"ping\"}\r\n{\"t\":\"ask\",\"q\":\"café\"}\nlast")
+        assertEquals("{\"t\":\"ping\"}", Wire.readLine(inp))
+        assertEquals("{\"t\":\"ask\",\"q\":\"café\"}", Wire.readLine(inp))
+        assertEquals("last", Wire.readLine(inp))
+        assertNull(Wire.readLine(inp))
+    }
+
+    @Test fun fourKbIsTheLimit() {
+        assertEquals(4096, Wire.readLine(lines("a".repeat(4096) + "\n"))!!.length)
+        assertThrows { Wire.readLine(lines("a".repeat(4097) + "\n")) }
+        assertThrows { Wire.readLine(lines("a".repeat(100_000))) } // no newline at all
+    }
+
+    @Test fun buildsJsonLines() {
+        assertEquals("{\"t\":\"bad\"}\n", Wire.line("t" to "bad"))
+        assertEquals("{\"t\":\"bat\",\"pct\":18,\"chg\":false}\n", Wire.line("t" to "bat", "pct" to 18, "chg" to false))
+        assertEquals("{\"t\":\"heard\",\"text\":null}\n", Wire.line("t" to "heard", "text" to null))
+        assertEquals("{\"acc\":3.79,\"lat\":6.9271}\n", Wire.line("acc" to 3.79f, "lat" to 6.9271))
+        assertEquals("{\"v\":null}\n", Wire.line("v" to Double.NaN))
+    }
+
+    @Test fun escapesStrings() {
+        assertEquals("\"a\\\"b\\\\c\\nd\\u0001\"", Wire.quote("a\"b\\c\nd\u0001"))
+        assertEquals("\"Galle Face é\"", Wire.quote("Galle Face é")) // UTF-8 passes through
+    }
+
+    // v3 vectors from Python's hmac, not from this code: secret = 0xa5 ×32, nCar = 0x00 ×16, nPixel = 0x11 ×16.
+    private val secret = ByteArray(32) { 0xa5.toByte() }
+    private val nCar = "00".repeat(16)
+    private val nPixel = "11".repeat(16)
+    private fun hex(b: ByteArray) = b.joinToString("") { "%02x".format(it) }
+
+    @Test fun handshakeProofs() {
+        assertEquals("6af054763ffb47d079392191bfe4587cd4697ef1e83ae4cab3de8de075cb9d72", Wire.mac(secret, "pixel", nCar, nPixel))
+        assertEquals("a88df52bf0a48410ae66fb2ee1a40af176c549076dd4841305a8a32cfc810eaa", Wire.mac(secret, "player", nCar, nPixel))
+        assertFalse(Wire.same(Wire.mac(ByteArray(32), "player", nCar, nPixel), Wire.mac(secret, "player", nCar, nPixel)))
+        assertTrue(Wire.same("ab", "ab"))
+        assertFalse(Wire.same("ab", "a"))
+    }
+
+    @Test fun sessionKey() {
+        assertEquals("0de620b96fc2330224486297726bd57370f750c59babe5383b1402191dc25af7", hex(Wire.sessionKey(secret, nCar, nPixel)))
+    }
+
+    private val k = Wire.sessionKey(secret, nCar, nPixel)
+
+    @Test fun sealOpens() {
+        val line = Wire.seal(k, Wire.TO_CAR, 1, "{\"t\":\"ping\"}")
+        assertFalse(line.contains('\n'))
+        assertEquals(12 + 12 + 16, java.util.Base64.getDecoder().decode(line).size) // iv, 12 bytes of JSON, tag
+        assertEquals("{\"t\":\"ping\"}", Wire.open(k, Wire.TO_CAR, 1, line))
+        assertEquals("{\"q\":\"café\"}", Wire.open(k, Wire.FROM_CAR, 7, Wire.seal(k, Wire.FROM_CAR, 7, "{\"q\":\"café\"}")))
+        // Pinned from a standalone javax.crypto run (AAD built by hand): iv 0x00 ×12, Pixel → car, counter 1.
+        assertEquals("AAAAAAAAAAAAAAAA+dN1fYtlcQyeMYeVPCrHWQAHO1aXoYVGEqLzzw==",
+            Wire.seal(k, Wire.TO_CAR, 1, "{\"t\":\"ping\"}", ByteArray(12)))
+    }
+
+    @Test fun tamperedLineFails() {
+        val b = java.util.Base64.getDecoder().decode(Wire.seal(k, Wire.TO_CAR, 1, "{\"t\":\"ping\"}"))
+        for (i in b.indices) { // one flipped bit anywhere: iv, ciphertext or tag
+            val t = b.copyOf().also { it[i] = (it[i].toInt() xor 1).toByte() }
+            assertNull(Wire.open(k, Wire.TO_CAR, 1, java.util.Base64.getEncoder().encodeToString(t)))
+        }
+        assertNull(Wire.open(k, Wire.TO_CAR, 1, "not base64!"))
+        assertNull(Wire.open(k, Wire.TO_CAR, 1, "AAAA"))  // too short for iv and tag
+        assertNull(Wire.open(ByteArray(32), Wire.TO_CAR, 1, Wire.seal(k, Wire.TO_CAR, 1, "{}"))) // wrong key
+    }
+
+    @Test fun wrongCounterFails() {
+        val line = Wire.seal(k, Wire.TO_CAR, 2, "{}")
+        assertNull(Wire.open(k, Wire.TO_CAR, 1, line)) // dropped one before it
+        assertNull(Wire.open(k, Wire.TO_CAR, 3, line)) // replayed
+        assertEquals("{}", Wire.open(k, Wire.TO_CAR, 2, line))
+    }
+
+    @Test fun wrongDirectionFails() {
+        assertNull(Wire.open(k, Wire.FROM_CAR, 1, Wire.seal(k, Wire.TO_CAR, 1, "{}"))) // a Pixel line echoed back
+    }
+
+    @Test fun pairLink() {
+        val k43 = "paWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaU" // 0xa5 ×32, base64url without padding
+        assertTrue(secret.contentEquals(Wire.pairSecret("aquaone-link://pair?k=$k43")))
+        assertTrue(secret.contentEquals(Wire.pairSecret("aquaone-link://pair?v=1&k=$k43")))
+        val url = "-_" + "A".repeat(41) // the URL-safe alphabet
+        assertEquals(32, Wire.pairSecret("aquaone-link://pair?k=$url")!!.size)
+        assertNull(Wire.pairSecret("aquaone-link://pair?k=$k43="))           // padding
+        assertNull(Wire.pairSecret("aquaone-link://pair?k=${k43.dropLast(1)}")) // 31 bytes and a bit
+        assertNull(Wire.pairSecret("aquaone-link://pair?k=${k43}AAAA"))      // 35 bytes
+        assertNull(Wire.pairSecret("aquaone-link://pair?k=+/" + "A".repeat(41))) // standard alphabet
+        assertNull(Wire.pairSecret("aquaone-link://pair?k=$k43&k=$k43"))
+        assertNull(Wire.pairSecret("aquaone-link://pair"))
+        assertNull(Wire.pairSecret("aquaone-link://other?k=$k43"))
+        assertNull(Wire.pairSecret("https://pair?k=$k43"))
+        assertNull(Wire.pairSecret("aquaone://pair?k=$k43"))
+        assertNull(Wire.pairSecret("not a uri"))
+    }
+
+    @Test fun fingerprint() {
+        assertEquals("FC8B64", Wire.fingerprint(secret)) // Python: sha256(b"\xa5" * 32).hexdigest()[:6].upper()
+        assertFalse(Wire.fingerprint(ByteArray(32)) == Wire.fingerprint(secret))
+    }
+
+    @Test fun nestingCap() {
+        assertTrue(Wire.shallow("[".repeat(32)))
+        assertFalse(Wire.shallow("[".repeat(33)))
+        assertFalse(Wire.shallow("{\"a\":".repeat(20) + "[".repeat(13)))
+        assertFalse(Wire.shallow("[".repeat(4000))) // the 4 KB line that would overflow org.json
+        assertTrue(Wire.shallow("{\"t\":\"ask\",\"id\":1,\"q\":\"How long to Galle?\",\"ctx\":\"ETA 25 min\"}"))
+    }
+
+    @Test fun nonces() {
+        val n = Wire.nonce()
+        assertTrue(Wire.nonceOk(n))
+        assertFalse(n == Wire.nonce())
+        assertFalse(Wire.nonceOk("00112233445566778899AABBCCDDEEFF")) // lowercase only
+        assertFalse(Wire.nonceOk(n.take(31)))
+        assertFalse(Wire.nonceOk(""))
+    }
+
+    @Test fun lockout() {
+        val l = Lockout()
+        repeat(2) { l.bad(0) }
+        assertFalse(l.locked(1))
+        l.bad(1000)                          // the third
+        assertTrue(l.locked(1001))
+        assertTrue(l.locked(1000 + 59_999))
+        assertFalse(l.locked(1000 + 60_000)) // 60 s later
+        l.bad(70_000)                        // the count started again
+        assertFalse(l.locked(70_001))
+    }
+
+    @Test fun goodHandshakeResetsTheCount() {
+        val l = Lockout()
+        repeat(2) { l.bad(0) }
+        l.good()
+        repeat(2) { l.bad(0) }
+        assertFalse(l.locked(1))
+    }
+
+    @Test fun privacyGuard() {
+        assertTrue(Gemini.leaks("where am I 6.927079, 79.861244"))
+        assertTrue(Gemini.leaks("6.9271 79.8612"))
+        assertTrue(Gemini.leaks("call 0771234567"))
+        assertTrue(Gemini.leaks("call 077 123 4567"))
+        assertTrue(Gemini.leaks("+94 77-123-4567"))
+        assertTrue(Gemini.leaks("pair with A4:C3:F0:85:AC:2D"))
+        assertFalse(Gemini.leaks("How long to Galle?"))
+        assertFalse(Gemini.leaks("ETA 25 min, speed 40-60 km/h, light rain, 1500 m up"))
+        assertFalse(Gemini.leaks("It's 28.5 degrees"))
+    }
+
+    @Test fun geminiErrors() {
+        assertEquals("429", Gemini.err(429))
+        assertEquals("error", Gemini.err(400))
+        assertEquals("error", Gemini.err(503))
+    }
+
+    // Phone upright in the vent, screen to the driver: gravity reads +y, the screen's z points backwards.
+    private val upright = floatArrayOf(0f, 9.81f, 0f)
+    private fun kinds(lin: FloatArray, grav: FloatArray = upright) = Imu.classify(lin, grav).toMap()
+
+    @Test fun imuBrake() {
+        assertEquals(mapOf("brake" to 0.41), kinds(floatArrayOf(0f, 0f, 4f)))  // thrown backwards, towards the screen
+        assertEquals(emptyMap<String, Double>(), kinds(floatArrayOf(0f, 0f, -4f))) // accelerating is not braking
+        assertEquals(emptyMap<String, Double>(), kinds(floatArrayOf(0f, 0f, 3f)))  // 0.31 g: under the threshold
+    }
+
+    @Test fun imuBumpAndCorner() {
+        assertEquals(mapOf("bump" to 0.61), kinds(floatArrayOf(0f, -6f, 0f)))
+        assertEquals(mapOf("corner" to 0.46), kinds(floatArrayOf(4.5f, 0f, 0f)))
+        assertEquals(mapOf("corner" to 0.46), kinds(floatArrayOf(-4.5f, 0f, 0f)))
+    }
+
+    @Test fun imuTiltedPhone() {
+        // Landscape and tilted back 30°: gravity on x and z. A brake is still along the flattened screen normal.
+        val g = floatArrayOf(9.81f * 0.866f, 0f, 9.81f * 0.5f)
+        val back = floatArrayOf(-0.5f * 4f, 0f, 0.866f * 4f) // 4 m/s² backwards, horizontal
+        assertEquals(mapOf("brake" to 0.41), kinds(back, g))
+    }
+
+    @Test fun imuFlatPhoneOnlyBumps() {
+        val flat = floatArrayOf(0f, 0f, 9.81f)
+        assertEquals(emptyMap<String, Double>(), kinds(floatArrayOf(5f, 5f, 0f), flat))
+        assertEquals(mapOf("bump" to 0.61), kinds(floatArrayOf(0f, 0f, 6f), flat))
+        assertEquals(emptyMap<String, Double>(), kinds(floatArrayOf(0f, 0f, 6f), floatArrayOf(0f, 0f, 0f))) // no gravity yet
+    }
+
+    private fun assertThrows(f: () -> Unit) {
+        try { f() } catch (e: IOException) { return }
+        throw AssertionError("expected an IOException")
+    }
+}
