@@ -17,9 +17,11 @@ model=$(sh_ getprop ro.product.model)
 [ "$model" = "Pixel 8a" ] || { echo "USB device is '$model', not a Pixel 8a"; exit 1; }
 
 echo "== 2. install"
-apk="$R/app/build/release/aqua-one-link.apk"
-[ -f "$apk" ] || apk="$R/link/app/build/outputs/apk/release/app-release.apk"
+apk="$R/link/app/build/outputs/apk/release/app-release.apk"
+rel="$R/app/build/release/aqua-one-link.apk"
+[ "$rel" -nt "$apk" ] && apk=$rel # the newer one: a fresh assembleRelease beats the last release's copy
 [ -f "$apk" ] || { echo "no release Link APK: run tools/release.sh or assembleRelease in link/"; exit 1; }
+echo "  $apk"
 if ! res=$("$A" -d install -r "$apk" 2>&1); then
   if grep -qE 'UPDATE_INCOMPATIBLE|signatures do not match' <<<"$res"; then
     echo "A build signed with another key (a debug build) is installed. Uninstalling it wipes the pairing and the keys,"
