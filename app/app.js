@@ -75,7 +75,7 @@ function devGet(k, cb) {
 function devSet(k, v) { local(k, v); run('9.0', t => t.DeviceStorage.setItem(k, v)); }
 // Persist only #s= snapshots (the bot's own buttons), never start_param, and only inside Telegram (initData present).
 const trusted = () => { try { return fromHash && !!tg.initData; } catch { return false; } };
-const KEEP = 'v t c n p s k h la lo w tk td g d nav pt tr fu rm rk pl sl rd lm'.split(' ');
+const KEEP = 'v t c n p s k h la lo w tk td g d nav pt tr fu rm rk pl sl rd lm fp'.split(' ');
 function saveSnap(o) {
   if (!trusted() || typeof o.t !== 'number') return;
   const c = {};
@@ -101,9 +101,9 @@ const clean = s => String(s).replace(/[\u0000-\u001F\u007F-\u009F]/g, '').trim()
 
 // ---------- Telegram shell ----------
 run('', t => { t.ready(); t.expand(); });
-run('6.1', t => t.setBackgroundColor('#0B0C0E'));
-run('6.9', t => t.setHeaderColor('#121417')); // before 6.9 only theme keywords are accepted, so skip
-run('7.10', t => t.setBottomBarColor('#08090B'));
+run('6.1', t => t.setBackgroundColor('#0B1530'));
+run('6.9', t => t.setHeaderColor('#0B1530')); // before 6.9 only theme keywords are accepted, so skip
+run('7.10', t => t.setBottomBarColor('#0A1430'));
 // Fullscreen on phones only: on desktop it would take over the whole screen.
 if (tg && /^(android|ios)/.test(String(tg.platform))) run('8.0', t => { if (!t.isFullscreen) t.requestFullscreen(); });
 function insets() {
@@ -278,7 +278,7 @@ function li(text, dot) {
   return el;
 }
 
-// "Live" under 2 min old, else when the car went quiet (CarPlay holds its Wi-Fi). With the live channel: "Live · 3 s ago"
+// "Live" under 2 min old (6 min for a parked car's card), else when the car went quiet (CarPlay holds its Wi-Fi). With the live channel: "Live · 3 s ago"
 // from this phone's clock at each message (no car clock skew), "Car offline since" 2 min after the last one. Every second.
 const LIVE_S = 120;
 let shown = null, liveAt = 0;
@@ -287,7 +287,9 @@ function freshness() {
   const el = $('stale'), tt = when(shown.s.t);
   if (tt === null && !liveAt) { el.hidden = true; return; }
   const age = liveAt ? (Date.now() - liveAt) / 1000 : nowS() - tt;
-  const live = (liveAt || !shown.ro) && age < LIVE_S;
+  // Without the live channel a parked car's card refreshes every 5 min, so it counts as live for 6 min, not 2.
+  const fresh = !liveAt && shown.s.s === 'parked' ? 360 : LIVE_S;
+  const live = (liveAt || !shown.ro) && age < fresh;
   const at = new Date(liveAt || tt * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
   const since = age < 60 ? `${Math.max(0, Math.round(age))} s` : `${Math.round(age / 60)} min`;
   const said = live ? 'Live' : `Car offline since ${at} · last known state${shown.ro ? ', read-only' : ''}`;
@@ -309,6 +311,13 @@ function render(s, ro) {
   if (call) put($('call'), call);
   if (name) put($('model'), `Toyota Aqua · ${name}`);
   if (plate) { put($('plate'), plate); $('plate').hidden = false; }
+  // IAMUVIN Airlines: flight UV + the plate's digits; phase from the car (fp, 0.8+), else from driving or parked.
+  const fno = (/\d{3,4}/.exec(plate) || [''])[0];
+  put($('flight'), fno ? `IAMUVIN Airlines · UV ${fno}` : 'IAMUVIN Airlines');
+  put($('pass-no'), fno ? `UV ${fno}` : '');
+  const PH = { board: 'Boarding', taxi: 'Taxiing', flight: 'In flight', arrive: 'Arrived' };
+  const ph = PH[s.fp] || (s.s === 'driving' ? 'In flight' : s.s === 'parked' ? 'On the ground' : '');
+  $('phase').textContent = ph; $('phase').hidden = !ph;
 
   // t must be a real time no more than 2 min ahead of this phone (car clock skew); otherwise no as-of line.
   const tt = when(s.t);
@@ -339,7 +348,7 @@ function render(s, ro) {
   freshness();
   $('live').hidden = !items.length;
 
-  // 3 Instruments: 270° arc from SpeedGauge.kt (start 135°, max 140, ticks every 20, champagne fill)
+  // 3 Instruments: 270° arc from SpeedGauge.kt (start 135°, max 140, ticks every 20, gradient fill)
   const speed = k !== null ? k : parked ? 0 : null;
   const tk = upTo(s.tk, 9999), td = upTo(s.td, 86400); // today: at most 24 h
   if (speed !== null || tk !== null || td !== null) {
@@ -412,18 +421,20 @@ function gauge(kmh, over) {
   let ticks = '';
   for (let v = 0; v <= max; v += 20) { const a = 135 + 270 * v / max; ticks += `M${P(cx, cy, r - 12, a)} L${P(cx, cy, r - 20, a)} `; }
   const f = Math.min(kmh, max) / max;
-  return `<path d="${arc}" fill="none" stroke="#2A2D33" stroke-width="6" stroke-linecap="round"/>`
-    + (kmh > 0.5 ? `<path d="${arc}" pathLength="1" stroke-dasharray="${f.toFixed(4)} 2" fill="none" stroke="${over ? '#FF453A' : '#30D158'}" stroke-width="6" stroke-linecap="round"/>` : '')
-    + `<path d="${ticks}" stroke="#6B6F77" stroke-width="1.5"/>`;
+  // The car screen's gauge: green to cyan to violet; red above the alert limit.
+  return `<defs><linearGradient id="ga" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#2FE6A0"/><stop offset=".5" stop-color="#45C8F5"/><stop offset="1" stop-color="#9180FF"/></linearGradient></defs>`
+    + `<path d="${arc}" fill="none" stroke="url(#ga)" stroke-opacity=".22" stroke-width="9" stroke-linecap="round"/>`
+    + (kmh > 0.5 ? `<path d="${arc}" pathLength="1" stroke-dasharray="${f.toFixed(4)} 2" fill="none" stroke="${over ? '#F0506E' : 'url(#ga)'}" stroke-width="9" stroke-linecap="round"/>` : '')
+    + `<path d="${ticks}" stroke="rgba(255,255,255,.55)" stroke-width="1.5"/>`;
 }
 
 function rose(h) {
   let ticks = '';
   for (let a = 0; a < 360; a += 15) ticks += `M${P(60, 60, 52, a)} L${P(60, 60, a % 90 ? 48 : 44, a)} `;
   const letters = [['N', 60, 26], ['E', 95, 64], ['S', 60, 101], ['W', 25, 64]]
-    .map(([l, x, y]) => `<text x="${x}" y="${y}" text-anchor="middle" fill="${l === 'N' ? '#FF453A' : '#A3A6AD'}" font-size="11" font-weight="500" font-family="Schibsted Grotesk, sans-serif">${l}</text>`).join('');
-  const needle = h === null ? '' : `<g transform="rotate(${h} 60 60)"><path d="M60 14 L65 60 L55 60 Z" fill="#FF453A"/><path d="M60 106 L65 60 L55 60 Z" fill="#2A2D33"/><circle cx="60" cy="60" r="3.5" fill="#0B0C0E" stroke="#F3F1EC" stroke-width="1.5"/></g>`;
-  return `<circle cx="60" cy="60" r="57" fill="#0B0C0E" stroke="#2A2D33"/><path d="${ticks}" stroke="#6B6F77" stroke-width="1.2"/>${letters}${needle}`;
+    .map(([l, x, y]) => `<text x="${x}" y="${y}" text-anchor="middle" fill="${l === 'N' ? '#F0506E' : '#C9D5EE'}" font-size="11" font-weight="600" font-family="Exo 2, sans-serif">${l}</text>`).join('');
+  const needle = h === null ? '' : `<g transform="rotate(${h} 60 60)"><path d="M60 14 L65 60 L55 60 Z" fill="#F0506E"/><path d="M60 106 L65 60 L55 60 Z" fill="#3A4F80"/><circle cx="60" cy="60" r="3.5" fill="#0B1530" stroke="#FFFFFF" stroke-width="1.5"/></g>`;
+  return `<circle cx="60" cy="60" r="57" fill="#0D1B42" stroke="rgba(255,255,255,.18)"/><path d="${ticks}" stroke="#5F739C" stroke-width="1.2"/>${letters}${needle}`;
 }
 
 // ---------- 6 Actions ----------
@@ -455,7 +466,7 @@ function actions() {
   const list = $('list'), form = $('form'), input = $('q');
   let mode = '';
   const mainButton = () => run('', t => t.MainButton.setParams({
-    text: 'Send to car', color: '#0A84FF', text_color: '#0B0C0E', is_active: true, is_visible: !!clean(input.value),
+    text: 'Send to car', color: '#3D5CF5', text_color: '#FFFFFF', is_active: true, is_visible: !!clean(input.value),
   }));
   const submit = () => { const q = clean(input.value); if (mode && q) send(mode, q); };
   window.closeForm = () => { if (mode) close(); };
@@ -592,8 +603,8 @@ function fdraw() {
 function ring() {
   let s = '';
   for (let a = 0; a < 360; a += 6) s += `M${P(120, 120, 116, a - 90)} L${P(120, 120, a % 30 ? 110 : 104, a - 90)} `;
-  return `<circle cx="120" cy="120" r="88" fill="none" stroke="#2A2D33"/><path d="${s}" stroke="#6B6F77" stroke-width="1.2"/>`
-    + `<text x="120" y="38" text-anchor="middle" fill="#FF453A" font-size="13" font-weight="500" font-family="Schibsted Grotesk, sans-serif">N</text>`;
+  return `<circle cx="120" cy="120" r="88" fill="none" stroke="rgba(255,255,255,.16)"/><path d="${s}" stroke="#7F93BC" stroke-width="1.2"/>`
+    + `<text x="120" y="38" text-anchor="middle" fill="#F0506E" font-size="13" font-weight="600" font-family="Exo 2, sans-serif">N</text>`;
 }
 $('f-ring').innerHTML = ring();
 $('to-find').addEventListener('click', () => show('find'));
@@ -656,9 +667,9 @@ function hist(list) {
   $('trips-empty').hidden = true; $('hist').hidden = false;
   const sc = list.map(score), n = sc.length, x = i => n < 2 ? 150 : 6 + i * 288 / (n - 1), y = v => 58 - v * 0.52;
   const pts = sc.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(' ');
-  $('spark').innerHTML = `<path d="M6 6H294M6 32H294M6 58H294" stroke="#2A2D33" stroke-width="1" vector-effect="non-scaling-stroke"/>`
-    + `<polyline points="${pts}" fill="none" stroke="#5E5CE6" stroke-width="2.5" vector-effect="non-scaling-stroke" stroke-linejoin="round"/>`
-    + `<circle cx="${x(n - 1).toFixed(1)}" cy="${y(sc[n - 1]).toFixed(1)}" r="4" fill="#BF5AF2"/>`;
+  $('spark').innerHTML = `<path d="M6 6H294M6 32H294M6 58H294" stroke="rgba(255,255,255,.12)" stroke-width="1" vector-effect="non-scaling-stroke"/>`
+    + `<polyline points="${pts}" fill="none" stroke="#45C8F5" stroke-width="2.5" vector-effect="non-scaling-stroke" stroke-linejoin="round"/>`
+    + `<circle cx="${x(n - 1).toFixed(1)}" cy="${y(sc[n - 1]).toFixed(1)}" r="4" fill="#2FE6A0"/>`;
   $('h-list').replaceChildren(...list.slice(-5).reverse().map(r => {
     const el = document.createElement('li'), a = document.createElement('span'), b = document.createElement('b');
     a.append(...nums(`${day(r[7])} · ${(r[0] / 10).toFixed(1)} km · ${hm(r[1])}`)); b.append(...nums(score(r)));

@@ -1,7 +1,6 @@
-Instrument Serif: Copyright 2022 The Instrument Serif Project Authors (https://github.com/Instrument/instrument-serif)
-Schibsted Grotesk: Copyright 2023 The Schibsted-Grotesk Project Authors (https://github.com/schibsted/schibsted-grotesk)
+Exo 2: Copyright 2013 The Exo 2 Project Authors (https://github.com/googlefonts/Exo-2.0)
 
-Both fonts are bundled here as woff2 from @fontsource/instrument-serif 5.3.0 and @fontsource/schibsted-grotesk 5.3.0.
+Bundled here as woff2 (Latin, weights 400 to 700) from @fontsource/exo-2 5.3.1.
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:
