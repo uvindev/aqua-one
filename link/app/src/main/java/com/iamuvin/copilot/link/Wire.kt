@@ -37,7 +37,8 @@ object Wire {
 
     private fun value(v: Any?): String = when (v) {
         null -> "null"
-        is String -> quote(v)
+        // Both sides refuse a line with more than 32 [ or {, strings included: free text (a Gemini answer) maps them to ( ).
+        is String -> quote(v.replace('[', '(').replace('{', '(').replace(']', ')').replace('}', ')'))
         is Boolean -> v.toString()
         is Double -> if (v.isFinite()) v.toString() else "null"
         is Float -> if (v.isFinite()) v.toString() else "null"

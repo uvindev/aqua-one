@@ -1,26 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- Rule 8: nothing personal here. The name, initials and plate come only from the car's snap at runtime. -->
     <string name="app_name">Aqua One Link</string>
-    <string name="pair_ask">Pair with this car?
-
-Car code %1$s — check it matches the car code on the car\'s pairing screen.
-
-If a car is already paired, this replaces it.</string>
+    <string name="pair_check">The car shows the same code under its QR. If it doesn\'t match, cancel. If a car is already paired, this replaces it.</string>
+    <string name="pair_warn">Pair only inside your car. Anyone who photographs the QR can pair, so pair again if it\'s ever exposed.</string>
     <string name="pair">Pair</string>
     <string name="cancel">Cancel</string>
     <string name="paired">Paired with the car</string>
     <string name="pair_failed">Couldn\'t store the pairing. Try again.</string>
     <string name="bad_link">Not a pairing link</string>
-    <string name="grant_location">Allow location</string>
-    <string name="grant_background">Allow location all the time</string>
-    <string name="grant_mic">Allow microphone</string>
-    <string name="grant_calendar">Allow calendar</string>
-    <string name="grant_notifications">Allow notifications</string>
-    <string name="grant_local">Allow local network</string>
-    <string name="battery">Battery: unrestricted</string>
-    <string name="yes">yes</string>
-    <string name="no">no</string>
-    <string name="set">set</string>
-    <string name="not_set">not set</string>
-    <string name="status">Service running: %1$s\nPlayer connected: %2$s\nLocation: %3$s, all the time: %4$s\nMicrophone: %5$s\nNotifications: %6$s\nLocal network: %7$s\nBattery unrestricted: %8$s\nPaired: %9$s\nGemini key: %10$s\nBot token: %11$s</string>
 </resources>

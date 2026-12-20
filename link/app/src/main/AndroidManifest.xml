@@ -19,6 +19,8 @@
     <!-- next: the next event with a location within 3 h; only its start and a geocoded place leave the Pixel. -->
     <uses-permission android:name="android.permission.READ_CALENDAR" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- In flight, the notification is a Live Update (status bar chip). Install-time; the user can still turn it off. -->
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
     <!-- Doze would cut the hotspot socket; this app is a sideloaded hub, not on Play. -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <!-- Held only while a player is connected, so 1 Hz fixes and the accelerometer keep running with the screen off. -->
@@ -33,7 +35,7 @@
     <application
         android:label="@string/app_name"
         android:icon="@mipmap/ic_launcher"
-        android:theme="@android:style/Theme.Material.NoActionBar"
+        android:theme="@android:style/Theme.Material.Light.NoActionBar"
         android:allowBackup="false"
         android:dataExtractionRules="@xml/no_backup"
         android:supportsRtl="false">
@@ -59,7 +61,7 @@
             </intent-filter>
         </activity>
 
-        <!-- Takes the gemini_key and bot_token extras. Exported only to holders of DUMP (adb shell, the system),
+        <!-- Takes the gemini_key, maps_key and bot_token extras. Exported only to holders of DUMP (adb shell, the system),
              so no other app on the Pixel can plant a key. The launcher opens MainActivity, which ignores extras. -->
         <activity
             android:name=".SetupActivity"
@@ -67,6 +69,7 @@
             android:permission="android.permission.DUMP"
             android:excludeFromRecents="true"
             android:noHistory="true"
+            android:taskAffinity=""
             android:theme="@android:style/Theme.NoDisplay" />
 
         <service

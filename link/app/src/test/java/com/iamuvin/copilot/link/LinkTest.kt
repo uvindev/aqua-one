@@ -34,6 +34,13 @@ class LinkTest {
         assertEquals("{\"v\":null}\n", Wire.line("v" to Double.NaN))
     }
 
+    @Test fun freeTextKeepsUnderTheBracketGuard() {
+        val l = Wire.line("t" to "answer", "id" to 1, "text" to "[a](b) {c}".repeat(80).take(800))
+        assertTrue(Wire.shallow(l))
+        assertEquals(1, l.count { it == '{' || it == '[' })
+        assertEquals("{\"t\":\"answer\",\"text\":\"(a)(b) (c)\"}\n", Wire.line("t" to "answer", "text" to "[a](b) {c}"))
+    }
+
     @Test fun escapesStrings() {
         assertEquals("\"a\\\"b\\\\c\\nd\\u0001\"", Wire.quote("a\"b\\c\nd\u0001"))
         assertEquals("\"Galle Face é\"", Wire.quote("Galle Face é")) // UTF-8 passes through
@@ -198,6 +205,64 @@ class LinkTest {
         assertEquals(emptyMap<String, Double>(), kinds(floatArrayOf(5f, 5f, 0f), flat))
         assertEquals(mapOf("bump" to 0.61), kinds(floatArrayOf(0f, 0f, 6f), flat))
         assertEquals(emptyMap<String, Double>(), kinds(floatArrayOf(0f, 0f, 6f), floatArrayOf(0f, 0f, 0f))) // no gravity yet
+    }
+
+    // LINK.md › Car sync: the speed alert steps through 50, 70, 120, 150 from snap.sl, which may be a road limit off the steps.
+    @Test fun limitSteps() {
+        assertEquals(70, Rules.step(50, true)); assertNull(Rules.step(50, false))
+        assertEquals(120, Rules.step(70, true)); assertEquals(50, Rules.step(70, false))
+        assertEquals(150, Rules.step(120, true)); assertEquals(70, Rules.step(120, false))
+        assertNull(Rules.step(150, true)); assertEquals(120, Rules.step(150, false))
+        assertEquals(70, Rules.step(60, true)); assertEquals(50, Rules.step(60, false))   // a 60 road limit
+        assertEquals(120, Rules.step(100, true)); assertEquals(70, Rules.step(100, false))
+        assertEquals(50, Rules.step(40, true)); assertNull(Rules.step(40, false))
+        assertNull(Rules.step(160, true)); assertEquals(150, Rules.step(160, false))
+    }
+
+    // LINK.md › Map tab: at most 50 Maps Static images a day; a new day starts again; 403/429 sets the count to 50.
+    @Test fun mapsQuota() {
+        assertEquals(1, Rules.mapsTake(null, 0, "2026-12-20"))
+        assertEquals(50, Rules.mapsTake("2026-12-20", 49, "2026-12-20"))
+        assertNull(Rules.mapsTake("2026-12-20", 50, "2026-12-20"))
+        assertNull(Rules.mapsTake("2026-12-20", Rules.MAPS_A_DAY, "2026-12-20")) // refused today
+        assertEquals(1, Rules.mapsTake("2026-12-19", 50, "2026-12-20"))        // tomorrow it's back
+        var day: String? = null; var n = 0; var got = 0
+        while (true) { n = Rules.mapsTake(day, n, "d") ?: break; day = "d"; got++ }
+        assertEquals(50, got)
+    }
+
+    // LINK.md › Car on and off: off only after 60 s without a socket; a reconnect within 10 min is the same flight.
+    @Test fun carOnAndOff() {
+        val f = Flight()
+        assertTrue(f.off(0))                       // never linked
+        assertTrue(f.linked(1_000))                // the first flight
+        assertFalse(f.off(500_000))                // linked: never off
+        f.gone(10_000)
+        assertFalse(f.off(69_999))                 // a blip is not off
+        assertTrue(f.off(70_000))                  // 60 s gone
+        f.gone(65_000)                             // a second report (bye, then the socket) keeps the first time
+        assertTrue(f.off(70_000))
+        assertFalse(f.linked(10_000 + 600_000))    // back within 10 min: the same flight
+        assertEquals(1_000, f.since)
+        f.gone(700_000)
+        assertTrue(f.linked(700_000 + 600_001))    // over 10 min: a new flight
+        assertEquals(1_300_001, f.since)
+        val g = Flight()
+        g.gone(5)                                  // gone before any link means nothing
+        assertTrue(g.off(5)); assertEquals(0L, g.goneAt)
+    }
+
+    // Live Update: in flight while driving or stopped mid-trip (no pt), never unlinked; traffic words in the car's bands.
+    @Test fun liveUpdateRules() {
+        assertTrue(Rules.inFlight(true, "driving", false))
+        assertTrue(Rules.inFlight(true, "driving", true))
+        assertTrue(Rules.inFlight(true, "parked", false))  // a red light mid-trip: the chip stays
+        assertFalse(Rules.inFlight(true, "parked", true))  // parked, no trip: ambient, so no chip
+        assertFalse(Rules.inFlight(false, "driving", false)) // no link (or no snap yet)
+        assertNull(Rules.traffic(-1))
+        assertEquals("light traffic", Rules.traffic(0)); assertEquals("light traffic", Rules.traffic(4))
+        assertEquals("moderate traffic", Rules.traffic(5)); assertEquals("moderate traffic", Rules.traffic(9))
+        assertEquals("heavy traffic", Rules.traffic(10))
     }
 
     private fun assertThrows(f: () -> Unit) {

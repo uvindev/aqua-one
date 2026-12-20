@@ -15,7 +15,7 @@ import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
 
 /**
- * The Pixel's secrets (pairing secret, Gemini key, bot token) in private prefs, each wrapped with an Android Keystore
+ * The Pixel's secrets (pairing secret, Gemini key, maps key, bot token) in private prefs, each wrapped with an Android Keystore
  * AES-256-GCM key: StrongBox when the Pixel has it, else the TEE. Prefs hold only "w_<name>" = base64(iv ‖ blob).
  * Never logs a value. Keystore can't run on the JVM, so this file has no unit tests; Wire holds the pure parts.
  */

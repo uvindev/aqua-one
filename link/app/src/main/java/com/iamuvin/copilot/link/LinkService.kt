@@ -20,12 +20,15 @@ import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.location.Address
 import android.location.Geocoder
+import android.location.GnssStatus
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
 import android.location.LocationRequest
+import android.graphics.drawable.Icon
 import android.net.ConnectivityManager
 import android.os.BatteryManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
@@ -38,6 +41,7 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.util.Log
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.io.InputStream
@@ -48,6 +52,7 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketException
 import java.net.SocketTimeoutException
+import java.util.concurrent.Semaphore
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -91,6 +96,7 @@ class LinkService : Service(), LocationListener, SensorEventListener {
     private lateinit var ioThread: HandlerThread
     private lateinit var io: Handler // sensor, location and battery callbacks, and every queued write
     private var serving = false // main thread
+    private var fgType = 0 // main thread: the foreground service types the last startForeground got
     @Volatile private var server: ServerSocket? = null
     private val lockout = Lockout()
     private val handshaking = AtomicBoolean(false) // at most one unauthenticated socket
@@ -98,7 +104,7 @@ class LinkService : Service(), LocationListener, SensorEventListener {
     // Re-pairing (PairActivity) drops the player and voids handshakes in flight (pairing). Held here: prefs keep only a
     // weak reference to a listener. Locked with the install in session, so a stale handshake can't slip in between.
     private val repaired = SharedPreferences.OnSharedPreferenceChangeListener { _, k ->
-        if (k == "w_$K_PAIR") synchronized(this) { pairing++; player?.close() }
+        if (k == "w_$K_PAIR") { synchronized(this) { pairing++; player?.close(); snap = null; places = null; acted = null }; io.post(::live) } // a new car
     }
     @Volatile private var pairing = 0 // written under synchronized(this)
     @Volatile private var player: Player? = null
@@ -124,31 +130,32 @@ class LinkService : Service(), LocationListener, SensorEventListener {
         io = Handler(ioThread.looper)
         prefs(this).registerOnSharedPreferenceChangeListener(repaired)
         Thread({ Vault.migrate(this) }, "link-vault").start() // Keystore can be slow: off the main thread
+        sink = { send(it) }
+        registerReceiver(hint, IntentFilter(TETHER_STATE_CHANGED).apply { addAction(Intent.ACTION_SCREEN_ON) }, RECEIVER_EXPORTED)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_DISMISSED && running) { liveDismissed = true; return START_STICKY }
+        look.release() // opening the app always looks for the hotspot again: the fallback if a broadcast never comes
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CHANNEL, "Link", NotificationManager.IMPORTANCE_LOW))
-        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-        val n = Notification.Builder(this, CHANNEL)
-            .setSmallIcon(R.drawable.ic_stat)
-            .setContentTitle("Aqua One Link")
-            .setContentText("Ready for the car on port $PORT.")
-            .setContentIntent(open)
-            .setOngoing(true)
-            .build()
+        if (!running && Build.VERSION.SDK_INT >= 36) Log.i(TAG, "live updates allowed: ${nm.canPostPromotedNotifications()}")
         // Microphone only from the app in the foreground (MainActivity); boot and sticky restarts get location only.
         val loc = ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
         val mic = intent?.getBooleanExtra(EXTRA_MIC, false) == true &&
             checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         val types = if (mic) intArrayOf(loc or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE, loc) else intArrayOf(loc)
+        // Already foreground with these types (every app open): no startForeground, which would repost the notification.
+        if (running && (fgType and types[0]) == types[0]) return START_STICKY
+        val sh = shown // read on main while io may be writing it: the check below reposts if io moved on meanwhile
         val started = types.any { t ->
-            try { startForeground(ID, n, t); true } catch (e: Exception) {
+            try { startForeground(ID, notice(sh), t); fgType = t; true } catch (e: Exception) {
                 Log.w(TAG, "link foreground refused: ${e.javaClass.simpleName}") // location not granted yet
                 false
             }
         }
         if (!started) { stopSelf(); return START_NOT_STICKY }
+        io.post { if (shown != sh) nm.notify(ID, notice(shown)) }
         if (!serving) { serving = true; Thread(::serve, "link-accept").start() }
         running = true
         return START_STICKY
@@ -156,8 +163,12 @@ class LinkService : Service(), LocationListener, SensorEventListener {
 
     override fun onDestroy() {
         running = false
+        hotspot = false
+        sink = null
         synchronized(this) { stopped = true } // with the hand-back in session(): no player installed after this
         prefs(this).unregisterOnSharedPreferenceChangeListener(repaired)
+        unregisterReceiver(hint)
+        look.release() // serve() may be blocked in acquire: let it see stopped and exit
         try { server?.close() } catch (e: IOException) { }
         player?.close()
         io.post(::stopSensors)
@@ -167,13 +178,21 @@ class LinkService : Service(), LocationListener, SensorEventListener {
     }
 
     /**
-     * Listens on the hotspot's address only, never 0.0.0.0. No hotspot: look again every 10 s. Accept wakes every
-     * 10 s too, so a hotspot that goes away or comes back on a new subnet gets a fresh socket.
+     * Listens on the hotspot's address only, never 0.0.0.0. No hotspot: block with no timer until a [hint] (tethering
+     * changed, screen on, or the app opened), so a parked Pixel with no hotspot gets no wakeups from this app. While
+     * listening, accept wakes every 10 s, so a hotspot that goes away or comes back on a new subnet gets a fresh socket.
      */
     private fun serve() {
         while (!stopped) {
+            look.drainPermits() // before the scan: a hint that lands during it still ends the wait below
+            if (stopped) break // onDestroy's release may be the permit just drained
             val addr = hotspotAddress()
-            if (addr == null) { Thread.sleep(10_000); continue }
+            if (addr == null) {
+                look.acquire()
+                // ponytail: the address can trail the broadcast; 5 looks a second apart, only after a hint, never periodic.
+                for (i in 1..5) { if (stopped || hotspotAddress() != null) break; Thread.sleep(1000) }
+                continue
+            }
             try {
                 ServerSocket(PORT, 50, addr).use { ss ->
                     server = ss
@@ -228,12 +247,22 @@ class LinkService : Service(), LocationListener, SensorEventListener {
             if (skip) continue
             val a = nic.inetAddresses.toList().filterIsInstance<Inet4Address>().firstOrNull { it.isSiteLocalAddress && it !in own } ?: continue
             if (a != lastHotspot) { lastHotspot = a; Log.i(TAG, "link: listening on ${nic.name}") } // the name, not the address
+            hotspot = true
             return a
         }
         if (lastHotspot != null) { lastHotspot = null; Log.i(TAG, "link: no hotspot interface, not listening") }
+        hotspot = false
         return null
     }
     private var lastHotspot: Inet4Address? = null // the accept thread only
+
+    private val look = Semaphore(0) // a hint to look for the hotspot again; serve() blocks on it while there is none
+    // Only a hint: the address still comes from hotspotAddress(), so a stray or spoofed broadcast costs one interface
+    // scan. SCREEN_ON is protected; TETHER_STATE_CHANGED likely is too [UNVERIFIED]. Exported: tethering sends from the
+    // network stack's uid, which a NOT_EXPORTED receiver refuses [UNVERIFIED on the 8a, like the action itself].
+    private val hint = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) = look.release()
+    }
 
     /**
      * docs/LINK.md v3: the Pixel proves it holds the pairing secret first, then the car does; then the session is
@@ -249,6 +278,8 @@ class LinkService : Service(), LocationListener, SensorEventListener {
         try {
             p.s.soTimeout = 30_000 // pings come every 10 s; a silent client can't hold the slot
             val hello = p.read()?.let { parse(it) }
+            // LINK.md › Car on and off: GNSS starts on the hello, so the first fix is nearer by the time the session is sealed.
+            if (hello?.optString("t") == "hello") io.post(::startFixes)
             val nCar = hello?.optString("n").orEmpty()
             val secret = Vault.get(this, K_PAIR)
             if (hello?.optString("t") != "hello" || hello.optInt("v") != 3 || !Wire.nonceOk(nCar) || secret?.size != 32) {
@@ -271,7 +302,7 @@ class LinkService : Service(), LocationListener, SensorEventListener {
             ok = true
             return true
         } finally {
-            if (ok) lockout.good() else lockout.bad(SystemClock.elapsedRealtime())
+            if (ok) lockout.good() else { lockout.bad(SystemClock.elapsedRealtime()); io.post(idle) } // GNSS off again, unless a car is on
             main.removeCallbacks(kill)
             awake.release()
             handshaking.set(false)
@@ -286,11 +317,18 @@ class LinkService : Service(), LocationListener, SensorEventListener {
             if (!handshake(p)) return
             // A paired player replaces the old one; an unpaired connection never kicks it. Locked with the hand-back below.
             val old = synchronized(this) {
-                if (pairing != gen || stopped) { Log.i(TAG, "link: re-paired or stopped during the handshake"); return }
-                player.also { player = p; connected = true; io.post(::startSensors) }
+                if (pairing != gen || stopped) { Log.i(TAG, "link: re-paired or stopped during the handshake"); io.post(idle); return }
+                player.also {
+                    player = p; connected = true
+                    io.removeCallbacks(idle)
+                    // Within 10 min of going: the same flight, so a swiped-away Live Update stays away (LINK.md).
+                    if (flight.linked(SystemClock.elapsedRealtime())) liveDismissed = false
+                    io.post(::startSensors)
+                }
             }
             old?.close()
             Log.i(TAG, "link: player connected")
+            io.post(::live)
             sendToken(p)
             while (true) {
                 val m = parse(p.read() ?: break) ?: continue
@@ -298,14 +336,88 @@ class LinkService : Service(), LocationListener, SensorEventListener {
                     "ping" -> p.write(Wire.line("t" to "pong"))
                     "listen" -> main.post(::listen)
                     "ask" -> ask(m)
+                    // LINK.md › Car sync: in memory only, never logged (coordinates, the name, the plate).
+                    "snap" -> m.optJSONObject("snap")?.let { snap = it; io.post(::live) }
+                    "places" -> m.optJSONArray("p")?.let { places = it }
+                    "acted" -> acted = Acted(m.optString("a"), m.optBoolean("ok"),
+                        m.optString("why").takeIf { m.has("why") && !m.isNull("why") }?.take(200), SystemClock.elapsedRealtime())
+                    "bye" -> { flight.gone(SystemClock.elapsedRealtime()); break } // the screen went off: the 60 s rule starts now
                 } // unknown types are ignored (LINK.md)
             }
         } catch (e: IOException) {
             Log.i(TAG, "link: player gone (${e.javaClass.simpleName})")
         } finally {
             p.close()
-            synchronized(this) { if (player === p) { player = null; connected = false; io.post(::stopSensors) } }
+            synchronized(this) {
+                if (player === p) {
+                    player = null; connected = false
+                    // Not off on one blip: the car counts as off after 60 s without a socket (LINK.md › Car on and off).
+                    flight.gone(SystemClock.elapsedRealtime())
+                    io.removeCallbacks(idle)
+                    io.postDelayed(idle, Flight.OFF_AFTER)
+                }
+            }
         }
+    }
+
+    /** Sensors off once no player is linked and the car counts as off (never linked, or gone 60 s). io thread. */
+    private val idle = Runnable {
+        if (player == null && flight.off(SystemClock.elapsedRealtime())) stopSensors()
+        live() // the Live Update drops back to plain at car off, not on the first blip
+    }
+
+    // ---- the notification: plain while waiting or parked, a promoted Live Update (status bar chip) in flight ----
+
+    /** What the notification shows; equal to the last one means no repost. */
+    private data class Shown(val flight: Boolean, val title: String, val text: String)
+    @Volatile private var shown = Shown(false, "Aqua One Link", "Ready for the car on port $PORT.") // written on io
+    @Volatile private var liveDismissed = false // swiped away this flight: not promoted again until a new flight (session)
+
+    /** From the current snap only (Phase 1: no ETA yet, so the chip is the plane icon). Never n or p. io thread. */
+    private fun shown(): Shown {
+        val s = snap
+        val linked = connected || !flight.off(SystemClock.elapsedRealtime())
+        if (!Rules.inFlight(linked && s != null, s?.optString("s"), s?.has("pt") == true)) {
+            val text = when { !linked -> "Ready for the car on port $PORT."; s?.optString("s") == "parked" -> "Linked · parked"; else -> "Linked to the car" }
+            return Shown(false, "Aqua One Link", text)
+        }
+        val to = s?.optString("d")?.takeIf { it.isNotBlank() } // the planned destination, while its card waits
+        val traffic = Rules.traffic(if (s?.has("tf") == true) s.optInt("tf", -1) else -1)
+        // Never an empty state (Live Update rules): traffic when the car has a route time, else a plain line.
+        val text = traffic?.replaceFirstChar { it.uppercase() } ?: if (to != null) "On the way" else "No destination set"
+        return Shown(true, if (to != null) "Flight to $to" else "In flight", text)
+    }
+
+    /** Posts only when what it shows changed, so 5 s snaps don't repost. io thread. */
+    private fun live() {
+        if (stopped) return // a post queued before onDestroy would leave a notification nothing removes
+        val sh = shown()
+        if (sh == shown || (sh.flight && liveDismissed)) return // swiped away: nothing until a new flight
+        shown = sh
+        getSystemService(NotificationManager::class.java).notify(ID, notice(sh))
+        Log.i(TAG, "live: posted, flight=${sh.flight}") // never the title or text: they can carry the destination
+    }
+
+    private fun notice(sh: Shown): Notification {
+        val b = Notification.Builder(this, CHANNEL)
+            .setSmallIcon(if (sh.flight) R.drawable.ic_plane else R.drawable.ic_stat) // the chip shows this icon
+            .setContentTitle(sh.title)
+            .setContentText(sh.text)
+            .setContentIntent(PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+        if (!sh.flight || liveDismissed) return b.build()
+        if (Build.VERSION.SDK_INT < 36 || Build.VERSION.SDK_INT_FULL < Build.VERSION_CODES_FULL.BAKLAVA_1) return b.build()
+        b.setRequestPromotedOngoing(true)
+            .setColor(0xFF4C6FFF.toInt()) // selected blue, as the accent only: setColorized(true) would make it ineligible
+            .setShowWhen(false)
+            .setShortCriticalText("") // icon-only chip until the car sends an ETA (Phase 2)
+            .setDeleteIntent(PendingIntent.getService(this, 2,
+                Intent(this, LinkService::class.java).setAction(ACTION_DISMISSED), PendingIntent.FLAG_IMMUTABLE))
+            .addAction(Notification.Action.Builder(Icon.createWithResource(this, R.drawable.ic_map), "Open Google Maps",
+                PendingIntent.getActivity(this, 1, Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                    .setPackage(MAPS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE)).build())
+        return b.build().also { if (!it.hasPromotableCharacteristics()) Log.w(TAG, "live: not promotable") }
     }
 
     /** Peer input, before and after auth. Throwable: org.json recurses, so deep nesting is a StackOverflowError. */
@@ -375,33 +487,54 @@ class LinkService : Service(), LocationListener, SensorEventListener {
 
     // ---- sensors and location: io thread, only while a player is connected ----
 
+    /**
+     * On every sealed connect: bat, place and next go again (a player that rebooted has none). The wake lock stays
+     * through the 60 s grace after the socket goes, so the off timer runs on time.
+     */
     private fun startSensors() {
-        if (wake == null) wake = getSystemService(PowerManager::class.java)
-            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "aqua:link").apply { acquire(12 * 3600_000L) } // a long drive
+        // isHeld, not null: after the 12 h timeout the lock is still set but no longer held, so a later connect takes it again.
+        if (wake?.isHeld != true) wake = (wake ?: getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "aqua:link")).apply { acquire(12 * 3600_000L) } // a long drive
         grav = null; lastImu.clear(); lastBaro = 0L; lastBat = 0L; batSent = ""
         placeAt = 0L; placeLoc = null; placeSent = null; nextSent = null
         io.removeCallbacks(calendarTick)
         io.post(calendarTick)
-        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
-            val lm = getSystemService(LocationManager::class.java)
-            val provider = if (lm.hasProvider(LocationManager.FUSED_PROVIDER)) LocationManager.FUSED_PROVIDER else LocationManager.GPS_PROVIDER
-            val req = LocationRequest.Builder(1000).setQuality(LocationRequest.QUALITY_HIGH_ACCURACY).build()
-            lm.removeUpdates(this)
-            lm.requestLocationUpdates(provider, req, io::post, this)
-        }
+        startFixes()
         val sm = getSystemService(SensorManager::class.java)
         sm.unregisterListener(this)
-        for (type in intArrayOf(Sensor.TYPE_LINEAR_ACCELERATION, Sensor.TYPE_GRAVITY, Sensor.TYPE_PRESSURE))
-            sm.getDefaultSensor(type)?.let { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME, io) }
+        fun on(type: Int, us: Int) = sm.getDefaultSensor(type)?.let { sm.registerListener(this, it, us, io) }
+        on(Sensor.TYPE_LINEAR_ACCELERATION, SensorManager.SENSOR_DELAY_GAME) // 50 Hz: bumps need it
+        on(Sensor.TYPE_GRAVITY, SensorManager.SENSOR_DELAY_UI) // ~15 Hz: only the "up" reference for Imu.classify
+        on(Sensor.TYPE_PRESSURE, 1_000_000) // 1 Hz, a hint only: baro still goes every 5 s (lastBaro)
         unregisterBattery()
         // Battery is a protected system broadcast: it still arrives with NOT_EXPORTED. The sticky intent sends the first bat.
         registerReceiver(battery, IntentFilter(Intent.ACTION_BATTERY_CHANGED), null, io, RECEIVER_NOT_EXPORTED)
         batteryOn = true
     }
 
+    private var fixing = false // io thread
+
+    /** 1 Hz location and the satellite count, once. From the player's hello (before the handshake ends) or a sealed connect. */
+    private fun startFixes() {
+        if (fixing || checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) return
+        val lm = getSystemService(LocationManager::class.java)
+        val provider = if (lm.hasProvider(LocationManager.FUSED_PROVIDER)) LocationManager.FUSED_PROVIDER else LocationManager.GPS_PROVIDER
+        val req = LocationRequest.Builder(1000).setQuality(LocationRequest.QUALITY_HIGH_ACCURACY).build()
+        lm.requestLocationUpdates(provider, req, io::post, this)
+        lm.registerGnssStatusCallback(io::post, gnss)
+        fixing = true
+    }
+
+    /** Satellites used in the fix, for the Car tab; -1 when unknown. */
+    private val gnss = object : GnssStatus.Callback() {
+        override fun onSatelliteStatusChanged(s: GnssStatus) { sats = (0 until s.satelliteCount).count { s.usedInFix(it) } }
+        override fun onStopped() { sats = -1 }
+    }
+
     private fun stopSensors() {
         io.removeCallbacks(calendarTick)
-        getSystemService(LocationManager::class.java).removeUpdates(this)
+        getSystemService(LocationManager::class.java).run { removeUpdates(this@LinkService); unregisterGnssStatusCallback(gnss) }
+        fixing = false; fixAcc = -1f; sats = -1
         getSystemService(SensorManager::class.java).unregisterListener(this)
         unregisterBattery()
         wake?.let { if (it.isHeld) it.release() }
@@ -431,6 +564,7 @@ class LinkService : Service(), LocationListener, SensorEventListener {
     }
 
     override fun onLocationChanged(l: Location) {
+        fixAcc = l.accuracy
         send(Wire.line(
             "t" to "fix", "lat" to l.latitude, "lon" to l.longitude, "acc" to l.accuracy,
             "spd" to (if (l.hasSpeed()) l.speed else null),
@@ -452,6 +586,7 @@ class LinkService : Service(), LocationListener, SensorEventListener {
                 val name = list.firstOrNull()?.let(::placeName) ?: return
                 io.post {
                     placeLoc = l // only after a name, so a failed lookup retries a minute later even when parked
+                    here = name
                     if (name != placeSent) { placeSent = name; send(Wire.line("t" to "place", "name" to name)) }
                 }
             }
@@ -530,16 +665,48 @@ class LinkService : Service(), LocationListener, SensorEventListener {
         const val K_PAIR = "pair_secret"
         const val K_GEMINI = "gemini_key"
         const val K_BOT = "bot_token"
+        const val K_MAPS = "maps_key"
         const val K_BOT_SENT = "bot_sent"
         @Volatile var running = false // MainActivity's status line
         @Volatile var connected = false
+        @Volatile var hotspot = false // the hotspot interface was found on the last look
+        @Volatile var fixAcc = -1f // the last fix's accuracy in metres while fixes run, else -1
+        @Volatile var sats = -1
+        @Volatile var here: String? = null // the Pixel's own geocoded place name
+        val flight = Flight()
+
+        // The car's latest state (LINK.md › Car sync), for the screens. Memory only: never logged or stored.
+        @Volatile var snap: JSONObject? = null
+        @Volatile var places: JSONArray? = null
+        @Volatile var acted: Acted? = null
+        class Acted(val a: String, val ok: Boolean, val why: String?, val at: Long)
+
+        @Volatile private var sink: ((String) -> Unit)? = null
+
+        /** A control on the Pixel: act {a, q} to the car. False when there is no link (nothing sent). */
+        fun act(a: String, q: String = ""): Boolean {
+            val s = sink ?: return false
+            if (!connected) return false
+            s(Wire.line("t" to "act", "a" to a, "q" to q))
+            return true
+        }
 
         fun prefs(c: Context) = c.getSharedPreferences("link", MODE_PRIVATE)
 
         private const val EXTRA_MIC = "mic"
+        private const val ACTION_DISMISSED = "com.iamuvin.copilot.link.LIVE_DISMISSED"
+        private const val MAPS = "com.google.android.apps.maps"
+        // AOSP tethering's sticky broadcast (TetheringManager, a system API, so no public constant). Not in the SDK's
+        // broadcast list: [UNVERIFIED on the 8a] until `dumpsys activity broadcasts` shows it after a hotspot toggle.
+        private const val TETHER_STATE_CHANGED = "android.net.conn.TETHER_STATE_CHANGED"
 
         /** [mic] only from the app in the foreground: Android refuses a microphone service started from the background. */
-        fun start(c: Context, mic: Boolean = false) =
-            c.startForegroundService(Intent(c, LinkService::class.java).putExtra(EXTRA_MIC, mic))
+        /**
+         * A running service gets a plain startService: onStartCommand may then return without startForeground (nothing
+         * to repost), which startForegroundService would punish with a ForegroundServiceDidNotStartInTimeException.
+         */
+        fun start(c: Context, mic: Boolean = false) = Intent(c, LinkService::class.java).putExtra(EXTRA_MIC, mic).let {
+            if (running) c.startService(it) else c.startForegroundService(it)
+        }
     }
 }
