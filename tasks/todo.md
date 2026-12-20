@@ -45,7 +45,7 @@ Source of truth: the design canvas (3 screens), copied to `docs/design/*.dc.html
 - [ ] Kotlin 2.0.21 has CVE-2026-53914 (build-cache deserialization, build machine only; fixed in 2.4.20); Gradle 8.11.1 has CVE-2026-22865 (fixed in 8.14.4). Bumping needs Uvin's OK, and compatibility with AGP 8.7.3 is [UNVERIFIED]
 - [ ] On the player: `getprop ro.adb.secure` __, `ro.debuggable` __ (if adb.secure is 0: wireless debugging off when not developing)
 
-0.8.3 Pixel app day look + car sync (2026-12-20; emulator: unit car 16/16 + link 27/27, link_e2e 29/29, live 10/10, hq 45/45, wake 15/15; verify.sh green, MobSF car 62 with 2 highs triaged, Link 78 with 0 highs; evaluator PASS on `act`):
+0.8.3 Pixel app day look + car sync (released 2026-12-20, v0.8.3, versionCode 28; car APK sha256 50730b42…9283, aqua-one-link.apk sha256 c9db82e9…74bd; emulator: unit car 16/16 + link 27/27, link_e2e 29/29, live 10/10, hq 45/45, wake 15/15; verify.sh green, MobSF car 62 with 2 highs triaged, Link 78 with 0 highs; evaluator PASS on `act`):
 - [x] docs/design/Link{Home,Map,Car,Setup,Pair,Live}.dc.html copied from the canvas, plate replaced with a placeholder
 - [x] LINK.md: snap, places, act, acted, bye; cadence; moving refusal; allowlist; size and bracket limits; maps_key over adb stdin
 - [x] Car: fromApp takes a reply sink (Telegram default unchanged); Pixel act → same handler, confirmed, refused with why "moving" at 5 km/h+ before the action is read; allowlist only, nothing reaches OBD/CAN
