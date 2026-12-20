@@ -1,6 +1,43 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Debug only: lets the emulator reach the local Telegram stand-in on the Mac. Release builds keep HTTPS-only. -->
+<!-- Debug only: replaces src/main/res/xml/network_security_config.xml in debug builds.
+     Same as release, plus cleartext to 10.0.2.2 so the emulator can reach the QA fakes on the Mac. Keep the two in step. -->
 <network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="false">api.telegram.org</domain>
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+        <pin-set expiration="2027-12-20">
+            <!-- Go Daddy Root Certificate Authority - G2 -->
+            <pin digest="SHA-256">Ko8tivDrEjiY90yGasP6ZpBU4jwXvHqVvQI0GS3GNdA=</pin>
+            <!-- GoDaddy TLS Root CA - R1 (sent cross-signed by G2) -->
+            <pin digest="SHA-256">gKjJIacZSuY6bbDnu13WF/rufps/FKwGIaqxRb5nKZA=</pin>
+        </pin-set>
+    </domain-config>
+
+    <!-- Supabase Realtime host (Live.kt). Pinned by domain so no project ref is written here. -->
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="true">supabase.co</domain>
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+        <pin-set expiration="2027-12-20">
+            <!-- GTS Root R4 (Google Trust Services, anchors the ECDSA *.supabase.co certificate via WE1) -->
+            <pin digest="SHA-256">mEflZT5enoR1FuXLgYYGqnVEoZvmf9c2bVBpiOjYQ0c=</pin>
+            <!-- GTS Root R1 (Google Trust Services, anchors the RSA *.supabase.co certificate via WR1) -->
+            <pin digest="SHA-256">hxqRlPTu1bMS/0DITB1SSu0vd4u/8l8TjPgfaAp63Gc=</pin>
+            <!-- ISRG Root X1 (Let's Encrypt: the apex supabase.co today, and *.supabase.co until 2023). The only
+                 Let's Encrypt anchor in Android 11's store, so any Let's Encrypt chain the car accepts ends here. -->
+            <pin digest="SHA-256">C5+lpZ7tcVwmwQIMcRtPbsQtWLABXhQzejna0wHFr8M=</pin>
+        </pin-set>
+    </domain-config>
+
     <domain-config cleartextTrafficPermitted="true">
         <domain includeSubdomains="false">10.0.2.2</domain>
     </domain-config>
