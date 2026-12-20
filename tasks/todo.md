@@ -12,6 +12,23 @@ Code for M0 + M1 and the 8-angle car stage is written, builds clean (`assembleDe
 - v0.2.2: System › Offline (voice ready check, Maps and speech shortcuts). v0.2.1: welcome briefing + destination question, direct Telegram link (code-based linking), speed gauge, today stats, status line. QA on emulator: briefing in en-gb-x-gba, auto-listen, Telegram commands and attack cases (`tools/qa/fake_telegram.py`), guidance, route-card navigation, self-update 0.1.0 → 0.2.0 through GitHub.
 - Not done here: player install and photo, in-car diagnostics, real mic recognition, real bot token, night/lights check at 18:15. M3 plan: `docs/M3-GUIDE.md`.
 
+## Now: IAMUVIN Airlines redesign + Pixel 8a hub (0.8.0 → 0.9, from 2026-12-20)
+
+Source of truth: the design canvas (3 screens), copied to `docs/design/*.dc.html`. Uvin's decisions: map card YES; boarding music = YouTube Music on the Pixel over Bluetooth (AVRCP), not a bundled track. Mini App PR #1 is open: gh-pages `app/` untouched until it merges.
+
+0.8.0 car screen (done = builds, on the player, a photo of the real screen):
+- [ ] DESIGN.md + CLAUDE.md rule 6 → IAMUVIN Airlines; decision in lessons.md
+- [ ] Exo 2 400/500/600/700 TTF from @fontsource/exo-2 (fonttools); Instrument Serif and Schibsted removed
+- [ ] Static background (155° gradient + soft top-right light), glass card drawable, colours
+- [ ] Boarding screen: rail 76, top bar 56, grid 320 | rest | 320 × 220 | rest; every card per the design
+- [ ] Announcement overlay: seat-belt sign, captain line, transcript, orange bars, Skip / Cleared for take-off
+- [ ] In-flight screen: 240° gauge, limit sign, road, flight progress, cabin card, media; only the speed animates
+- [ ] Map card: Maps Static image, 30 s / 200 m, tap opens Google Maps. Blocked: Maps Static API not enabled on the Cloud project (403, 2026-12-20); Android-key restriction for it [UNVERIFIED]
+- [ ] Car frames: `_lights` + `car_270` cut with rembg isnet-general-use (960×540 canvas, holes filled, largest blob); `tools/spin` cut step; 7 day frames from PR #1 after it merges
+
+0.8.x Pixel 8a "Aqua One Link" (com.iamuvin.copilot.link): connection (Instant hotspot, else always-on hotspot), foreground service, socket 7014 NDJSON, pairing code, Pixel fix as the speed source, Geocoder place names, battery, secrets typed on the Pixel.
+0.9 airline layer: flight phases (fp in the snapshot), original chime, offline announcement templates, Gemini on the Pixel (paid tier), Ask Captain Aqua.
+
 ## Now: speed, live Mini App (0.7.10–0.7.14, 2026-12-02)
 
 Root cause of "speed wrong" (measured on the player, drive 08:41–09:06): the GNSS driver was wedged after 6.6 days of sleep-only uptime (no GnssStatus at all), the CAN speed signal is 0 (no CAN box), so only Wi-Fi fused speed came through, about every 10 s. A reboot woke the driver; the signal is still 1 satellite at 13–21 dB-Hz beside the house.

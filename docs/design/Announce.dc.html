@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Captain announcement</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Exo+2:ital,wght@0,400;0,500;0,600;0,700;1,400&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0B1530}
+a{color:#43C7F4;text-decoration:none}a:hover{color:#7FDBFA}
+@keyframes eq{from{transform:scaleY(.35)}to{transform:scaleY(1)}}
+.bar{transform-origin:50% 50%;animation:eq .52s ease-in-out infinite alternate}
+@media (prefers-reduced-motion: reduce){.bar{animation:none}}
+</style>
+</helmet>
+<div style="width: 1280px; height: 720px; box-sizing: border-box; padding: 40px 64px; background: radial-gradient(ellipse 50% 55% at 50% 30%, rgba(88,140,220,.30), transparent 70%), linear-gradient(160deg, #081128 0%, #0F2150 50%, #0A1636 100%); font-family: 'Exo 2', sans-serif; color: #FFFFFF; display: flex; flex-direction: column; align-items: center; justify-content: space-between">
+
+<div style="display: flex; align-items: center; gap: 14px; font-size: 13px; font-weight: 600; letter-spacing: .22em; color: #7FDBFA">
+<span>IAMUVIN AIRLINES</span><span style="width: 4px; height: 4px; border-radius: 2px; background: #5F739C"></span><span>FLIGHT UV 7014</span><span style="width: 4px; height: 4px; border-radius: 2px; background: #5F739C"></span><span>DHW → CMB</span>
+</div>
+
+<div style="display: flex; flex-direction: column; align-items: center; gap: 26px">
+<div style="padding: 6px; border-radius: 30px; border: 2px solid rgba(67,199,244,.55); box-shadow: 0 0 44px rgba(67,199,244,.25)">
+<div style="width: 300px; height: 118px; box-sizing: border-box; border-radius: 24px; background: linear-gradient(180deg, rgba(150,180,235,.18), rgba(110,140,205,.08)); border: 1px solid rgba(255,255,255,.14); display: flex; align-items: center; justify-content: center; gap: 22px">
+<svg width="64" height="64" viewBox="0 0 64 64" fill="none" stroke="#FFFFFF" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" style="filter: drop-shadow(0 0 6px rgba(160,225,255,.8))" role="img" aria-label="Fasten seat belt sign"><circle cx="32" cy="12" r="6"/><path d="M20 58V34a12 12 0 0124 0v24"/><path d="M20 30l24 18"/><rect x="28.5" y="36.5" width="7" height="5" rx="1.2" transform="rotate(37 32 39)"/></svg>
+<div style="display: flex; flex-direction: column; gap: 2px"><span style="font-size: 21px; font-weight: 700; letter-spacing: .14em">FASTEN</span><span style="font-size: 21px; font-weight: 700; letter-spacing: .14em">SEAT BELT</span></div>
+</div>
+</div>
+<p style="margin: 0; font-style: italic; font-size: 28px; color: #C9D5EE">Good evening, this is your captain speaking.</p>
+<p style="margin: 0; max-width: 980px; text-align: center; font-size: 34px; font-weight: 600; line-height: 1.32">Please fasten your seat belt. Flight time to Colombo 03 is 34 minutes via Galle Road, with moderate traffic. Weather on arrival: 29 degrees and light drizzle.</p>
+<div style="display: flex; align-items: center; gap: 14px">
+<div aria-hidden="true" style="display: flex; align-items: center; gap: 5px; height: 32px">
+<span class="bar" style="width: 5px; height: 14px; border-radius: 3px; background: #F7931A; animation-delay: 0s"></span><span class="bar" style="width: 5px; height: 26px; border-radius: 3px; background: #F7931A; animation-delay: .12s"></span><span class="bar" style="width: 5px; height: 32px; border-radius: 3px; background: #F7931A; animation-delay: .24s"></span><span class="bar" style="width: 5px; height: 20px; border-radius: 3px; background: #F7931A; animation-delay: .06s"></span><span class="bar" style="width: 5px; height: 28px; border-radius: 3px; background: #F7931A; animation-delay: .3s"></span><span class="bar" style="width: 5px; height: 16px; border-radius: 3px; background: #F7931A; animation-delay: .18s"></span><span class="bar" style="width: 5px; height: 24px; border-radius: 3px; background: #F7931A; animation-delay: .36s"></span>
+</div>
+<span style="font-size: 15px; font-weight: 700; letter-spacing: .16em; color: #F7931A">CAPTAIN AQUA</span>
+</div>
+</div>
+
+<div style="display: flex; gap: 12px">
+<a href="Main.dc.html" style="height: 60px; padding: 0 30px; box-sizing: border-box; border-radius: 16px; background: rgba(255,255,255,.12); border: 1px solid rgba(255,255,255,.16); color: #FFFFFF; font-size: 17px; font-weight: 600; display: flex; align-items: center">Skip</a>
+<a href="InFlight.dc.html" style="height: 60px; padding: 0 34px; border-radius: 16px; background: #4C6FFF; color: #FFFFFF; font-size: 18px; font-weight: 700; display: flex; align-items: center">Cleared for take-off</a>
+</div>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":720}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

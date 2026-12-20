@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Aqua One boarding screen</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Exo+2:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0B1530}
+a{color:#43C7F4;text-decoration:none}a:hover{color:#7FDBFA}
+button{font-family:inherit;cursor:pointer;color:inherit}
+.g{background:linear-gradient(180deg,rgba(150,180,235,.17),rgba(110,140,205,.09));border:1px solid rgba(255,255,255,.11);box-shadow:inset 0 1px 0 rgba(255,255,255,.08),0 12px 32px rgba(3,10,30,.28);border-radius:18px;box-sizing:border-box}
+.tn{font-variant-numeric:tabular-nums}
+</style>
+</helmet>
+<div style="width: 1280px; height: 720px; box-sizing: border-box; padding: 18px; background: radial-gradient(ellipse 55% 60% at 78% 18%, rgba(88,140,220,.35), transparent 70%), linear-gradient(155deg, #0A1430 0%, #11255A 45%, #1A3B78 72%, #0D1B42 100%); font-family: 'Exo 2', sans-serif; color: #FFFFFF; display: flex; gap: 14px">
+
+<nav aria-label="Main" class="g" style="width: 76px; flex-shrink: 0; padding: 16px 0; display: flex; flex-direction: column; align-items: center; gap: 8px">
+<div style="height: 52px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px"><span style="font-size: 30px; font-weight: 700; line-height: 1; color: #F7931A">U</span><span style="width: 18px; height: 2px; border-radius: 1px; background: #F7931A"></span></div>
+<span style="width: 52px; height: 1px; background: rgba(255,255,255,.12); margin: 6px 0 10px"></span>
+<a href="#" aria-label="Home" style="width: 52px; height: 52px; border-radius: 14px; background: rgba(255,255,255,.16); display: flex; align-items: center; justify-content: center"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" aria-hidden="true"><rect x="4" y="4" width="6.5" height="6.5" rx="2"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="2"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="2"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="2"/></svg></a>
+<a href="InFlight.dc.html" aria-label="In flight" style="width: 52px; height: 52px; border-radius: 14px; display: flex; align-items: center; justify-content: center"><svg width="26" height="26" viewBox="0 0 24 24" fill="#fff" aria-hidden="true"><path d="M12 4a9 9 0 00-9 9c0 2 .7 3.9 1.9 5.4l1.6-1.3A7 7 0 015 13a7 7 0 0114 0c0 1.6-.5 3-1.4 4.1l1.5 1.3A9 9 0 0012 4zm3.6 4.2L11 11.6a2 2 0 102.4 2.4z"/></svg></a>
+<a href="#" aria-label="Navigate" style="width: 52px; height: 52px; border-radius: 14px; display: flex; align-items: center; justify-content: center"><svg width="24" height="24" viewBox="0 0 24 24" fill="#fff" aria-hidden="true"><path d="M3 4l18 5-8 3-3 8z"/></svg></a>
+<a href="#" aria-label="Flights and trips" style="width: 52px; height: 52px; border-radius: 14px; display: flex; align-items: center; justify-content: center"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="6" r="2.5"/><path d="M8.5 18H15a3 3 0 000-6H9a3 3 0 010-6h6.5"/></svg></a>
+<a href="#" aria-label="Messages" style="width: 52px; height: 52px; border-radius: 14px; display: flex; align-items: center; justify-content: center"><svg width="24" height="24" viewBox="0 0 24 24" fill="#fff" aria-hidden="true"><path d="M21.5 3.5L2.5 10.8l6 2.2 2.2 6.5 3.3-4.2 5.2 3.9z"/></svg></a>
+<a href="#" aria-label="Weather" style="width: 52px; height: 52px; border-radius: 14px; display: flex; align-items: center; justify-content: center"><svg width="26" height="26" viewBox="0 0 24 24" fill="#fff" aria-hidden="true"><path d="M7 18a4 4 0 01-.6-8A5.5 5.5 0 0117 9a4.5 4.5 0 01.5 9z"/></svg></a>
+<div style="flex-grow: 1"></div>
+<span style="width: 52px; height: 1px; background: rgba(255,255,255,.12); margin-bottom: 8px"></span>
+<a href="#" aria-label="Settings" style="width: 52px; height: 52px; border-radius: 14px; display: flex; align-items: center; justify-content: center"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></svg></a>
+</nav>
+
+<main style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 14px">
+
+<header style="height: 56px; display: flex; align-items: center; justify-content: space-between">
+<div style="display: flex; flex-direction: column; gap: 2px">
+<div style="display: flex; align-items: baseline; gap: 6px"><span class="tn" style="font-size: 34px; font-weight: 600; line-height: 1; color: {{hi}}">17:45</span><span style="font-size: 16px; font-weight: 500">pm</span></div>
+<span style="font-size: 15px; color: #C9D5EE">Sunday | 20 December 2026</span>
+</div>
+<div style="display: flex; align-items: center; gap: 12px">
+<button class="g" style="height: 50px; width: 300px; border-radius: 25px; display: flex; align-items: center; gap: 14px; padding: 0 22px; font-size: 16px; color: #E6EDFA"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/></svg>Ask Captain Aqua</button>
+<div role="group" aria-label="Cabin lights" class="g" style="height: 50px; border-radius: 25px; padding: 4px; display: flex; gap: 4px">
+<button aria-label="Night" style="width: 42px; height: 42px; border-radius: 21px; border: 0; background: #FFFFFF; display: flex; align-items: center; justify-content: center; padding: 0"><svg width="20" height="20" viewBox="0 0 24 24" fill="#13254F" aria-hidden="true"><path d="M20 14.5A8 8 0 019.5 4a8 8 0 1010.5 10.5z"/></svg></button>
+<button aria-label="Day" style="width: 42px; height: 42px; border-radius: 21px; border: 0; background: #0E1A36; display: flex; align-items: center; justify-content: center; padding: 0"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4" fill="#fff"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></button>
+</div>
+<button aria-label="Notifications, 2 new" class="g" style="width: 50px; height: 50px; border-radius: 25px; display: flex; align-items: center; justify-content: center; padding: 0; position: relative"><svg width="22" height="22" viewBox="0 0 24 24" fill="#fff" aria-hidden="true"><path d="M12 3a6 6 0 00-6 6v4l-2 3h16l-2-3V9a6 6 0 00-6-6zm-2.5 15a2.5 2.5 0 005 0z"/></svg><span style="position: absolute; top: 11px; right: 12px; width: 9px; height: 9px; border-radius: 5px; background: #F7931A"></span></button>
+<div aria-label="Uvin" style="width: 50px; height: 50px; border-radius: 25px; background: linear-gradient(140deg, #F7B44A, #F7931A); display: flex; align-items: center; justify-content: center; font-size: 17px; font-weight: 700; color: #1A1206; border: 2px solid rgba(255,255,255,.7); box-sizing: border-box">UV</div>
+</div>
+</header>
+
+<div style="flex: 1; min-height: 0; display: grid; grid-template-columns: 320px minmax(0, 1fr) 320px; grid-template-rows: 220px minmax(0, 1fr); gap: 14px">
+
+<section class="g" style="grid-row: 1 / 3; padding: 16px 20px; display: flex; flex-direction: column; align-items: center">
+<sc-if value="{{day}}" hint-placeholder-val="{{ true }}"><img src="/_blob/addfc3c416d194c3f63cca1a4400c1b8" alt="White Toyota Aqua, plate CAC 7014" style="width: 270px; height: 124px; object-fit: contain; filter: drop-shadow(0 14px 14px rgba(0,0,0,.45))"></sc-if>
+<sc-if value="{{night}}" hint-placeholder-val="{{ false }}"><img src="/_blob/e5831221d24d261db70420f31d198394" alt="White Toyota Aqua with headlights on" style="width: 270px; height: 124px; object-fit: contain; filter: drop-shadow(0 14px 14px rgba(0,0,0,.45))"></sc-if>
+<h1 style="margin: 6px 0 0; font-size: 21px; font-weight: 600; line-height: 1.2; color: {{hi}}">Good evening, Uvin</h1>
+<p style="margin: 2px 0 0; font-size: 13px; color: #C9D5EE">Toyota Aqua · CAC 7014 · Hybrid</p>
+<div style="position: relative; width: 260px; height: 156px; margin-top: 6px">
+<svg width="260" height="156" viewBox="0 0 260 156" aria-hidden="true">
+<defs><linearGradient id="arc" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#2FE6A0"/><stop offset=".5" stop-color="#45C8F5"/><stop offset="1" stop-color="#9180FF"/></linearGradient></defs>
+<path d="M27.6 150.1 A104 104 0 1 1 232.4 150.1" fill="none" stroke="url(#arc)" stroke-width="12" stroke-linecap="round"/>
+<g stroke="rgba(255,255,255,.55)" stroke-width="2" stroke-linecap="round"><line x1="47.3" y1="146.6" x2="40.4" y2="147.8"/><line x1="50.4" y1="105.2" x2="43.7" y2="103"/><line x1="72.9" y1="70.4" x2="68.1" y2="65.3"/><line x1="109.3" y1="50.6" x2="107.5" y2="43.8"/><line x1="150.7" y1="50.6" x2="152.5" y2="43.8"/><line x1="187.1" y1="70.4" x2="191.9" y2="65.3"/><line x1="209.6" y1="105.2" x2="216.3" y2="103"/><line x1="212.7" y1="146.6" x2="219.6" y2="147.8"/></g>
+<g fill="#C9D5EE" font-family="Exo 2, sans-serif" font-size="11" text-anchor="middle"><text x="63.6" y="113">20</text><text x="82.4" y="84">40</text><text x="112.7" y="68">60</text><text x="147.3" y="68">80</text><text x="177.6" y="84">100</text><text x="196.4" y="113">120</text></g>
+<circle cx="27.6" cy="150.1" r="8" fill="#fff" stroke="#2FE6A0" stroke-width="3"/>
+</svg>
+<div style="position: absolute; left: 0; right: 0; top: 76px; display: flex; flex-direction: column; align-items: center"><span class="tn" style="font-size: 44px; font-weight: 600; line-height: 1">0</span><span style="font-size: 14px; color: #C9D5EE">km/h · parked</span></div>
+</div>
+<div style="width: 100%; display: flex; justify-content: space-between; align-items: center; margin-top: 10px; font-size: 20px; font-weight: 600">
+<span class="tn">18.4<span style="font-size: 11px; font-weight: 500; color: #C9D5EE"> km today</span></span><span style="width: 1px; height: 26px; background: rgba(255,255,255,.18)"></span><span class="tn">92<span style="font-size: 11px; font-weight: 500; color: #C9D5EE"> score</span></span><span style="width: 1px; height: 26px; background: rgba(255,255,255,.18)"></span><span class="tn">12<span style="font-size: 11px; font-weight: 500; color: #C9D5EE"> m alt</span></span>
+</div>
+<div style="width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 14px">
+<div style="height: 58px; border-radius: 12px; background: rgba(10,22,52,.42); border: 1px solid rgba(255,255,255,.08); padding: 8px 12px; box-sizing: border-box; display: flex; flex-direction: column; justify-content: center"><span style="display: flex; align-items: center; gap: 7px; font-size: 18px; font-weight: 600"><span style="width: 18px; height: 18px; border-radius: 9px; background: #F59E3B"></span>80%</span><span style="font-size: 11px; color: #C9D5EE">Pixel battery</span></div>
+<div style="height: 58px; border-radius: 12px; background: rgba(10,22,52,.42); border: 1px solid rgba(255,255,255,.08); padding: 8px 12px; box-sizing: border-box; display: flex; flex-direction: column; justify-content: center"><span style="display: flex; align-items: center; gap: 7px; font-size: 18px; font-weight: 600"><span style="width: 18px; height: 18px; border-radius: 9px; background: #9180FF"></span>11 sats</span><span style="font-size: 11px; color: #C9D5EE">GPS from Pixel</span></div>
+<div style="height: 58px; border-radius: 12px; background: rgba(10,22,52,.42); border: 1px solid rgba(255,255,255,.08); padding: 8px 12px; box-sizing: border-box; display: flex; flex-direction: column; justify-content: center"><span style="display: flex; align-items: center; gap: 7px; font-size: 18px; font-weight: 600"><span style="width: 18px; height: 18px; border-radius: 9px; background: #45C8F5"></span>Online</span><span style="font-size: 11px; color: #C9D5EE">Pixel hotspot</span></div>
+<div style="height: 58px; border-radius: 12px; background: rgba(10,22,52,.42); border: 1px solid rgba(255,255,255,.08); padding: 8px 12px; box-sizing: border-box; display: flex; flex-direction: column; justify-content: center"><span style="display: flex; align-items: center; gap: 7px; font-size: 18px; font-weight: 600"><span style="width: 18px; height: 18px; border-radius: 9px; background: #2FE6A0"></span>1,240 km</span><span style="font-size: 11px; color: #C9D5EE">Next service</span></div>
+</div>
+<div role="group" aria-label="Flight phase" style="width: 100%; height: 46px; margin-top: auto; border-radius: 12px; background: rgba(10,22,52,.42); border: 1px solid rgba(255,255,255,.08); box-sizing: border-box; padding: 5px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; font-size: 12px; font-weight: 600; letter-spacing: .08em">
+<span style="border-radius: 8px; background: rgba(255,255,255,.22); display: flex; align-items: center; justify-content: center">BOARD</span><span style="display: flex; align-items: center; justify-content: center; color: #C9D5EE">TAXI</span><span style="display: flex; align-items: center; justify-content: center; color: #C9D5EE">FLIGHT</span><span style="display: flex; align-items: center; justify-content: center; color: #C9D5EE">ARRIVE</span>
+</div>
+</section>
+
+<div style="display: flex; flex-direction: column; gap: 14px; min-height: 0">
+<section aria-label="Now playing" class="g" style="flex: 1; padding: 12px; display: flex; gap: 16px; align-items: center">
+<span style="width: 120px; height: 78px; flex-shrink: 0; border-radius: 12px; background: linear-gradient(135deg, #3A2A78, #C9406E 70%, #F7931A); display: flex; align-items: center; justify-content: center"><svg width="34" height="34" viewBox="0 0 24 24" fill="#fff" aria-hidden="true"><path d="M21 16v-2l-8-5V3.5c0-.83-.67-1.5-1.5-1.5S10 2.67 10 3.5V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5z"/></svg></span>
+<div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px">
+<div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 8px"><span style="font-size: 20px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">Boarding music</span><button aria-label="Pause" style="width: 44px; height: 44px; flex-shrink: 0; margin: -6px -2px 0 0; border-radius: 22px; border: 1.5px solid rgba(255,255,255,.7); background: transparent; display: flex; align-items: center; justify-content: center; padding: 0"><svg width="16" height="16" viewBox="0 0 24 24" fill="#fff" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg></button></div>
+<span style="font-size: 13px; color: #C9D5EE; margin-top: -10px">IAMUVIN Airlines · original</span>
+<span style="height: 3px; border-radius: 2px; background: rgba(255,255,255,.2); margin-top: 8px; position: relative"><span style="position: absolute; left: 0; top: 0; bottom: 0; width: 46%; border-radius: 2px; background: #fff"></span></span>
+<span class="tn" style="display: flex; justify-content: space-between; font-size: 10px; color: #C9D5EE"><span>0:52</span><span>1:54</span></span>
+</div>
+</section>
+<section aria-label="Weather" class="g" style="flex: 1; padding: 12px 18px; display: flex; gap: 20px; align-items: center">
+<svg width="92" height="74" viewBox="0 0 92 74" aria-hidden="true"><defs><linearGradient id="cl" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#F4F7FF"/><stop offset="1" stop-color="#A9B8E0"/></linearGradient><linearGradient id="mn" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#C6B6FF"/><stop offset="1" stop-color="#7C6CF0"/></linearGradient></defs><path d="M58 6a13 13 0 1016 17A11 11 0 0158 6z" fill="url(#mn)"/><path d="M24 50a13 13 0 01-1-26 18 18 0 0134-4 14 14 0 017 30z" fill="url(#cl)"/><g fill="#5FB6F7"><path d="M30 58l-3 7a3 3 0 006 0z"/><path d="M44 58l-3 7a3 3 0 006 0z"/><path d="M58 58l-3 7a3 3 0 006 0z"/></g></svg>
+<div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 10px">
+<span style="font-size: 20px; font-weight: 600">Today's weather · 29°</span>
+<div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; font-size: 12px; color: #C9D5EE">
+<span style="display: flex; flex-direction: column; align-items: center; gap: 4px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 8h11a3 3 0 10-3-3M3 12h16a3 3 0 11-3 3M3 16h8"/></svg>18 km/h</span>
+<span style="display: flex; flex-direction: column; align-items: center; gap: 4px"><svg width="18" height="18" viewBox="0 0 24 24" fill="#fff" aria-hidden="true"><path d="M12 3l-6 9a6 6 0 1012 0z"/></svg>83%</span>
+<span style="display: flex; flex-direction: column; align-items: center; gap: 4px"><svg width="18" height="18" viewBox="0 0 24 24" fill="#fff" aria-hidden="true"><path d="M7 15a4 4 0 01-.6-8A5.5 5.5 0 0117 6a4.5 4.5 0 01.5 9z"/></svg>Drizzle</span>
+<span style="display: flex; flex-direction: column; align-items: center; gap: 4px"><svg width="18" height="18" viewBox="0 0 24 24" fill="#fff" aria-hidden="true"><circle cx="12" cy="12" r="5"/></svg>UV 2/10</span>
+</div>
+</div>
+</section>
+</div>
+
+<section aria-label="Captain Aqua" class="g" style="padding: 14px 16px; display: flex; flex-direction: column; align-items: center; gap: 6px">
+<div style="width: 100%; display: flex; justify-content: space-between; align-items: center"><span style="font-size: 20px; font-weight: 600">Captain Aqua</span><button role="switch" aria-checked="true" aria-label="Announcements" style="width: 44px; height: 26px; border-radius: 13px; border: 0; background: #43C7F4; padding: 3px; display: flex; justify-content: flex-end"><span style="width: 20px; height: 20px; border-radius: 10px; background: #fff"></span></button></div>
+<div style="position: relative; width: 96px; height: 96px">
+<svg width="96" height="96" viewBox="0 0 96 96" aria-hidden="true"><defs><radialGradient id="orb" cx=".4" cy=".35" r=".7"><stop offset="0" stop-color="#9BE7FF"/><stop offset=".6" stop-color="#38B9F0"/><stop offset="1" stop-color="#1680C7"/></radialGradient></defs><path d="M88.0 48.0L95.0 48.0 M87.4 54.9L94.3 56.2 M85.6 61.7L92.2 64.1 M82.6 68.0L88.7 71.5 M78.6 73.7L84.0 78.2 M73.7 78.6L78.2 84.0 M68.0 82.6L71.5 88.7 M61.7 85.6L64.1 92.2 M54.9 87.4L56.2 94.3 M48.0 88.0L48.0 95.0 M41.1 87.4L39.8 94.3 M34.3 85.6L31.9 92.2 M28.0 82.6L24.5 88.7 M22.3 78.6L17.8 84.0 M17.4 73.7L12.0 78.2 M13.4 68.0L7.3 71.5 M10.4 61.7L3.8 64.1 M8.6 54.9L1.7 56.2 M8.0 48.0L1.0 48.0 M8.6 41.1L1.7 39.8 M10.4 34.3L3.8 31.9 M13.4 28.0L7.3 24.5 M17.4 22.3L12.0 17.8 M22.3 17.4L17.8 12.0 M28.0 13.4L24.5 7.3 M34.3 10.4L31.9 3.8 M41.1 8.6L39.8 1.7 M48.0 8.0L48.0 1.0 M54.9 8.6L56.2 1.7 M61.7 10.4L64.1 3.8 M68.0 13.4L71.5 7.3 M73.7 17.4L78.2 12.0 M78.6 22.3L84.0 17.8 M82.6 28.0L88.7 24.5 M85.6 34.3L92.2 31.9 M87.4 41.1L94.3 39.8" stroke="rgba(255,255,255,.75)" stroke-width="2" stroke-linecap="round"/><circle cx="48" cy="48" r="33" fill="url(#orb)" stroke="rgba(255,255,255,.85)" stroke-width="2"/></svg>
+<div style="position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center"><span class="tn" style="font-size: 17px; font-weight: 700; line-height: 1; color: #06173A">34 min</span><span style="font-size: 10px; font-weight: 700; color: #06173A">to Office</span></div>
+</div>
+<div role="group" aria-label="Destination" style="display: flex; gap: 10px; margin-top: 2px">
+<button aria-label="Home" style="width: 52px; height: 52px; border-radius: 12px; border: 0; background: #EEF2FA; display: flex; align-items: center; justify-content: center; padding: 0"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#2A3B66" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/></svg></button>
+<button aria-label="Office, selected" style="width: 52px; height: 52px; border-radius: 12px; border: 0; background: #4C6FFF; display: flex; align-items: center; justify-content: center; padding: 0"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 7h2M14 7h2M8 11h2M14 11h2M10 21v-4h4v4"/></svg></button>
+<button aria-label="Fuel" style="width: 52px; height: 52px; border-radius: 12px; border: 0; background: #EEF2FA; display: flex; align-items: center; justify-content: center; padding: 0"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#2A3B66" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M5 21V5a2 2 0 012-2h6a2 2 0 012 2v16M3 21h14M8 7h4M15 9h2l2 2v6a1.5 1.5 0 01-3 0v-3h-1"/></svg></button>
+<button aria-label="Parked car" style="width: 52px; height: 52px; border-radius: 12px; border: 0; background: #EEF2FA; display: flex; align-items: center; justify-content: center; padding: 0"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#2A3B66" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="3"/><path d="M10 17V7h3a3 3 0 010 6h-3"/></svg></button>
+</div>
+</section>
+
+<div style="display: flex; flex-direction: column; gap: 14px; min-height: 0">
+<a href="Announce.dc.html" aria-label="Boarding pass, start flight" class="g" style="flex: 1.35; padding: 14px 20px; display: flex; flex-direction: column; justify-content: space-between; color: #fff">
+<div style="display: flex; justify-content: space-between; font-size: 12px; font-weight: 600; letter-spacing: .18em"><span style="color: #7FDBFA">IAMUVIN AIRLINES · UV 7014</span><span style="color: #C9D5EE">BOARDING PASS</span></div>
+<div style="display: flex; align-items: center; gap: 14px">
+<div style="display: flex; flex-direction: column"><span style="font-size: 36px; font-weight: 700; line-height: 1">DHW</span><span style="font-size: 12px; color: #C9D5EE">Dehiwala</span></div>
+<div style="flex: 1; display: flex; align-items: center; gap: 8px; padding-bottom: 12px"><span style="flex: 1; border-top: 1.5px dashed rgba(255,255,255,.35)"></span><svg width="22" height="22" viewBox="0 0 24 24" fill="#7FDBFA" aria-hidden="true"><path d="M21 16v-2l-8-5V3.5c0-.83-.67-1.5-1.5-1.5S10 2.67 10 3.5V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5z" transform="rotate(90 12 12)"/></svg><span style="flex: 1; border-top: 1.5px dashed rgba(255,255,255,.35)"></span></div>
+<div style="display: flex; flex-direction: column; align-items: flex-end"><span style="font-size: 36px; font-weight: 700; line-height: 1">CMB</span><span style="font-size: 12px; color: #C9D5EE">Colombo 03</span></div>
+</div>
+<div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; border-top: 1.5px dashed rgba(255,255,255,.18); padding-top: 10px">
+<span style="display: flex; flex-direction: column"><span style="font-size: 10px; font-weight: 600; letter-spacing: .14em; color: #C9D5EE">DEPART</span><span class="tn" style="font-size: 19px; font-weight: 600">17:52</span></span>
+<span style="display: flex; flex-direction: column"><span style="font-size: 10px; font-weight: 600; letter-spacing: .14em; color: #C9D5EE">FLIGHT</span><span class="tn" style="font-size: 19px; font-weight: 600">34 min</span></span>
+<span style="display: flex; flex-direction: column"><span style="font-size: 10px; font-weight: 600; letter-spacing: .14em; color: #C9D5EE">ARRIVE</span><span class="tn" style="font-size: 19px; font-weight: 600">18:26</span></span>
+<span style="display: flex; flex-direction: column; align-items: flex-end"><span style="font-size: 10px; font-weight: 600; letter-spacing: .14em; color: #C9D5EE">ROUTE</span><span style="font-size: 15px; font-weight: 600; color: #F5C76B; margin-top: 3px">Galle Rd</span></span>
+</div>
+</a>
+<section aria-label="Apps" class="g" style="flex: 1; padding: 10px 18px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: center; justify-items: center">
+<a href="#" aria-label="Navigate" style="width: 56px; height: 56px; display: flex; align-items: center; justify-content: center"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="19" r="2"/><path d="M8 19h7a3 3 0 000-6H9a3 3 0 010-6h7"/><path d="M18 4l2 3-2 3" stroke="#43C7F4"/></svg></a>
+<a href="#" aria-label="Music" style="width: 56px; height: 56px; display: flex; align-items: center; justify-content: center"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 15v-3a8 8 0 0116 0v3"/><rect x="3" y="14" width="4" height="7" rx="1.5" fill="#fff"/><rect x="17" y="14" width="4" height="7" rx="1.5" fill="#fff"/></svg></a>
+<a href="#" aria-label="Radio" style="width: 56px; height: 56px; display: flex; align-items: center; justify-content: center"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#43C7F4" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="2" fill="#fff" stroke="#fff"/><path d="M7.8 7.8a6 6 0 000 8.4M16.2 7.8a6 6 0 010 8.4M5 5a10 10 0 000 14M19 5a10 10 0 010 14"/></svg></a>
+<a href="#" aria-label="Phone" style="width: 56px; height: 56px; display: flex; align-items: center; justify-content: center"><svg width="28" height="28" viewBox="0 0 24 24" fill="#fff" aria-hidden="true"><path d="M6.6 10.8a15 15 0 006.6 6.6l2.2-2.2a1 1 0 011-.25 11.4 11.4 0 003.6.6 1 1 0 011 1V20a1 1 0 01-1 1A17 17 0 013 4a1 1 0 011-1h3.5a1 1 0 011 1c0 1.25.2 2.45.57 3.57a1 1 0 01-.25 1z"/></svg></a>
+<a href="#" aria-label="Telegram" style="width: 56px; height: 56px; display: flex; align-items: center; justify-content: center"><svg width="28" height="28" viewBox="0 0 24 24" fill="#43C7F4" aria-hidden="true"><path d="M21.5 3.5L2.5 10.8l6 2.2 2.2 6.5 3.3-4.2 5.2 3.9z"/></svg></a>
+<a href="#" aria-label="Trips" style="width: 56px; height: 56px; display: flex; align-items: center; justify-content: center"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/><circle cx="12" cy="15.5" r="1.6" fill="#43C7F4" stroke="#43C7F4"/></svg></a>
+<a href="#" aria-label="Fuel log" style="width: 56px; height: 56px; display: flex; align-items: center; justify-content: center"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M5 21V5a2 2 0 012-2h6a2 2 0 012 2v16M3 21h14M15 9h2l2 2v6a1.5 1.5 0 01-3 0v-3h-1"/><rect x="8" y="6" width="4" height="4" fill="#43C7F4" stroke="#43C7F4"/></svg></a>
+<a href="#" aria-label="Alarms and reminders" style="width: 56px; height: 56px; display: flex; align-items: center; justify-content: center"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M4 4l3 2.5M20 4l-3 2.5"/></svg></a>
+</section>
+</div>
+
+<section aria-label="Live location" class="g" style="padding: 0; overflow: hidden; display: flex; flex-direction: column">
+<div style="height: 64px; padding: 0 12px 0 16px; display: flex; align-items: center; justify-content: space-between; flex-shrink: 0"><span style="font-size: 20px; font-weight: 600">Live location</span><span style="display: flex; gap: 8px"><button aria-label="Open map" style="width: 44px; height: 44px; border-radius: 12px; border: 0; background: rgba(255,255,255,.14); display: flex; align-items: center; justify-content: center; padding: 0"><svg width="20" height="20" viewBox="0 0 24 24" fill="#fff" aria-hidden="true"><path d="M9 4L3 6v14l6-2 6 2 6-2V4l-6 2zm0 2v11l-4 1.3V7.3zm2 0l4 1.3v11L11 17z"/></svg></button><button aria-label="Centre on car" style="width: 44px; height: 44px; border-radius: 12px; border: 0; background: rgba(255,255,255,.14); display: flex; align-items: center; justify-content: center; padding: 0"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button></span></div>
+<div style="flex: 1; position: relative; background: #0D1A38">
+<svg width="100%" height="100%" viewBox="0 0 320 314" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+<g stroke="#22355F" stroke-width="7" fill="none"><path d="M-10 70L330 20"/><path d="M-10 170L330 120"/><path d="M-10 270L330 220"/><path d="M60 -10L110 330"/><path d="M190 -10L240 330"/></g>
+<g stroke="#1A2A4E" stroke-width="3" fill="none"><path d="M-10 120L330 70"/><path d="M-10 220L330 170"/><path d="M125 -10L175 330"/><path d="M255 -10L305 330"/><path d="M0 30L330 300"/></g>
+<path d="M-10 170L330 120" stroke="#3B5486" stroke-width="12" fill="none"/>
+<path d="M150 145L330 118" stroke="#43C7F4" stroke-width="5" fill="none" stroke-linecap="round"/>
+<path d="M20 162L95 151" stroke="#F0506E" stroke-width="5" fill="none" stroke-linecap="round"/>
+<text x="250" y="112" fill="#8FA3CC" font-family="Exo 2, sans-serif" font-size="11" transform="rotate(-8 250 112)">Galle Rd</text>
+<text x="74" y="40" fill="#5F739C" font-family="Exo 2, sans-serif" font-size="10" transform="rotate(81 74 40)">Hampden Ln</text>
+<g transform="translate(206 230)"><rect x="-10" y="-10" width="20" height="20" rx="5" fill="#2E4A85"/><path d="M-4 -4h6a3 3 0 010 6h-6zM-4 2v4" stroke="#fff" stroke-width="1.6" fill="none"/></g>
+<g transform="translate(96 84)"><rect x="-10" y="-10" width="20" height="20" rx="5" fill="#2E4A85"/><path d="M-4 5V-4h5l3 4-3 4" stroke="#fff" stroke-width="1.6" fill="none"/></g>
+<circle cx="150" cy="146" r="22" fill="#FFFFFF" style="filter: drop-shadow(0 6px 10px rgba(0,0,0,.4))"/><path d="M144 154l6-16 6 16-6-4z" fill="#0D1A38"/>
+</svg>
+</div>
+</section>
+
+</div>
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"night":{"editor":"boolean","default":false},"$preview":{"width":1280,"height":720}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const night = this.props.night ?? false;
+    return { hi: night ? '#F5C76B' : '#FFFFFF', night: night, day: !night };
+  }
+}
+</script>
+</body>
+</html>
