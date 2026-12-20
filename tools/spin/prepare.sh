@@ -2,6 +2,9 @@
 # Car stage frames: Nano Banana PNGs -> 960 px WebP in app/src/main/assets/car/.
 # Usage: tools/spin/prepare.sh <folder with car_000.png … car_315.png and car_XXX_lights.png>
 # 960 px is what CarStage decodes to anyway; WebP keeps the APK small and strips metadata.
+# Then cut the studio out (transparent WebP, same canvas), reading untouched frames, in a venv:
+#   python3 -m venv "$TMPDIR/spin" && "$TMPDIR/spin/bin/pip" install "rembg[cpu]==2.0.94" scipy pillow
+#   U2NET_HOME="$TMPDIR/u2net" "$TMPDIR/spin/bin/python" -I tools/spin/cut.py app/src/main/assets/car <studio frames>
 set -euo pipefail
 src="${1:?folder with car_*.png}"
 out="$(cd "$(dirname "$0")/../.." && pwd)/app/src/main/assets/car"
