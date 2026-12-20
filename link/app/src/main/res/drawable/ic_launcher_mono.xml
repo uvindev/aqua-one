@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Adaptive icon monochrome layer (themed icons): "road to the horizon" (canvas board 10) in one colour. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#FFFFFFFF" android:fillType="evenOdd" android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="2.6" android:strokeLineJoin="round"
+        android:pathData="M54,31 L84.1,97 L23.9,97 Z M54,42.5 L71.3,97 L36.7,97 Z" />
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M53.2,51.8 A0.8,0.8 0 0 1 54.8,51.8 V53.7 A0.8,0.8 0 0 1 53.2,53.7 Z M52.8,60.7 A1.2,1.2 0 0 1 55.2,60.7 V63.8 A1.2,1.2 0 0 1 52.8,63.8 Z M52.3,71.7 A1.7,1.7 0 0 1 55.7,71.7 V77.3 A1.7,1.7 0 0 1 52.3,77.3 Z M51.7,87.3 A2.3,2.3 0 0 1 56.3,87.3 V94.7 A2.3,2.3 0 0 1 51.7,94.7 Z" />
+</vector>

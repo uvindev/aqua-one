@@ -1,5 +1,25 @@
 <?xml version="1.0" encoding="utf-8"?>
-<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <path android:strokeColor="@color/champagne" android:strokeWidth="2.5" android:pathData="M54,32a22,22 0,1 1,0 44a22,22 0,1 1,0 -44z" />
-    <path android:fillColor="@color/signal" android:pathData="M54,48a6,6 0,1 1,0 12a6,6 0,1 1,0 -12z" />
+<!-- Adaptive icon foreground: "road to the horizon" (canvas board 10). The legs run past the safe zone on purpose: the mask cuts them. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillType="evenOdd" android:strokeWidth="2.6" android:strokeLineJoin="round"
+        android:pathData="M54,31 L84.1,97 L23.9,97 Z M54,42.5 L71.3,97 L36.7,97 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="54" android:startY="31" android:endX="54" android:endY="90">
+                <item android:offset="0" android:color="#FF2FE6A0" />
+                <item android:offset="0.5" android:color="#FF45C8F5" />
+                <item android:offset="1" android:color="#FF9180FF" />
+            </gradient>
+        </aapt:attr>
+        <aapt:attr name="android:strokeColor">
+            <gradient android:type="linear" android:startX="54" android:startY="31" android:endX="54" android:endY="90">
+                <item android:offset="0" android:color="#FF2FE6A0" />
+                <item android:offset="0.5" android:color="#FF45C8F5" />
+                <item android:offset="1" android:color="#FF9180FF" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:fillColor="#FFF7931A"
+        android:pathData="M53.2,51.8 A0.8,0.8 0 0 1 54.8,51.8 V53.7 A0.8,0.8 0 0 1 53.2,53.7 Z M52.8,60.7 A1.2,1.2 0 0 1 55.2,60.7 V63.8 A1.2,1.2 0 0 1 52.8,63.8 Z M52.3,71.7 A1.7,1.7 0 0 1 55.7,71.7 V77.3 A1.7,1.7 0 0 1 52.3,77.3 Z M51.7,87.3 A2.3,2.3 0 0 1 56.3,87.3 V94.7 A2.3,2.3 0 0 1 51.7,94.7 Z" />
 </vector>
