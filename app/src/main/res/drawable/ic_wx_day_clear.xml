@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Clear sky: a sun in the same style as the design's moon. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="92dp" android:height="74dp" android:viewportWidth="92" android:viewportHeight="74">
+    <path android:pathData="M46 21a16 16 0 1 0 0.01 0z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="30" android:startY="21" android:endX="62" android:endY="53" android:startColor="#FFE08A" android:endColor="#F5A623"/>
+        </aapt:attr>
+    </path>
+    <path android:strokeColor="#FFD36B" android:strokeWidth="3" android:strokeLineCap="round"
+        android:pathData="M46 6v7M46 61v7M18 37h7M67 37h7M26 17l5 5M61 52l5 5M26 57l5-5M61 22l5-5"/>
+</vector>

@@ -1,18 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <selector xmlns:android="http://schemas.android.com/apk/res/android">
-    <item android:state_selected="true">
-        <shape>
-            <gradient android:angle="270" android:startColor="#3A3122" android:endColor="#231E15" />
-            <stroke android:width="2dp" android:color="@color/champagne" />
-            <corners android:radius="18dp" />
-        </shape>
-    </item>
-    <item>
-        <layer-list>
-            <item><shape><gradient android:angle="270" android:startColor="#40FFFFFF" android:endColor="#0DFFFFFF" /><corners android:radius="18dp" /></shape></item>
-            <item android:left="1dp" android:top="1dp" android:right="1dp" android:bottom="1dp">
-                <shape><gradient android:angle="270" android:startColor="#FF262A31" android:endColor="#FF181A1F" /><corners android:radius="17dp" /></shape>
-            </item>
-        </layer-list>
-    </item>
+    <item android:state_selected="true"><shape><solid android:color="#4C6FFF"/><corners android:radius="14dp"/></shape></item>
+    <item><shape><solid android:color="#1FFFFFFF"/><stroke android:width="1dp" android:color="#1CFFFFFF"/><corners android:radius="14dp"/></shape></item>
 </selector>

@@ -113,7 +113,7 @@ check "the private /where reply behind it still arrives" "q \"sys.exit(0 if any(
 check "/start unknown action with a live nonce refused" "q \"sys.exit(0 if any(x['p'].get('text','')==\\\"That action isn't supported.\\\" for x in c) else 1)\""
 
 echo "== Hazard mark (hold the car)"
-$A shell input swipe 200 360 200 360 900; sleep 1  # on the car: the map sits to its right
+$A shell input swipe 268 166 268 166 900; sleep 1  # hold the car (0.8.0: top of the left card)
 check "hazard stored" "$A shell run-as com.iamuvin.copilot cat shared_prefs/aqua.xml | grep -q 'hazards'"
 
 echo "== Drive 1: trip, live location, speeding"

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Weather art in the design's style (docs/design/Main.dc.html): sun or moon, cloud, rain. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="92dp" android:height="74dp" android:viewportWidth="92" android:viewportHeight="74">
+    <path android:pathData="M58 6 a13 13 0 1 0 16 17 A11 11 0 0 1 58 6z">
+        <aapt:attr name="android:fillColor"><gradient android:type="linear" android:startX="58" android:startY="6" android:endX="78" android:endY="30" android:startColor="#C6B6FF" android:endColor="#7C6CF0"/></aapt:attr>
+    </path>
+</vector>

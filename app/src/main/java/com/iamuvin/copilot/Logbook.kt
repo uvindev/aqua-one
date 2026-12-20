@@ -64,6 +64,12 @@ object Logbook {
         return t.optInt("max") to (t.optDouble("over", 0.0) / 60).roundToInt()
     }
 
+    /** Flight score of the trip under way, else the last one: the Mini App's formula, 100 − 4 per harsh brake or start − 2 per minute over. */
+    fun score(c: Context): Int? {
+        val t = (p(c).getString("trip", null) ?: p(c).getString("last_trip", null))?.let { JSONObject(it) } ?: return null
+        return (100 - 4 * t.optDouble("hb", 0.0).toInt() - 4 * t.optDouble("ha", 0.0).toInt() - 2 * (t.optDouble("over", 0.0) / 60).roundToInt()).coerceIn(0, 100)
+    }
+
     /** The last finished trip for the Mini App: [km×10, min, top, avg, min over the limit, harsh brakes, harsh accels, end unix s]. */
     fun tripArray(c: Context): org.json.JSONArray? {
         val t = p(c).getString("last_trip", null)?.let { JSONObject(it) } ?: return null

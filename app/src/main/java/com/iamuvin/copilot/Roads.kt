@@ -90,7 +90,8 @@ object Roads {
     // ---- Google Routes (traffic-aware ETA): the only live traffic that covers Sri Lanka -------------
 
     /** Seconds with traffic and without (Google's static duration) from here to [to] ("lat,lng"), or null. Blocking. */
-    fun routeDelay(c: Context, la: Double, lo: Double, to: String): Pair<Int, Int>? {
+    /** (duration s, static duration s, distance m) to [to], or null. The distance comes back with its own answer, never shared. */
+    fun routeDelay(c: Context, la: Double, lo: Double, to: String): Triple<Int, Int, Int>? {
         val p = MainActivity.prefs(c)
         val k = p.getString("google_key", null)?.takeIf { it.isNotBlank() } ?: return null
         // Stays free: at most 140 calls a day, counted here, under the 150/day quota set in Google Cloud.
@@ -123,8 +124,11 @@ object Roads {
         }
         val r = JSONObject(conn.inputStream.bufferedReader().use { it.readText() }).optJSONArray("routes")?.optJSONObject(0) ?: return null
         fun secs(v: String) = v.removeSuffix("s").toDoubleOrNull()?.roundToInt()
-        return (secs(r.optString("duration")) ?: return null) to (secs(r.optString("staticDuration")) ?: return null)
+        return Triple(secs(r.optString("duration")) ?: return null, secs(r.optString("staticDuration")) ?: return null, r.optInt("distanceMeters"))
     }
+
+    /** The signing certificate's SHA-1 for X-Android-Cert (Routes, Maps Static). */
+    fun certSha1(c: Context): String = signingSha1(c) ?: RELEASE_SHA1
 
     /** SHA-1 of the app's signing certificate, upper-case hex without colons, as Google's Android key restriction expects. */
     private fun signingSha1(c: Context): String? = try {

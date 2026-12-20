@@ -101,4 +101,14 @@ class LogicTest {
         val bad = java.util.Base64.getUrlDecoder().decode(sealed).also { it[20] = (it[20].toInt() xor 1).toByte() }
         assertTrue(fails { Live.open(key, "chanA", java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(bad)) })
     }
+
+    // Boarding pass codes: first letter, then the next two consonants (vowels only to fill).
+    @Test fun airportCodes() {
+        assertEquals("DHW", MainActivity.code("Dehiwala"))
+        assertEquals("CLM", MainActivity.code("Colombo 03"))
+        assertEquals("HMO", MainActivity.code("Home"))
+        assertEquals("OFC", MainActivity.code("office"))
+        assertEquals("—", MainActivity.code("123"))
+        assertEquals("AI", MainActivity.code("Ai"))
+    }
 }

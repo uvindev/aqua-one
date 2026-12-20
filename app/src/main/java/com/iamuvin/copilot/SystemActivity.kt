@@ -75,7 +75,7 @@ class SystemActivity : Activity() {
         left.addView(TextView(this).apply {
             text = "System"
             textSize = 38f
-            typeface = resources.getFont(R.font.instrument_serif)
+            typeface = resources.getFont(R.font.exo2_600)
         })
         left.addView(label("${MainActivity.callSign(this)} ${BuildConfig.VERSION_NAME}"))
 
@@ -308,7 +308,7 @@ class SystemActivity : Activity() {
         isAllCaps = true
         letterSpacing = 0.18f
         textSize = 12f
-        typeface = resources.getFont(R.font.schibsted_500)
+        typeface = resources.getFont(R.font.exo2_500)
         setTextColor(getColor(R.color.text3))
         setPadding(0, dp(top), 0, dp(4))
     }
@@ -316,7 +316,7 @@ class SystemActivity : Activity() {
     private fun action(s: String, color: Int = R.color.text, onClick: () -> Unit) = TextView(this).apply {
         text = s
         textSize = 18f
-        typeface = resources.getFont(R.font.schibsted_500)
+        typeface = resources.getFont(R.font.exo2_500)
         setTextColor(getColor(color))
         gravity = Gravity.CENTER_VERTICAL
         minHeight = dp(64)

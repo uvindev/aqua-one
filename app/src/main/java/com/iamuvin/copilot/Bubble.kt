@@ -30,7 +30,7 @@ class Bubble(private val c: Context, private val onTap: () -> Unit, private val 
 
     private val dot = View(c).apply { background = c.getDrawable(R.drawable.bg_dot)?.mutate() }
     private val speed = TextView(c).apply {
-        typeface = c.resources.getFont(R.font.schibsted_500)
+        typeface = c.resources.getFont(R.font.exo2_500)
         fontFeatureSettings = "tnum"
         textSize = 26f
         letterSpacing = -0.02f
@@ -38,7 +38,7 @@ class Bubble(private val c: Context, private val onTap: () -> Unit, private val 
         text = "0"
     }
     private val unit = TextView(c).apply {
-        typeface = c.resources.getFont(R.font.schibsted_500)
+        typeface = c.resources.getFont(R.font.exo2_500)
         textSize = 11f
         letterSpacing = 0.18f
         setTextColor(c.getColor(R.color.text3))

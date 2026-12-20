@@ -43,7 +43,7 @@ class AppsActivity : Activity() {
             addView(TextView(context).apply {
                 text = "Apps"
                 textSize = 44f
-                typeface = resources.getFont(R.font.instrument_serif)
+                typeface = resources.getFont(R.font.exo2_600)
                 setTextColor(getColor(R.color.text))
                 setPadding((32 * d).toInt(), (20 * d).toInt(), 0, (12 * d).toInt())
             })

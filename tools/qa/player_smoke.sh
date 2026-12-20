@@ -30,12 +30,12 @@ echo "cold start ms: ${times[*]}"
 for t in "${times[@]}"; do check "cold start $t ms under 1500" "[ ${t:-9999} -lt 1500 ]"; done
 sleep 12; shot 01_home
 
-# Dock (1280×720): six tiles, centres at x ≈ 120 328 535 742 949 1157, y 640.
-declare -a TILES=("535 Phone com.imotor.contacts" "742 Radio com.imotor.fmam" "949 Music com.imotor.btmusic")
+# 0.8.0 cockpit (1280×720): rail x 56; app grid (middle column) row 1 y 596: Navigate 516, Music 629, Radio 741, Phone 854.
+declare -a TILES=("629 Music com.imotor.btmusic" "741 Radio com.imotor.fmam" "854 Phone com.imotor.contacts")
 for row in "${TILES[@]}"; do
   read -r x name pkg <<< "$row"
-  tap "$x" 640 3; now=$(top); shot "tile_$name"
-  check "$name tile opens $pkg" "[[ '$now' == $pkg/* ]]"
+  tap "$x" 596 3; now=$(top); shot "app_$name"
+  check "$name opens $pkg" "[[ '$now' == $pkg/* ]]"
   # The co-pilot pill floats over other apps (Bubble): shown when no Aqua One screen is visible.
   [ "$name" = Radio ] && check "pill over $name" "adbp shell dumpsys window windows | grep -q 'Window{.*com.iamuvin.copilot}'"
   adbp shell input keyevent HOME; sleep 2
@@ -43,25 +43,26 @@ done
 check "Home returns to Aqua One" "[[ '$(top)' == com.iamuvin.copilot/.MainActivity ]]"
 check "CarPlay resolves (not launched)" "adbp shell cmd package resolve-activity --brief -n com.imotor.phoneconnect/.Carplay | grep -q Carplay"
 
-# Limit chips persist across a restart.
-tap 858 428 1; shot chip50
-adbp shell am force-stop com.iamuvin.copilot; home; sleep 6; shot chip50_after_restart
-tap 1011 428 1 # back to 70
+# Settings sheet (rail, bottom): limit chips persist across a restart. Chips y 190: 50 185, 70 488, 120 791, 150 1094.
+tap 56 660 1; tap 185 190 1; shot chip50
+adbp shell am force-stop com.iamuvin.copilot; home; sleep 6; tap 56 660 1; shot chip50_after_restart
+tap 488 190 1 # back to 70
+tap 1208 72 1 # close
 
 # Car swipe (no crash), clock long-press opens System.
-adbp shell input swipe 600 350 250 350 300; sleep 1; shot swipe
-adbp shell input swipe 110 50 110 52 900; sleep 3
+adbp shell input swipe 330 160 150 160 300; sleep 1; shot swipe
+adbp shell input swipe 140 45 140 47 900; sleep 3
 check "clock long-press opens System" "[[ '$(top)' == com.iamuvin.copilot/.SystemActivity ]]"
 shot system; adbp shell input keyevent BACK; sleep 2
 
-# Navigate and More (3×3 grid; tile centres x 224 639 1054, y 200 400 600; CarPlay at 224,600 is skipped).
-tap 120 640; shot navigate; adbp shell input keyevent BACK; sleep 1
-for cell in "224 200 trips" "639 200 fuel" "1054 200 reminders" "224 400 parked" "639 400 weather" "1054 400 telegram"; do
-  read -r x y name <<< "$cell"
-  tap 1136 640; tap "$x" "$y"; shot "more_$name"; adbp shell input keyevent BACK; sleep 1
+# Rail sheets: Navigate, Trips, Messages, Weather; the In flight preview and back to Home.
+for cell in "248 navigate" "308 trips" "368 messages" "428 weather"; do
+  read -r y name <<< "$cell"; tap 56 "$y"; shot "rail_$name"; adbp shell input keyevent BACK; sleep 1
 done
-tap 1136 640; tap 639 600 3
-check "More › Stock apps opens the drawer" "[[ '$(top)' == com.iamuvin.copilot/.AppsActivity ]]"
+tap 56 188; shot in_flight_preview; tap 56 128
+# Settings › Stock apps (sheet row y 350: System 185, Stock apps 488, CarPlay 791 skipped, Parked 1094).
+tap 56 660 1; tap 488 350 3
+check "Settings › Stock apps opens the drawer" "[[ '$(top)' == com.iamuvin.copilot/.AppsActivity ]]"
 shot apps; adbp shell input keyevent BACK; sleep 2
 
 # Speed sources: never run `dumpsys location` here. On this player it calls IGnssDebug::getDebugData, which the GNSS

@@ -1,14 +1,25 @@
 <resources>
-    <color name="bg">#0B0C0E</color>
-    <color name="surface">#16181C</color>
-    <color name="surface2">#1D2025</color>
-    <color name="hairline">#2A2D33</color>
-    <color name="text">#F3F1EC</color>
-    <color name="text2">#A3A6AD</color>
-    <color name="text3">#6B6F77</color>
-    <color name="champagne">#CBB089</color>
+    <!-- IAMUVIN Airlines (docs/DESIGN.md). Orange is only for the IAMUVIN mark, speaking or listening, and alerts. -->
+    <color name="text">#FFFFFF</color>
+    <color name="text2">#C9D5EE</color>
+    <color name="text3">#8FA3CC</color>
+    <color name="cyan">#45C8F5</color>
+    <color name="cyan_soft">#7FDBFA</color>
+    <color name="selected">#4C6FFF</color>
+    <color name="grad_a">#2FE6A0</color>
+    <color name="grad_b">#45C8F5</color>
+    <color name="grad_c">#9180FF</color>
+    <color name="amber">#F5C76B</color>
+    <color name="alert">#F0506E</color>
     <color name="signal">#F7931A</color>
-    <color name="amber">#E9B872</color>
-    <color name="alert">#E5484D</color>
-    <color name="night_bg">#050506</color>
+    <color name="navy">#0B1530</color>
+    <color name="ink">#06173A</color>
+    <color name="dest_ink">#2A3B66</color>
+    <!-- Kept for screens not yet restyled (System, Apps, dialogs). -->
+    <color name="bg">#0B1530</color>
+    <color name="surface">#13254F</color>
+    <color name="surface2">#1A3160</color>
+    <color name="hairline">#2E4A85</color>
+    <color name="champagne">#FFFFFF</color>
+    <color name="night_bg">#050A18</color>
 </resources>

@@ -3,47 +3,61 @@ package com.iamuvin.copilot
 import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
-import android.graphics.Paint
 import android.graphics.Matrix
+import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.SweepGradient
 import android.util.AttributeSet
 import android.view.View
 import android.view.animation.DecelerateInterpolator
 import kotlin.math.cos
-import kotlin.math.min
 import kotlin.math.sin
 
 /**
- * Modern luxury speedometer: one thin 270° arc that fills and softly glows in the speed colour (champagne, amber,
- * red), quiet dots every 20 km/h with only 0, 60, 120 and 180 labelled, and a small white marker at the limit.
- * The large digital speed sits in the centre (layout). The fill glides to each 1 Hz reading; it is part of the speed
- * readout, the one thing allowed to move while driving (CLAUDE.md rule 5).
+ * The IAMUVIN Airlines speed gauge (docs/design): a gradient arc, green #2FE6A0 → cyan #45C8F5 → violet #9180FF,
+ * over a faint track and a dim copy of the whole gradient, filled up to the speed, with a white knob at the speed,
+ * ticks every 20 km/h and an amber marker at the limit. [big] = the 240° in-flight gauge (520×390, max 160);
+ * otherwise the 200° boarding gauge (260×156, max 140). Geometry is the design's, scaled to the view's width.
+ * The fill glides to each reading: it is the speed readout, the one thing allowed to move while driving (rule 5).
  */
 class SpeedGauge(context: Context, attrs: AttributeSet?) : View(context, attrs) {
 
+    var big = false
+        set(v) { field = v; spectrum = null; invalidate() }
+
     private val d = resources.displayMetrics.density
-    private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 8 * d; strokeCap = Paint.Cap.ROUND; color = 0x1FFFFFFF }
-    // Flat ends on the fill: a round cap at the start would reach back across the gradient seam and show red.
-    private val fill = Paint(track).apply { color = context.getColor(R.color.champagne); strokeCap = Paint.Cap.BUTT }
-    private val glow = Paint(track).apply { strokeWidth = 20 * d; strokeCap = Paint.Cap.BUTT }
-    private val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x59FFFFFF }
+    private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; color = 0x1FFFFFFF }
+    private val dim = Paint(track).apply { alpha = 72 } // the whole gradient at .28
+    private val fill = Paint(track)
+    private val tick = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x99FFFFFF.toInt(); strokeCap = Paint.Cap.ROUND }
     private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = context.getColor(R.color.text3)
+        color = context.getColor(R.color.text2)
         textAlign = Paint.Align.CENTER
-        typeface = resources.getFont(R.font.schibsted_500)
+        typeface = resources.getFont(R.font.exo2_500)
         fontFeatureSettings = "tnum"
-        textSize = 13 * d
     }
-    private val marker = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFFFFF.toInt(); strokeWidth = 3 * d; strokeCap = Paint.Cap.ROUND }
+    private val knob = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFFFFF.toInt() }
+    private val knobRim = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val marker = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = context.getColor(R.color.amber); strokeCap = Paint.Cap.ROUND }
     private val arc = RectF()
+    private var spectrum: SweepGradient? = null
     private var shown = 0f
     private var limit = 70
     private var glide: ValueAnimator? = null
 
+    // Design geometry, in its own viewBox units: centre, radius, stroke, start angle (clockwise from 3 o'clock), sweep.
+    private val vbW get() = if (big) 480f else 260f
+    private val cx0 get() = if (big) 240f else 130f
+    private val cy0 get() = if (big) 240f else 132f
+    private val r0 get() = if (big) 200f else 104f
+    private val stroke0 get() = if (big) 18f else 12f
+    private val start get() = if (big) 150f else 170f
+    private val sweep get() = if (big) 240f else 200f
+    private val max get() = if (big) 160f else 140f
+
     fun setSpeed(kmh: Float) {
         glide?.cancel()
-        glide = ValueAnimator.ofFloat(shown, kmh.coerceIn(0f, MAX)).apply {
+        glide = ValueAnimator.ofFloat(shown, kmh.coerceIn(0f, max)).apply {
             duration = 900
             interpolator = DecelerateInterpolator(1.4f)
             addUpdateListener { shown = it.animatedValue as Float; invalidate() }
@@ -51,82 +65,77 @@ class SpeedGauge(context: Context, attrs: AttributeSet?) : View(context, attrs) 
         }
     }
 
-    /** The speed colour (champagne, amber, red) for the fill and its glow. */
-    fun setColour(c: Int) {
-        if (fill.color == c) return
-        fill.color = c
-        glow.color = (c and 0x00FFFFFF) or 0x33000000
-        invalidate()
-    }
+    /** The speed number carries the warning colour; the arc keeps its gradient. Kept for the old call sites. */
+    @Suppress("UNUSED_PARAMETER") fun setColour(c: Int) {}
 
-    /** The limit in use, marked on the arc. */
-    fun setLimit(kmh: Int) {
-        if (limit == kmh) return
-        limit = kmh
-        invalidate()
-    }
+    fun setLimit(kmh: Int) { if (limit != kmh) { limit = kmh; invalidate() } }
 
-    private fun angle(v: Float) = START + SWEEP * (v.coerceIn(0f, MAX) / MAX)
+    private fun angle(v: Float) = start + sweep * (v.coerceIn(0f, max) / max)
 
-    /**
-     * The fill's colours along the arc, revealed as the speed climbs: blue, green, champagne up to the limit, then
-     * amber and red above it (Apple dark-mode colours). Rebuilt only when the size or the limit changes.
-     */
-    private fun spectrum(cx: Float, cy: Float): SweepGradient {
-        val key = "${cx}x${cy}@$limit"
-        spectrumCache?.takeIf { spectrumKey == key }?.let { return it }
-        fun at(v: Float) = (SWEEP * (v.coerceIn(0f, MAX) / MAX)) / 360f
-        val l = limit.toFloat()
-        val stops = mutableListOf(0f to BLUE, at(l * 0.5f) to GREEN, at(l) to CHAMPAGNE, at(l + 5) to AMBER, at(l + 10) to RED, at(MAX) to DEEP_RED)
-        for (i in 1 until stops.size) if (stops[i].first <= stops[i - 1].first) stops[i] = (stops[i - 1].first + 0.001f) to stops[i].second
-        val g = SweepGradient(cx, cy, stops.map { it.second }.toIntArray(), stops.map { it.first.coerceAtMost(1f) }.toFloatArray())
-        g.setLocalMatrix(Matrix().apply { setRotate(START, cx, cy) }) // the gradient starts where the arc starts
-        spectrumCache = g
-        spectrumKey = key
-        return g
-    }
-    private var spectrumCache: SweepGradient? = null
-    private var spectrumKey = ""
+    override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) { spectrum = null }
 
     override fun onDraw(c: Canvas) {
-        val pad = 16 * d
-        val r = min(width / 2f, height / 2f + 12 * d) - pad
-        val cx = width / 2f
-        val cy = height / 2f + 10 * d
+        val s = width / vbW
+        val cx = cx0 * s
+        val cy = cy0 * s
+        val r = r0 * s
+        val sw = stroke0 * s
         arc.set(cx - r, cy - r, cx + r, cy + r)
-        if (glow.color == 0) glow.color = 0x33CBB089
-        c.drawArc(arc, START, SWEEP, false, track)
-        if (shown > 0.5f) {
-            fill.shader = spectrum(cx, cy)
-            c.drawArc(arc, START, SWEEP * shown / MAX, false, glow)
-            c.drawArc(arc, START, SWEEP * shown / MAX, false, fill)
+        listOf(track, dim, fill).forEach { it.strokeWidth = sw }
+        if (spectrum == null) {
+            // The gradient's seam sits mid-gap, where nothing is drawn, so the round caps never show the wrong colour.
+            val f = sweep / 360f
+            val g = (1 - f) / 2
+            spectrum = SweepGradient(cx, cy, intArrayOf(GREEN, GREEN, CYAN, VIOLET, VIOLET), floatArrayOf(0f, g, g + f / 2, g + f, 1f))
+                .apply { setLocalMatrix(Matrix().apply { setRotate(start - g * 360f, cx, cy) }) }
         }
-        // Quiet dots every 20, labels only at 0, 60, 120, 180.
-        val rd = r - 18 * d
-        for (v in 0..MAX.toInt() step 20) {
+        dim.shader = spectrum
+        dim.alpha = if (big) 72 else 255 // boarding: the design's full gradient, lit; in flight: dim, filled to the speed
+        fill.shader = spectrum
+        c.drawArc(arc, start, sweep, false, track)
+        c.drawArc(arc, start, sweep, false, dim)
+        if (shown > 0.5f) c.drawArc(arc, start, sweep * shown / max, false, fill)
+
+        // Ticks every 20 inside the arc; labels inside the ticks (the boarding gauge leaves out its two ends).
+        tick.strokeWidth = (if (big) 2.5f else 2f) * s
+        label.textSize = (if (big) 14f else 11f) * s
+        val t1 = r - (if (big) 27f else 15f) * s
+        val t2 = r - (if (big) 37f else 22f) * s
+        val lr = r - (if (big) 60f else 38f) * s
+        var v = 0
+        while (v <= max.toInt()) {
             val a = Math.toRadians(angle(v.toFloat()).toDouble())
-            c.drawCircle(cx + rd * cos(a).toFloat(), cy + rd * sin(a).toFloat(), 1.8f * d, dot)
-            if (v % 60 == 0) {
-                val rl = r - 36 * d
-                c.drawText(v.toString(), cx + rl * cos(a).toFloat(), cy + rl * sin(a).toFloat() + label.textSize * 0.36f, label)
-            }
+            val ca = cos(a).toFloat(); val sa = sin(a).toFloat()
+            c.drawLine(cx + t1 * ca, cy + t1 * sa, cx + t2 * ca, cy + t2 * sa, tick)
+            if (big || (v != 0 && v != max.toInt())) c.drawText("$v", cx + lr * ca, cy + lr * sa + label.textSize * 0.36f, label)
+            v += 20
         }
-        // The limit: a short white marker across the arc.
+
+        // The limit: a short amber line across the arc.
         val la = Math.toRadians(angle(limit.toFloat()).toDouble())
-        val r1 = r - 9 * d
-        val r2 = r + 9 * d
-        c.drawLine(cx + r1 * cos(la).toFloat(), cy + r1 * sin(la).toFloat(), cx + r2 * cos(la).toFloat(), cy + r2 * sin(la).toFloat(), marker)
+        val m1 = r - sw * 0.9f; val m2 = r + sw * 0.9f
+        marker.strokeWidth = (if (big) 3.5f else 2.5f) * s
+        c.drawLine(cx + m1 * cos(la).toFloat(), cy + m1 * sin(la).toFloat(), cx + m2 * cos(la).toFloat(), cy + m2 * sin(la).toFloat(), marker)
+
+        // The knob at the speed, rimmed in the gradient's colour at that point.
+        val ka = Math.toRadians(angle(shown).toDouble())
+        val kx = cx + r * cos(ka).toFloat(); val ky = cy + r * sin(ka).toFloat()
+        val frac = shown / max
+        knobRim.color = if (frac < 0.5f) blend(GREEN, CYAN, frac * 2) else blend(CYAN, VIOLET, (frac - 0.5f) * 2)
+        knobRim.strokeWidth = (if (big) 4f else 3f) * s
+        val kr = (if (big) 13f else 8f) * s
+        c.drawCircle(kx, ky, kr, knob)
+        c.drawCircle(kx, ky, kr, knobRim)
+    }
+
+    private fun blend(a: Int, b: Int, t: Float): Int {
+        fun ch(sh: Int) = (((a shr sh) and 0xFF) * (1 - t) + ((b shr sh) and 0xFF) * t).toInt() shl sh
+        return (0xFF shl 24) or ch(16) or ch(8) or ch(0)
     }
 
     companion object {
-        private const val MAX = 180f
-        private const val START = 135f
-        private const val SWEEP = 270f
-        private const val BLUE = 0xFF64D2FF.toInt()
-        private const val GREEN = 0xFF30D158.toInt()
-        private const val CHAMPAGNE = 0xFFCBB089.toInt()
-        private const val AMBER = 0xFFFF9F0A.toInt()
-        private const val RED = 0xFFFF453A.toInt()
-        private const val DEEP_RED = 0xFFFF2D55.toInt()
+        private const val GREEN = 0xFF2FE6A0.toInt()
+        private const val CYAN = 0xFF45C8F5.toInt()
+        private const val VIOLET = 0xFF9180FF.toInt()
     }
 }
