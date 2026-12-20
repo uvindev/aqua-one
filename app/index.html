@@ -3,16 +3,16 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="color-scheme" content="dark">
-<meta name="theme-color" content="#0B1530">
+<meta name="color-scheme" content="light">
+<meta name="theme-color" content="#F6F7F9">
 <title>Aqua One</title>
 <meta name="description" content="Your Toyota Aqua at a glance, from Telegram.">
 <link rel="icon" href="data:,">
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <link rel="preload" href="fonts/exo2-600.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="fonts/exo2-400.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="app.css?v=0.7.15">
-<script type="module" src="app.js?v=0.7.15"></script>
+<link rel="stylesheet" href="app.css?v=0.8.2">
+<script type="module" src="app.js?v=0.8.2"></script>
 </head>
 <body>
 <div class="backdrop" aria-hidden="true"></div>
@@ -96,11 +96,11 @@
   <section id="actions" class="actions act" aria-labelledby="act-h" hidden>
     <h2 class="label" id="act-h">Send to the car</h2>
     <div class="grid" id="list">
-      <button type="button" data-a="go"><i class="tile blue" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3l7 18-7-4-7 4z"/></svg></i><span>Go to…</span></button>
-      <button type="button" data-a="home"><i class="tile green" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/></svg></i><span>Take me home</span></button>
-      <button type="button" data-a="say"><i class="tile pink" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 10v4h4l5 4V6L8 10zM16.5 9a4 4 0 010 6"/></svg></i><span>Say…</span></button>
-      <button type="button" data-a="spin"><i class="tile purple" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 11-2.6-5.9M20 4v5h-5"/></svg></i><span>Spin the car</span></button>
-      <button type="button" data-a="brief" class="wide"><i class="tile yellow" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M7 3h7l4 4v14H7zM10 12h5M10 16h5"/></svg></i><span>Read the briefing</span></button>
+      <button type="button" data-a="go" aria-label="Go to a place"><i class="tile blue" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3l7 18-7-4-7 4z"/></svg></i><span>Go to</span></button>
+      <button type="button" data-a="home" aria-label="Take me home"><i class="tile green" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/></svg></i><span>Home</span></button>
+      <button type="button" data-a="say" aria-label="Say something in the car"><i class="tile pink" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 10v4h4l5 4V6L8 10zM16.5 9a4 4 0 010 6"/></svg></i><span>Say</span></button>
+      <button type="button" data-a="spin" aria-label="Spin the car"><i class="tile purple" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 11-2.6-5.9M20 4v5h-5"/></svg></i><span>Spin</span></button>
+      <button type="button" data-a="brief" aria-label="Read the briefing"><i class="tile yellow" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M7 3h7l4 4v14H7zM10 12h5M10 16h5"/></svg></i><span>Briefing</span></button>
     </div>
     <form id="form" class="field" hidden>
       <label for="q" id="q-l">Where to?</label>
@@ -124,7 +124,7 @@
     <p class="sub" id="f-parked"></p>
     <div class="dial" aria-hidden="true">
       <svg viewBox="0 0 240 240" id="f-ring"></svg>
-      <svg viewBox="0 0 240 240" id="f-arrow" class="arrow"><path d="M120 34 L141 120 L120 108 L99 120 Z" fill="#45C8F5"/><path d="M120 108 L141 120 L120 206 L99 120 Z" fill="#45C8F5" opacity=".25"/></svg>
+      <svg viewBox="0 0 240 240" id="f-arrow" class="arrow"><path d="M120 34 L141 120 L120 108 L99 120 Z" fill="#111418"/><path d="M120 108 L141 120 L120 206 L99 120 Z" fill="#111418" opacity=".2"/></svg>
     </div>
     <p class="dist"><span id="f-dist">—</span><span class="unit" id="f-unit"></span></p>
     <p class="sub center" id="f-note" role="status">Finding you…</p>
