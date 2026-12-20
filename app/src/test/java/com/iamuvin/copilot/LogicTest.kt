@@ -111,4 +111,14 @@ class LogicTest {
         assertEquals("—", MainActivity.code("123"))
         assertEquals("AI", MainActivity.code("Ai"))
     }
+
+    // Aqua One Link v2: HMAC proofs differ by role and by nonce, and the comparison is exact.
+    @Test fun linkProofs() {
+        val a = PixelLink.mac("482913", "pixel", "00".repeat(16), "11".repeat(16))
+        assertEquals(64, a.length)
+        assertTrue(a != PixelLink.mac("482913", "player", "00".repeat(16), "11".repeat(16)))
+        assertTrue(a != PixelLink.mac("482914", "pixel", "00".repeat(16), "11".repeat(16)))
+        assertTrue(PixelLink.same(a, PixelLink.mac("482913", "pixel", "00".repeat(16), "11".repeat(16))))
+        assertTrue(!PixelLink.same(a, "0".repeat(64)))
+    }
 }

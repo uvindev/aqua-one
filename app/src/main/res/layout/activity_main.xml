@@ -679,9 +679,13 @@
                                 </FrameLayout>
                             </LinearLayout>
                             <FrameLayout
+                                android:id="@+id/etaRing"
                                 android:layout_width="96dp"
                                 android:layout_height="96dp"
-                                android:layout_marginTop="6dp">
+                                android:layout_marginTop="6dp"
+                                android:clickable="true"
+                                android:contentDescription="Next calendar destination"
+                                android:focusable="true">
                                 <com.iamuvin.copilot.Orb
                                     android:layout_width="match_parent"
                                     android:layout_height="match_parent" />
@@ -951,6 +955,22 @@
                         </LinearLayout>
                     </LinearLayout>
                 </LinearLayout>
+                <!-- The Pixel was linked before but isn't here 20 s after start: one tap opens the Wi-Fi panel. -->
+                <TextView
+                    android:id="@+id/connectPixel"
+                    android:layout_width="match_parent"
+                    android:layout_height="64dp"
+                    android:layout_gravity="bottom"
+                    android:background="@drawable/bg_connect_card"
+                    android:drawableStart="@drawable/ic_rail_home"
+                    android:drawablePadding="16dp"
+                    android:fontFamily="@font/exo2_600"
+                    android:gravity="center_vertical"
+                    android:paddingHorizontal="22dp"
+                    android:text="Connect the Pixel: tap to join its hotspot"
+                    android:textColor="@color/text"
+                    android:textSize="18sp"
+                    android:visibility="gone" />
             </FrameLayout>
         </LinearLayout>
     </LinearLayout>
@@ -982,6 +1002,7 @@
             <TextView android:id="@+id/moreApps" style="@style/SheetItem" android:text="Stock apps" />
             <TextView android:id="@+id/moreCarPlay" style="@style/SheetItem" android:text="CarPlay" />
             <TextView android:id="@+id/moreParked" style="@style/SheetItem" android:text="Parked car" />
+            <TextView android:id="@+id/moreTurb" style="@style/SheetItem" android:textSize="18sp" />
         </LinearLayout>
     </LinearLayout>
 

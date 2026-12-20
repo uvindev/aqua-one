@@ -125,6 +125,8 @@ class MainActivity : Activity() {
     private val statAlt by lazyView<TextView>(R.id.statAlt)
     private val tilePixel by lazyView<TextView>(R.id.tilePixel)
     private val tileGps by lazyView<TextView>(R.id.tileGps)
+    private val tilePixelL by lazyView<TextView>(R.id.tilePixelL)
+    private val connectPixel by lazyView<View>(R.id.connectPixel)
     private val tileNet by lazyView<TextView>(R.id.tileNet)
     private val tileNetL by lazyView<TextView>(R.id.tileNetL)
     private val tileSvc by lazyView<TextView>(R.id.tileSvc)
@@ -281,7 +283,7 @@ class MainActivity : Activity() {
             R.id.mapOpen, R.id.mapCentre, R.id.nightBtn, R.id.dayBtn, R.id.annSwitch, R.id.annSkip, R.id.annGo,
             R.id.limit50, R.id.limit70, R.id.limit120, R.id.limit150, R.id.moreClose, R.id.moreSystem, R.id.moreApps, R.id.moreCarPlay, R.id.moreParked)
             .forEach { press(findViewById(it)) }
-        findViewById<View>(R.id.voice).setOnClickListener { listen() }
+        findViewById<View>(R.id.voice).setOnClickListener { if (!askCaptain()) listen() }
         // Rail: Home and In flight switch screens while parked (driving always shows In flight); the rest open sheets.
         railHome.setOnClickListener { previewFlight = false; showScreen(glance) }
         railFlight.setOnClickListener { previewFlight = true; showScreen(true) }
@@ -307,6 +309,7 @@ class MainActivity : Activity() {
         }
         // Captain Aqua: destinations plan the flight (Google ETA); the boarding pass starts it.
         dests.forEach { (name, b) -> b.setOnClickListener { planFlight(name) } }
+        findViewById<View>(R.id.etaRing).setOnClickListener { calNext?.let { (place, at, _) -> planFlight(place, at) } }
         findViewById<View>(R.id.destFuel).setOnClickListener { searchMaps("petrol station") }
         findViewById<View>(R.id.destParked).setOnClickListener { parkedCar() }
         findViewById<View>(R.id.pass).setOnClickListener { startFlight() }
@@ -321,12 +324,18 @@ class MainActivity : Activity() {
         dayBtn.setOnClickListener { nightOverride = false; applyNight() }
         findViewById<View>(R.id.mapOpen).setOnClickListener { lastLoc?.let { openMapsAt(it) } ?: info("Live location", "No position yet.") }
         findViewById<View>(R.id.mapCentre).setOnClickListener { fetchMap(force = true) }
+        connectPixel.setOnClickListener { start(Intent(Settings.Panel.ACTION_WIFI)) } // join the Pixel's hotspot
         // Settings sheet
         findViewById<View>(R.id.moreClose).setOnClickListener { more.visibility = View.GONE }
         moreItem(R.id.moreParked) { parkedCar() }
         moreItem(R.id.moreCarPlay) { openPhoneLink() }
         moreItem(R.id.moreApps) { openApps() }
         moreItem(R.id.moreSystem) { openSystem() }
+        val turb = findViewById<TextView>(R.id.moreTurb)
+        fun turbLabel() { turb.text = if (prefs.getBoolean("turbulence", true)) "Turbulence call: on" else "Turbulence call: off" }
+        turbLabel()
+        press(turb)
+        turb.setOnClickListener { prefs.edit().putBoolean("turbulence", !prefs.getBoolean("turbulence", true)).apply(); turbLabel() }
         chips.forEach { (v, chip) -> chip.setOnClickListener { setLimit(v, spoken = false) } }
         showLimit()
         showAnnounceSwitch()
@@ -344,6 +353,7 @@ class MainActivity : Activity() {
         })
         watchPhone()
         carSpeed.start()
+        link.start()
         // The head unit's navigation speed broadcast (what the stock launcher shows during navigation). Last fallback:
         // used only when no GPS, NMEA, CAN or head-unit reading is fresh, and clamped to 0-250 (it can't be authenticated).
         @android.annotation.SuppressLint("InlinedApi") registerReceiver(naviSpeed, IntentFilter(NAVI_SPEED), RECEIVER_EXPORTED)
@@ -408,6 +418,7 @@ class MainActivity : Activity() {
         getSystemService(BluetoothManager::class.java)?.adapter?.let { bt -> btProxies.forEach { (p, proxy) -> bt.closeProfileProxy(p, proxy) } }
         Ears.stop()
         carSpeed.stop()
+        link.stop(); pixelDown()
         unregisterReceiver(naviSpeed)
         tts.shutdown()
         super.onDestroy()
@@ -540,7 +551,7 @@ class MainActivity : Activity() {
         val phone = ownerPhone()
         val lines = mutableListOf(
             // Uvin's rule (2026-12-02): the greeting always says the owner's name, phone connected or not.
-            (if (name.isNotBlank()) "${greetWord()}, $name." else "${greetWord()}. Welcome aboard.") + " It's ${timeNow()}.",
+            (if (name.isNotBlank()) "${greetWord()}, $name." else "${greetWord()}.") + " Welcome aboard IAMUVIN Airlines, flight ${spokenFlight()}. It's ${timeNow()}.",
             "${callSign(this)} systems check. " + listOfNotNull(
                 gpsWords(),
                 if (Ears.ready) "voice control online" else if (Ears.state.startsWith("failed")) null else "voice control starting",
@@ -782,6 +793,7 @@ class MainActivity : Activity() {
         return when {
             el - gpsChipAt < 5000 -> "GPS locked"
             speedKnown && speedSource == "iPhone" -> "speed from your iPhone's GPS"
+            speedKnown && speedSource == "Pixel" -> "speed from the Pixel's GPS"
             speedKnown && speedSource == "headunit" -> "speed from the head unit's GPS"
             speedKnown && speedSource in CAR_ORDER -> "speed from the car"
             speedKnown && speedSource == "fused" -> "no GPS, speed is a Wi-Fi estimate"
@@ -794,7 +806,8 @@ class MainActivity : Activity() {
 
     private fun satFix(l: Location) = l.provider == LocationManager.GPS_PROVIDER ||
         (l.provider == FUSED && l.hasAccuracy() && l.accuracy <= 25f) ||
-        (l.provider == IPHONE && l.hasAccuracy() && l.accuracy <= 50f)
+        (l.provider == IPHONE && l.hasAccuracy() && l.accuracy <= 50f) ||
+        (l.provider == PIXEL && l.hasAccuracy() && l.accuracy <= 50f)
 
     /**
      * Every satellite fix, whichever listener delivered it (gps, passive or fused), lands here once. Speed is the
@@ -804,6 +817,9 @@ class MainActivity : Activity() {
         if (!satFix(l)) { seen("${l.provider}-rejected", null); return } // diagnostics: silent and rejected differ
         val prev = lastLoc
         // The iPhone's GPS beats Wi-Fi positioning: while its points arrive, fused fixes are only counted, never shown.
+        if (l.isFromMockProvider) return // our own Pixel fixes, fed back to Android for Google Maps: already counted
+        // A Pixel fix under 3 s old beats every other position (docs/LINK.md); the rest are only counted meanwhile.
+        if (l.provider != PIXEL && SystemClock.elapsedRealtime() - pixelAt < 3000) return
         if (l.provider == FUSED && SystemClock.elapsedRealtime() - phoneAt < 15_000) return
         if (l.provider == FUSED && SystemClock.elapsedRealtime() - gpsChipAt < 3000) return // the GPS chip beats Wi-Fi too
         // The same fix from two listeners (gps + passive): compare Android's arrival clock, never the chip's timestamp,
@@ -821,7 +837,7 @@ class MainActivity : Activity() {
         }
         if (mps != null && mps * 3.6f > 3f) Logbook.track(this, l, mps * 3.6f, satsUsed) // the GPX route (distance: driveSecond)
         // Not for iPhone points: several arrive in one Telegram round, so arrival times can't give acceleration.
-        if (prevSat && prev!!.hasSpeed() && l.hasSpeed() && l.provider != IPHONE) tripEvents(prev, l)
+        if (prevSat && prev!!.hasSpeed() && l.hasSpeed() && l.provider != IPHONE && l.provider != PIXEL) tripEvents(prev, l) // the Pixel reports braking itself (imu)
         lastLoc = l
         fixAt = SystemClock.elapsedRealtime()
         if (gpsFirstAt == 0L) { gpsFirstAt = fixAt; Logbook.gpsLog(this, "first fix from ${l.provider} after ${(fixAt - startedAt) / 1000} s, ${satsUsed}/${satsInView} sats, ±${l.accuracy.roundToInt()} m") }
@@ -831,7 +847,7 @@ class MainActivity : Activity() {
             heading = COMPASS[(((l.bearing + 22.5f) / 45f).toInt()) % 8]
             bearing = l.bearing.roundToInt() % 360
         }
-        if (mps != null && SystemClock.elapsedRealtime() - carSpeedAt > 2000) { speedSource = when (l.provider) { FUSED -> "fused"; IPHONE -> "iPhone"; else -> "GPS" }; onSpeed(v) } // the car's own speed wins while fresh
+        if (mps != null && SystemClock.elapsedRealtime() - carSpeedAt > 2000) { speedSource = when (l.provider) { FUSED -> "fused"; IPHONE -> "iPhone"; PIXEL -> "Pixel"; else -> "GPS" }; onSpeed(v) } // the car's own speed wins while fresh
         watchHazards(l, v)
         Roads.check(this, l.latitude, l.longitude, kmh >= MOVING_KMH, online) { runOnUiThread { if (!isDestroyed) onRoad() } }
         if (kmh >= MOVING_KMH) Roads.traffic(this, l.latitude, l.longitude, bearing, online) { runOnUiThread { if (!isDestroyed) onRoad() } }
@@ -902,6 +918,7 @@ class MainActivity : Activity() {
         val tag = when {
             speedSource == "fused" -> "ESTIMATE" // Wi-Fi positioning, not GPS: say so (data must be honest)
             speedSource == "iPhone" -> "IPHONE GPS"
+            speedSource == "Pixel" -> "PIXEL GPS"
             heading.isNotEmpty() -> heading
             else -> null
         }
@@ -1218,6 +1235,7 @@ class MainActivity : Activity() {
         caption.text = l.text
         bubble.say(l.text)
         if (l.id == GREET || l.id == ASK || l.id == FLIGHT) showAnnounce(l.text) else if (announce.visibility == View.VISIBLE) annText.text = l.text
+        if (l.id == GREET || l.id == FLIGHT || l.id == CABIN) chime() // our own two-tone chime before a captain's announcement
         if (focus == null) focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
             .setAudioAttributes(speechAttrs).build().also { audio.requestAudioFocus(it) }
         if (tts.speak(spoken(l.text), TextToSpeech.QUEUE_FLUSH, null, l.uid) != TextToSpeech.SUCCESS) {
@@ -1625,8 +1643,21 @@ class MainActivity : Activity() {
     private fun setText(v: TextView, t: CharSequence) { if (v.text.toString() != t.toString()) v.text = t }
 
     /** Altitude from a fresh GNSS fix only: Wi-Fi fixes carry made-up altitudes (-86 m was seen). */
-    private fun altitude(): Int? = lastLoc?.takeIf { it.provider == LocationManager.GPS_PROVIDER && it.hasAltitude() && SystemClock.elapsedRealtime() - fixAt < 10_000 }
-        ?.altitude?.roundToInt()
+    private fun altitude(): Int? = baroAlt?.takeIf { SystemClock.elapsedRealtime() - baroAt < 15_000 }?.roundToInt()
+        ?: lastLoc?.takeIf { (it.provider == LocationManager.GPS_PROVIDER || it.provider == PIXEL) && it.hasAltitude() && SystemClock.elapsedRealtime() - fixAt < 10_000 }
+            ?.altitude?.roundToInt()
+
+    /** Arrival at the planned destination: flight time and score aloud, the boarding pass to Trips. */
+    private fun land() {
+        val mins = if (moveStartAt > 0) ((SystemClock.elapsedRealtime() - moveStartAt) / 60_000).toInt() else 0
+        val score = Logbook.score(this)
+        if (announceOn()) speak(listOfNotNull("Welcome to $flightLabel.", if (mins > 0) "Flight time $mins minutes." else null,
+            score?.let { "Flight score $it." }, "Thank you for flying IAMUVIN Airlines.").joinToString(" "), id = CABIN)
+        val now = System.currentTimeMillis()
+        Telegram.send(this, listOfNotNull("Boarding pass · IAMUVIN Airlines ${flightNo()}", "${bpDep.text} → ${code(flightLabel)} ($flightLabel)",
+            "Arrived ${hm(now)}" + if (mins > 0) " · $mins min" else "", score?.let { "Flight score $it" }).joinToString("\n"), "Trips")
+        turbulenceSaid = false; altSaid.clear()
+    }
 
     /** board, taxi (under 15 km/h in the first 2 min of moving), flight, arrive (stopped near the destination, or a trip just ended). */
     private fun phase(): String {
@@ -1637,7 +1668,7 @@ class MainActivity : Activity() {
         }
         val near = flightTo?.let { to -> lastLoc?.let { l -> to.split(',').let { p -> distanceM(l.latitude, l.longitude, p[0].toDouble(), p[1].toDouble()) } } }
         if (moveStartAt > 0 && stoppedSince > 0 && now - stoppedSince > 60_000) {
-            if (near != null && near < 150) { arrivedAt = now; flightTo = null; flightSecs = 0; flightMeters = 0; flightTotal = 0 } // landed
+            if (near != null && near < 150) { arrivedAt = now; land(); flightTo = null; flightSecs = 0; flightMeters = 0; flightTotal = 0 } // landed
             moveStartAt = 0L // a stop over a minute ends the taxi window; the next movement starts a new one
         }
         return if (arrivedAt > 0 && now - arrivedAt < 10 * 60_000) "arrive" else "board"
@@ -1654,7 +1685,7 @@ class MainActivity : Activity() {
         val all = places().let { p -> p.keys().asSequence().map { it to p.getString(it) }.toList() } + listOfNotNull(prefs.getString("home", null)?.let { "home" to it })
         all.firstOrNull { (_, at) -> at.split(',').let { p -> distanceM(l.latitude, l.longitude, p[0].toDouble(), p[1].toDouble()) < 300 } }
             ?.let { return it.first.replaceFirstChar { c -> c.titlecase(Locale.UK) } }
-        return Roads.road?.name
+        return pixelPlace?.takeIf { SystemClock.elapsedRealtime() - pixelPlaceAt < 10 * 60_000 } ?: Roads.road?.name
     }
 
     private fun hm(t: Long) = SimpleDateFormat(if (DateFormat.is24HourFormat(this)) "HH:mm" else "h:mm", Locale.US).format(Date(t))
@@ -1667,7 +1698,12 @@ class MainActivity : Activity() {
         setText(statScore, stat(score?.toString() ?: "—", "score"))
         setText(statAlt, stat(alt?.toString() ?: "—", "m alt"))
         // GPS: the chip, the iPhone or a Wi-Fi estimate; hotspot; next service. The Pixel tile waits for Aqua One Link.
-        setText(tileGps, when { SystemClock.elapsedRealtime() - gpsChipAt < 5000 -> "$satsUsed sats"; speedKnown && speedSource == "iPhone" -> "iPhone"
+        val pb = pixelBat
+        setText(tilePixel, if (link.connected && pb != null) "$pb%" else "—")
+        setText(tilePixelL, when { link.connected -> if (pixelChg) "Pixel battery · charging" else "Pixel battery"; prefs.getBoolean("link_paired", false) -> "Pixel not connected"; else -> "Pixel not linked" })
+        connectPixel.visibility = if (prefs.getBoolean("link_paired", false) && !link.connected && !glance && startedAt > 0
+            && SystemClock.elapsedRealtime() - startedAt > 20_000) View.VISIBLE else View.GONE
+        setText(tileGps, when { speedKnown && speedSource == "Pixel" -> "Pixel"; SystemClock.elapsedRealtime() - gpsChipAt < 5000 -> "$satsUsed sats"; speedKnown && speedSource == "iPhone" -> "iPhone"
             speedKnown && speedSource == "fused" -> "Wi-Fi"; satsInView > 0 -> "$satsInView seen"; else -> "No fix" })
         setText(gpsLine, if (speedKnown) roadLine() ?: gpsWords().replaceFirstChar { it.uppercase() } else gpsTrouble())
         setText(tileNet, if (online) "Online" else "Offline")
@@ -1699,7 +1735,8 @@ class MainActivity : Activity() {
         setText(bpArrive, if (left >= 0) hm(now + left * 1000) else "—")
         setText(bpRoute, Roads.road?.let { it.name ?: it.ref } ?: "—")
         setText(etaMin, if (left >= 0) "${(left + 59) / 60} min" else "—")
-        setText(etaTo, if (flightTo != null) "to $flightLabel" else "no route")
+        val cal = calNext?.takeIf { it.third > now && it.third - now < 3 * 3600_000L }
+        setText(etaTo, when { flightTo != null -> "to $flightLabel"; cal != null -> "${cal.first} ${hm(cal.third)}"; else -> "no route" })
         setText(fpDep, dep); setText(fpArr, arr)
         setText(fpArrive, if (left >= 0) hm(now + left * 1000) else "—")
         setText(fpLeft, if (left >= 0) "${(left + 59) / 60} min" else "—")
@@ -1737,6 +1774,8 @@ class MainActivity : Activity() {
     private fun announceOn() = prefs.getBoolean("announce", true)
     /** "UV" and the plate's digits (CAC 7014 → UV 7014); "UV" alone without a plate. */
     private fun flightNo() = ("UV " + prefs.getString("plate", "").orEmpty().filter { it.isDigit() }).trim()
+    /** "U V seven zero one four": TTS would say "seven thousand and fourteen". */
+    private fun spokenFlight() = "U V " + flightNo().filter { it.isDigit() }.map { DIGITS[it - '0'] }.joinToString(" ")
     private fun showAnnounceSwitch() {
         val on = announceOn()
         annSwitch.setBackgroundResource(if (on) R.drawable.bg_switch_on else R.drawable.bg_switch_off)
@@ -1773,8 +1812,8 @@ class MainActivity : Activity() {
     }
 
     /** A destination button: plan the flight. Google's traffic-aware time fills the ETA ring and the boarding pass. */
-    private fun planFlight(name: String) {
-        val at = placeAt(name) ?: run {
+    private fun planFlight(name: String, coords: String? = null) {
+        val at = coords ?: placeAt(name) ?: run {
             info(name, "No ${name.lowercase(Locale.UK)} saved yet. Park there and pick Navigate › Save this spot, named ${name.lowercase(Locale.UK)}.")
             return
         }
@@ -1870,6 +1909,175 @@ class MainActivity : Activity() {
     private var mapAt = 0L
     private var mapLa: Double? = null
     private var mapLo = 0.0
+
+    // ---- Aqua One Link: the Pixel 8a (docs/LINK.md) ----------------------------------------------
+
+    private val link by lazy(LazyThreadSafetyMode.NONE) { PixelLink(this, ::onPixel) { up -> if (!up) pixelDown(); cockpit() } }
+    @Volatile private var pixelAt = 0L
+    private var pixelBat: Int? = null
+    private var pixelChg = false
+    private var pixelLowSaid = false
+    private var pixelPlace: String? = null
+    private var pixelPlaceAt = 0L
+    private var baroAlt: Double? = null
+    private var baroAt = 0L
+    private var mockReady = false
+    private var mockDenied = false
+    private var askId = 0
+    private var pixelListening = false
+    private var calNext: Triple<String, String, Long>? = null // place, "lat,lng", start (ms), from the Pixel's calendar
+    private var turbulenceSaid = false
+    private val altSaid = mutableSetOf<Int>()
+    private var answered = true
+
+    private fun onPixel(j: JSONObject) {
+        val now = SystemClock.elapsedRealtime()
+        when (j.optString("t")) {
+            "fix" -> {
+                val la = j.optDouble("lat", Double.NaN); val lo = j.optDouble("lon", Double.NaN)
+                if (la.isNaN() || lo.isNaN() || la !in -90.0..90.0 || lo !in -180.0..180.0) return
+                val l = Location(PIXEL).apply {
+                    latitude = la; longitude = lo
+                    time = j.optLong("ts", System.currentTimeMillis())
+                    elapsedRealtimeNanos = SystemClock.elapsedRealtimeNanos()
+                    accuracy = j.optDouble("acc", 20.0).toFloat()
+                    if (!j.isNull("spd")) speed = j.optDouble("spd").toFloat().coerceIn(0f, 80f)
+                    if (!j.isNull("brg")) bearing = j.optDouble("brg").toFloat()
+                    if (!j.isNull("alt")) altitude = j.optDouble("alt")
+                }
+                pixelAt = now
+                feedMock(l)
+                onFix(l)
+            }
+            "bat" -> {
+                pixelBat = j.optInt("pct", -1).takeIf { it in 0..100 }; pixelChg = j.optBoolean("chg")
+                val b = pixelBat ?: return
+                if (b <= 20 && !pixelChg && !pixelLowSaid) { pixelLowSaid = true; speak("The Pixel's battery is at $b percent.") }
+                if (b > 25 || pixelChg) pixelLowSaid = false
+            }
+            "imu" -> when (j.optString("ev")) {
+                "brake" -> if (kmh >= MOVING_KMH) { harshAt = now; Logbook.onHarsh(this, brake = true) }
+                "bump" -> if (kmh >= MOVING_KMH) {
+                    harshAt = now // the cabin reads Turbulence for a minute
+                    if (!turbulenceSaid && prefs.getBoolean("turbulence", true) && announceOn()) {
+                        turbulenceSaid = true
+                        speak("We're passing through some turbulence. Please keep your seat belt fastened.", id = CABIN)
+                    }
+                }
+            }
+            "place" -> j.optString("name").take(40).takeIf { it.isNotBlank() }?.let { pixelPlace = clean(it); pixelPlaceAt = now }
+            // The next calendar event with a location within 3 h (place and time only, never the title): offered on the Captain card.
+            "next" -> {
+                val la = j.optDouble("lat", Double.NaN); val lo = j.optDouble("lon", Double.NaN)
+                val place = clean(j.optString("place")).take(40)
+                calNext = if (place.isBlank() || la.isNaN() || lo.isNaN()) null else Triple(place, "%.6f,%.6f".format(Locale.US, la, lo), j.optLong("at"))
+            }
+            "baro" -> j.optDouble("alt", Double.NaN).takeIf { !it.isNaN() && it in -500.0..9000.0 }?.let { alt ->
+                val was = baroAlt
+                baroAlt = alt; baroAt = now
+                // Cruising altitude: climbing through 500, 1000 or 1500 m while moving, each once a trip.
+                val crossed = listOf(500, 1000, 1500).firstOrNull { m -> was != null && was < m && alt >= m && m !in altSaid }
+                if (crossed != null && kmh >= MOVING_KMH && announceOn()) {
+                    altSaid += crossed
+                    speak("We've reached a cruising altitude of $crossed metres.", id = CABIN)
+                }
+            }
+            "heard" -> onPixelHeard(if (j.isNull("text")) null else j.optString("text").take(200))
+            "answer" -> if (j.optInt("id") == askId && !answered) {
+                answered = true
+                val text = if (j.isNull("text")) null else j.optString("text").take(400)
+                if (text.isNullOrBlank()) captainOffline(j.optString("err")) else speak(text)
+            }
+            // Setup convenience only: taken when the car has no bot token yet, never replacing one (an authenticated
+            // session still can't re-point an existing Telegram link).
+            "token" -> j.optString("bot").takeIf { Regex("^[0-9]{8,10}:[A-Za-z0-9_-]{35}$").matches(it) && Telegram.token(this) == null }?.let {
+                prefs.edit().putString("tg_token", it).apply()
+                Log.i(TAG, "link: bot token received from the Pixel") // never the token
+            }
+        }
+    }
+
+    /** The Pixel went away: back to the player's own sources, silently; Google Maps gets the real GPS provider again. */
+    private fun pixelDown() {
+        pixelAt = 0L
+        if (mockReady) try { getSystemService(LocationManager::class.java).removeTestProvider(LocationManager.GPS_PROVIDER) } catch (e: Exception) { }
+        mockReady = false
+    }
+
+    /**
+     * Google Maps on the player reads Android's GPS provider: with "Select mock location app" set to Aqua One
+     * (developer options), Pixel fixes go there too [UNVERIFIED on this head unit]. Without it, a SecurityException, once.
+     */
+    // ProviderProperties constants are inlined ints with the same values Android 11's Criteria used.
+    @android.annotation.SuppressLint("InlinedApi")
+    private fun feedMock(l: Location) {
+        if (mockDenied) return
+        val lm = getSystemService(LocationManager::class.java)
+        try {
+            if (!mockReady) {
+                lm.addTestProvider(LocationManager.GPS_PROVIDER, false, true, false, false, true, true, true,
+                    android.location.provider.ProviderProperties.POWER_USAGE_HIGH, android.location.provider.ProviderProperties.ACCURACY_FINE)
+                lm.setTestProviderEnabled(LocationManager.GPS_PROVIDER, true)
+                mockReady = true
+                Log.i(TAG, "link: Pixel fixes go to Android's GPS provider")
+            }
+            lm.setTestProviderLocation(LocationManager.GPS_PROVIDER, Location(LocationManager.GPS_PROVIDER).apply {
+                latitude = l.latitude; longitude = l.longitude; accuracy = l.accuracy; time = System.currentTimeMillis()
+                elapsedRealtimeNanos = SystemClock.elapsedRealtimeNanos()
+                if (l.hasSpeed()) speed = l.speed
+                if (l.hasBearing()) bearing = l.bearing
+                if (l.hasAltitude()) altitude = l.altitude
+            })
+        } catch (e: SecurityException) {
+            mockDenied = true; mockReady = false
+            Log.i(TAG, "link: not the mock location app; Google Maps keeps the player's own GPS")
+        } catch (e: Exception) { Log.i(TAG, "link mock: ${e.javaClass.simpleName}") }
+    }
+
+    /**
+     * "Ask Captain Aqua" with the Pixel linked and online: its on-device recognizer hears anything; a fixed command
+     * runs as always, anything else goes to Gemini. False when the Pixel can't take it: the offline voice (Vosk) listens.
+     */
+    private fun askCaptain(): Boolean {
+        if (!link.connected || !online || listening || pixelListening) return false
+        if (!link.send(JSONObject().put("t", "listen"))) return false
+        speaking?.let { if (it.prio == P_TURN) lines += it }
+        speaking = null; tts.stop(); hideAnnounce()
+        pixelListening = true
+        setDot(Dot.LISTENING); hint.text = "Listening on the Pixel…"
+        ui.postDelayed({ if (pixelListening) onPixelHeard(null) }, 12_000) // the Pixel never answered
+        return true
+    }
+
+    private fun onPixelHeard(text: String?) {
+        if (!pixelListening) return
+        pixelListening = false
+        setDot(Dot.IDLE); refreshIdentity(); pump()
+        val t = text?.trim()?.lowercase(Locale.UK)?.trimEnd('.', '?', '!') ?: return speak("Sorry, I didn't catch that.")
+        val fixed = t in COMMANDS || t in NOT_NOW || NAV.find(t) != null || places().has(t) || t == "home" || t == "take me home"
+        if (fixed) handle(t) else ask(t)
+    }
+
+    /** A question for Captain Aqua: trip facts only, a place name at most (free tier: Google may read prompts). */
+    private fun ask(q: String) {
+        val ctx = listOfNotNull(
+            hereName()?.let { "near $it" },
+            flightTo?.let { "heading to ${flightLabel.lowercase(Locale.UK)}" },
+            if (kmh >= MOVING_KMH) "driving about ${(kmh / 10).roundToInt() * 10} km/h" else "parked",
+            prefs.getString("wx_sky", null)?.let { "weather $it" },
+            SimpleDateFormat("EEEE HH:mm", Locale.UK).format(Date()),
+        ).joinToString(", ")
+        val id = ++askId
+        if (!link.send(JSONObject().put("t", "ask").put("id", id).put("q", q.take(200)).put("ctx", ctx))) { captainOffline("offline"); return }
+        answered = false
+        ui.postDelayed({ if (askId == id && !answered) { askId++; captainOffline("offline") } }, 15_000) // the Pixel never answered
+    }
+
+    /** Gemini didn't answer (429, offline, anything): no retry, a built-in line instead. */
+    private fun captainOffline(err: String?) = speak(when (err) {
+        "429" -> "My flight computer is busy right now. I can still take you home, play music, and tell you the time and weather."
+        else -> "I can't reach my flight computer right now. I can still take you home, play music, and tell you the time and weather."
+    })
 
     // ---- Dock: player apps, places, More ------------------------------------------------------
 
@@ -2164,7 +2372,7 @@ class MainActivity : Activity() {
         if (todayKey.isNotEmpty()) j.put("tk", Math.round(todayMetres / 100.0) / 10.0).put("td", todaySeconds)
         j.put("g", gpsOk)
         // Which source carries the speed, and what the GPS chip really is (0.7.10+: Wi-Fi estimate, iPhone GPS).
-        if (speedKnown) j.put("ss", when (speedSource) { "fused" -> "wifi"; "iPhone" -> "iphone"; "GPS" -> "gps"; "headunit" -> "headunit"; else -> "car" })
+        if (speedKnown) j.put("ss", when (speedSource) { "fused" -> "wifi"; "iPhone" -> "iphone"; "Pixel" -> "pixel"; "GPS" -> "gps"; "headunit" -> "headunit"; else -> "car" })
         j.put("gs", gpsWords().take(60))
         if (routeTo != null && trafficMin >= 0 && SystemClock.elapsedRealtime() - trafficAt < 15 * 60_000) j.put("tf", trafficMin)
         if (pendingDest != null) j.put("d", pendingLabel.take(80))
@@ -2278,6 +2486,7 @@ class MainActivity : Activity() {
         Logbook.endTrip(this)?.let { Telegram.send(this, it, "Trips") }
         Live.force = true // trip over: the Mini App shows it at once
         moveStartAt = 0L
+        turbulenceSaid = false; altSaid.clear() // each trip gets its own turbulence and altitude calls
         Logbook.takeGpx()?.let { Telegram.sendFile(this, it, "Route of this trip (GPX)", "Trips") } // after the report, never before
         speedAlerted = false
         warnedHazards.clear()
@@ -2623,6 +2832,8 @@ class MainActivity : Activity() {
         private const val MINI_APP = "https://uvindev.github.io/aqua-one/app/?v=" + BuildConfig.VERSION_NAME + "#s=" // version: Telegram reloads the page after an update
         private const val ASK = "ask"
         private const val FLIGHT = "flight" // the captain's flight announcement (boarding pass)
+        private const val CABIN = "cabin" // turbulence, cruising altitude, arrival
+        private val DIGITS = listOf("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine")
 
         /** An airport-style code from a place name: first letter, then the next two consonants (Dehiwala → DHW). */
         fun code(name: String): String {
@@ -2654,6 +2865,7 @@ class MainActivity : Activity() {
         val LIMITS = listOf(50, 70, 120, 150)
         private const val FUSED = "fused" // LocationManager.FUSED_PROVIDER is public from API 31; the provider exists on 30
         private const val IPHONE = "iphone" // the iPhone's GPS via Telegram live location
+        private const val PIXEL = "pixel" // the Pixel 8a's GPS via Aqua One Link (docs/LINK.md)
 
         /**
          * m/s from the iPhone's points: Telegram stamps them in whole seconds, so the span is the newest point back to the

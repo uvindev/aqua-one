@@ -88,6 +88,9 @@ class SystemActivity : Activity() {
         telegramButton = action(telegramLabel()) { telegramAction() }
         left.addView(telegramButton)
         left.addView(action("Get the bot token: @BotFather in Telegram") { botFather() })
+        // Aqua One Link (docs/LINK.md): the code shows until the Pixel accepts it, then this reads "paired".
+        pixelButton = action(pixelLabel()) { pixelAction() }
+        left.addView(pixelButton)
         telegramButton.setOnLongClickListener {
             if (Telegram.token(this) != null) { Telegram.unlink(this); telegramButton.text = telegramLabel(); toast("Telegram unlinked.") }
             true
@@ -225,6 +228,23 @@ class SystemActivity : Activity() {
         voiceTts?.shutdown()
         diagTts?.shutdown()
         super.onDestroy()
+    }
+
+    private lateinit var pixelButton: TextView
+    private fun pixelLabel(): String {
+        val p = MainActivity.prefs(this)
+        val code = PixelLink.code(this)
+        return when {
+            code == null || !p.getBoolean("link_on", false) -> "Link the Pixel"
+            p.getBoolean("link_paired", false) -> "Pixel: paired (tap for a new code)"
+            else -> "Pixel: type $code in Aqua One Link"
+        }
+    }
+    private fun pixelAction() {
+        if (MainActivity.kmh >= MainActivity.MOVING_KMH) { toast("Available when the car is stopped."); return }
+        PixelLink.newCode(this)
+        pixelButton.text = pixelLabel()
+        toast("Type the code in Aqua One Link on the Pixel, with the player on the Pixel's hotspot.")
     }
 
     private fun telegramLabel() = when {
@@ -466,6 +486,7 @@ class SystemActivity : Activity() {
             "Internet: ${MainActivity.netRoute} · Telegram " + (Telegram.lastContactAt.takeIf { it > 0 }
                 ?.let { "reached ${(System.currentTimeMillis() - it) / 1000} s ago" } ?: "not reached yet"),
             "Live Mini App (Supabase, encrypted): ${Live.state}",
+            "Pixel link: ${PixelLink.state}",
             "Road: " + (Roads.road?.let { r -> listOfNotNull(r.name, r.ref, r.limit?.let { "limit $it" }).joinToString(" · ").ifEmpty { "no named road" } } ?: "not looked up yet") +
                 (if (MainActivity.prefs(this).contains("tomtom_key")) ", TomTom on" else ", TomTom off") +
                 (if (MainActivity.prefs(this).contains("google_key")) ", Google traffic on" else ", Google traffic off (no key)"),
