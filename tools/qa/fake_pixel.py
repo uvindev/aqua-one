@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""A stand-in for the Aqua One Link app on the Pixel (docs/LINK.md v1), for QA on the emulator.
+"""A stand-in for the Aqua One Link app on the Pixel (docs/LINK.md v3), for QA on the emulator.
 Listens on 127.0.0.1:7014 (the emulator reaches it as 10.0.2.2). After a correct hello it streams fixes along a
 straight road at 50 km/h, a 18% battery, a place name and a barometer altitude; answers listen with HEARD and ask
-with ANSWER (or a 429 when ANSWER is "429"). Every line the player sends is appended to the log file.
+with ANSWER (or a 429 when ANSWER is "429"). With FAKE_TOKEN=1 it also sends a fake bot token. Every line the player sends is appended to the log file.
 Run: python3 -I tools/qa/fake_pixel.py <secret-base64url> <log> [heard] [answer]   (needs the cryptography package)"""
 import base64, hashlib, hmac, json, os, secrets, socket, struct, sys, threading, time
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -32,7 +32,8 @@ def serve(conn):
     def recv(line):
         ctr["in"] += 1; b = base64.b64decode(line)
         return json.loads(k.decrypt(b[:12], b[12:], b"\x02" + struct.pack(">Q", ctr["in"])))
-    send({"t": "bat", "pct": 18, "chg": False}); send({"t": "place", "name": "Wellawatte"}); send({"t": "token", "bot": "123456789:" + "A" * 35})
+    send({"t": "bat", "pct": 18, "chg": False}); send({"t": "place", "name": "Wellawatte"})
+    if os.environ.get("FAKE_TOKEN") == "1": send({"t": "token", "bot": "123456789:" + "A" * 35})
     alive = [True]
     def stream():
         la = 6.8406

@@ -3,7 +3,7 @@
 # as on the player whose GPS reports nothing. Run: bash tools/qa/link_e2e.sh   (emulator-5600 running, debug APK built)
 set -u
 R="$(cd "$(dirname "$0")/../.." && pwd)"
-export ANDROID_SERIAL=emulator-5600; A=$HOME/.cache/byd-toolchain/android-sdk/platform-tools/adb
+export ANDROID_SERIAL=emulator-5600 FAKE_TOKEN=1; A=$HOME/.cache/byd-toolchain/android-sdk/platform-tools/adb
 L="${TMPDIR:-/tmp}/fake_pixel.log"; SECRET=paWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaU; WRONG=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 PY=/private/tmp/claude-501/ftv/bin/python  # has the cryptography package
 pass=0; fail=0
