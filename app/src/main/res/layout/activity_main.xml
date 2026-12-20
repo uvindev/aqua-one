@@ -384,7 +384,7 @@
                             </LinearLayout>
                             <Space android:layout_width="10dp" android:layout_height="1dp" />
                             <LinearLayout style="@style/InnerTile">
-                                <TextView android:id="@+id/tileGps" style="@style/TileValue" android:drawableStart="@drawable/bg_dot_violet" android:text="—" />
+                                <TextView android:id="@+id/tileGps" style="@style/TileValue" android:drawableStart="@drawable/bg_dot_grey" android:text="—" />
                                 <TextView android:id="@+id/gpsLine" style="@style/Sub" android:textSize="11sp" />
                             </LinearLayout>
                         </LinearLayout>
@@ -395,13 +395,13 @@
                             android:layout_marginTop="10dp"
                             android:orientation="horizontal">
                             <LinearLayout style="@style/InnerTile">
-                                <TextView android:id="@+id/tileNet" style="@style/TileValue" android:drawableStart="@drawable/bg_dot_cyan" android:text="—" />
+                                <TextView android:id="@+id/tileNet" style="@style/TileValue" android:drawableStart="@drawable/bg_dot_grey" android:text="—" />
                                 <TextView android:id="@+id/tileNetL" style="@style/Sub" android:textSize="11sp" />
                             </LinearLayout>
                             <Space android:layout_width="10dp" android:layout_height="1dp" />
                             <LinearLayout style="@style/InnerTile">
-                                <TextView android:id="@+id/tileSvc" style="@style/TileValue" android:drawableStart="@drawable/bg_dot_green" android:text="—" />
-                                <TextView android:id="@+id/tileSvcL" style="@style/Sub" android:text="Next service" android:textSize="11sp" />
+                                <TextView android:id="@+id/tilePhone" style="@style/TileValue" android:drawableStart="@drawable/bg_dot_grey" android:text="—" />
+                                <TextView android:id="@+id/tilePhoneL" style="@style/Sub" android:text="No phone" android:textSize="11sp" />
                             </LinearLayout>
                         </LinearLayout>
 

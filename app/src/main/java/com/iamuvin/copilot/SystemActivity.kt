@@ -408,6 +408,7 @@ class SystemActivity : Activity() {
         log("Notification access ${if (notifyGranted()) "granted" else "missing"}, overlay ${if (Settings.canDrawOverlays(this)) "granted" else "missing"}")
         log("Offline voice (Vosk): ${Ears.state}")
         Logbook.gpsLogTail(this, 8).forEach { log("gps.log $it") }
+        java.io.File(filesDir, "starts.log").takeIf { it.exists() }?.readLines()?.forEach { log("start $it") } // the last 20 key-ons
         diagTts?.shutdown()
         diagTts = TextToSpeech(this) { status ->
             val t = diagTts ?: return@TextToSpeech

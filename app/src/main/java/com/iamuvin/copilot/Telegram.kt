@@ -258,6 +258,12 @@ object Telegram {
         false
     }
 
+    /** elapsedRealtime of the last flush that emptied the outbox (start log). */
+    @Volatile var flushedAt = 0L
+
+    /** Messages still waiting in the outbox. */
+    fun queued(c: Context): Int = synchronized(outLock) { JSONArray(MainActivity.prefs(c).getString("tg_out", "[]")).length() }
+
     /** Sends the outbox now, outside a poll round (car off: before the player sleeps). Never two flushes at once. */
     fun flushNow(c: Context) { token(c)?.let { flush(c, it) } }
     private val flushLock = Any()
@@ -297,6 +303,7 @@ object Telegram {
             }
             sent++
         }
+        if (sent == out.length()) flushedAt = android.os.SystemClock.elapsedRealtime() // everything went: Telegram is reachable
         if (sent > 0) synchronized(outLock) {
             // Drop what was sent; anything queued meanwhile was appended after it and stays.
             val now = JSONArray(p.getString("tg_out", "[]"))

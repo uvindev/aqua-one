@@ -20,24 +20,31 @@ import org.vosk.android.StorageService
 object Ears {
     /** "not loaded", "loading", "ready" or "failed: …", for System › Diagnostics. */
     @Volatile var state = "not loaded"
-    private var model: Model? = null
+    @Volatile private var model: Model? = null
     private var service: SpeechService? = null
     private var rec: Recognizer? = null
     val ready get() = model != null
 
-    /** Unpacks (first run only) and loads the model off the main thread. Safe to call more than once. */
+    /**
+     * Unpacks (first run only) and loads the model on a background-priority thread, so it never competes with the
+     * cockpit at key-on. Safe to call more than once. [then] runs on that thread.
+     */
     fun load(c: Context, then: () -> Unit = {}) {
         if (model != null || state == "loading") return
         state = "loading"
-        LibVosk.setLogLevel(LogLevel.WARNINGS)
-        StorageService.unpack(c.applicationContext, "model-en-us", "model", { m ->
-            model = m
-            state = "ready"
-            then()
-        }, { e ->
-            state = "failed: ${e.message?.take(80)}"
-            Log.w(MainActivity.TAG, "voice model: $e")
-        })
+        val app = c.applicationContext
+        Thread {
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+            try {
+                LibVosk.setLogLevel(LogLevel.WARNINGS)
+                model = Model(StorageService.sync(app, "model-en-us", "model"))
+                state = "ready"
+                then()
+            } catch (e: Throwable) { // IOException, or the native library failing to load
+                state = "failed: ${e.message?.take(80)}"
+                Log.w(MainActivity.TAG, "voice model: $e")
+            }
+        }.start()
     }
 
     /**

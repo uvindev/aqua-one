@@ -2,10 +2,12 @@ package com.iamuvin.copilot
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.NetworkCapabilities
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -39,6 +41,15 @@ class PixelLink(private val c: Context, private val onMessage: (JSONObject) -> U
         private set
     @Volatile var device = ""
         private set
+    @Volatile private var paused = false // screen off (ACC off): no connection until resume()
+    @Volatile private var fails = 0 // reconnect backoff step: 0.5, 1, 2, 4 s
+    private val napLock = Object()
+    private var woken = false // guarded by napLock: a wake that came while the loop wasn't napping still counts
+    /** The Wi-Fi network the socket is bound to (null: none, as on a debug host over another route). */
+    @Volatile var net: Network? = null
+        private set
+    /** elapsedRealtime when the loop first found the Wi-Fi gateway after the last resume (start log). */
+    @Volatile var gatewayAt = 0L
 
     private class Session(val out: OutputStream, val key: ByteArray) {
         var sent = 0L
@@ -46,7 +57,9 @@ class PixelLink(private val c: Context, private val onMessage: (JSONObject) -> U
     }
 
     // Socket writes never run on the main thread (NetworkOnMainThreadException): one writer thread, in order.
-    private val writer by lazy { HandlerThread("pixel-write").apply { start() }.let { Handler(it.looper) } }
+    // [stop] quits it, so a destroyed cockpit leaves no idle thread behind.
+    private val writerThread = HandlerThread("pixel-write").apply { start() }
+    private val writer = Handler(writerThread.looper)
 
     fun start() {
         if (running) return
@@ -55,16 +68,31 @@ class PixelLink(private val c: Context, private val onMessage: (JSONObject) -> U
         Thread(::loop, "pixel-link").start()
     }
 
-    fun stop() { running = false; kick() }
+    fun stop() { running = false; kick(); wake(); writerThread.quitSafely() } // queued writes still go out first
 
     /** Ends the live session (a new pairing QR makes it worthless). */
     fun kick() { try { socket?.close() } catch (e: Exception) { } }
 
+    /** Cuts the loop's current nap and restarts the backoff at 0.5 s (Wi-Fi came up or changed, screen on). */
+    fun wake() { fails = 0; synchronized(napLock) { woken = true; napLock.notifyAll() } }
+
+    /** Screen on: the old socket is dead after the sleep, so drop it at once and reconnect now. */
+    fun resume() { paused = false; gatewayAt = 0L; kick(); wake() }
+
+    /** Screen off: a sealed bye (docs/LINK.md, car on and off), then no connection until [resume]. */
+    fun bye() {
+        paused = true
+        if (send(BYE)) writer.post { kick() } else kick() // the writer is in order: the bye goes out before the close
+    }
+
     /** Queues one sealed message if connected; false otherwise (the caller falls back). */
-    fun send(j: JSONObject): Boolean {
+    fun send(j: JSONObject): Boolean = send(j.toString())
+
+    /** The same for a JSON line built without org.json (places, [placesLine]). Brackets inside strings go: [unbracket]. */
+    fun send(body: String): Boolean {
         val s = session ?: return false
         writer.post {
-            try { synchronized(s) { s.sent++; s.out.write((seal(s.key, TO_PIXEL, s.sent, j.toString()) + "\n").toByteArray()); s.out.flush() } }
+            try { synchronized(s) { s.sent++; s.out.write((seal(s.key, TO_PIXEL, s.sent, unbracket(body)) + "\n").toByteArray()); s.out.flush() } }
             catch (e: Exception) { try { s.out.close() } catch (x: Exception) { } } // this session's socket only, never a newer one
         }
         return true
@@ -72,14 +100,19 @@ class PixelLink(private val c: Context, private val onMessage: (JSONObject) -> U
 
     private fun loop() {
         while (running) {
+            if (paused) { state = "paused (screen off)"; nap(60_000); continue }
             val secret = secret(c)
             val gw = gateway()
-            if (secret == null || gw == null) { state = if (secret == null) "not paired" else "no Wi-Fi gateway"; nap(10_000); continue }
+            if (secret == null) { state = "not paired"; nap(10_000); continue }
+            if (gw == null) { state = "no Wi-Fi gateway"; nap(backoff()); continue } // the Wi-Fi callback wakes it
+            if (gatewayAt == 0L) gatewayAt = SystemClock.elapsedRealtime()
             var cut: Runnable? = null
             try {
                 Socket().use { s ->
                     socket = s
                     if (!running) return
+                    if (paused) return@use
+                    net = wifi()?.also { it.bindSocket(s) } // over the Wi-Fi, never a default route elsewhere (Bluetooth tethering, mobile)
                     s.connect(InetSocketAddress(gw, PORT), 3000)
                     s.soTimeout = 5_000
                     // The whole handshake has 5 s, not 5 s per read. It closes only its own socket, never a later one.
@@ -93,20 +126,21 @@ class PixelLink(private val c: Context, private val onMessage: (JSONObject) -> U
                     val nPixel = chal.optString("n").takeIf { Regex("^[0-9a-f]{32}$").matches(it) }?.let(::unhex)
                     if (chal.optString("t") != "chal" || nPixel == null || !same(chal.optString("mac"), proof(secret, "pixel", nCar, nPixel))) {
                         state = if (chal.optString("t") == "bad") "the Pixel isn't paired: show the QR again" else "something at the gateway isn't the paired Pixel"
-                        nap(60_000); return@use
+                        hold(60_000); return@use
                     }
                     plain(JSONObject().put("t", "auth").put("mac", proof(secret, "player", nCar, nPixel)))
                     val ok = parse(readLine(inp) ?: return@use) ?: JSONObject()
-                    if (ok.optString("t") != "ok") { state = "the Pixel refused: pair again"; nap(60_000); return@use }
+                    if (ok.optString("t") != "ok") { state = "the Pixel refused: pair again"; hold(60_000); return@use }
                     s.soTimeout = 30_000 // the Pixel answers every ping (10 s): 30 s of silence means it's gone
                     if (!secret(c).contentEquals(secret)) return@use // re-paired during the handshake: the old secret proves nothing now
                     val sess = Session(out, sessionKey(secret, nCar, nPixel))
                     session = sess
                     device = ok.optString("device", "Pixel").take(40)
                     connected = true; state = "connected to $device"
+                    fails = 0
                     MainActivity.prefs(c).edit().putBoolean("link_paired", true).apply()
                     main.post { onState(true) }
-                    val pinger = Thread { while (running && session === sess) { nap(10_000); if (session === sess) send(JSONObject().put("t", "ping")) } }
+                    val pinger = Thread { while (running && session === sess) { hold(10_000); if (session === sess) send(JSONObject().put("t", "ping")) } }
                         .apply { isDaemon = true; start() }
                     try {
                         while (running) {
@@ -125,24 +159,40 @@ class PixelLink(private val c: Context, private val onMessage: (JSONObject) -> U
                 session = null; socket = null
                 if (connected) { connected = false; main.post { onState(false) } }
             }
-            nap(5_000)
+            nap(backoff())
         }
     }
+
+    /** 0.5, 1, 2, 4 s, then 4 s until a connection or a wake resets it (the screen is on whenever the loop runs). */
+    private fun backoff(): Long = 500L shl minOf(fails++, 3)
 
     /** The Wi-Fi network's default gateway: the Pixel when the car is on its hotspot. */
     private fun gateway(): InetAddress? {
         // QA on the emulator: debug builds may point at tools/qa/fake_pixel.py on the Mac (10.0.2.2). Release never does.
         if (BuildConfig.DEBUG) MainActivity.prefs(c).getString("link_host", null)?.let { return try { InetAddress.getByName(it) } catch (e: Exception) { null } }
-        val cm = c.getSystemService(ConnectivityManager::class.java) ?: return null
-        @Suppress("DEPRECATION") // the callback replacement needs a listener; one lookup per connect is enough
-        val net = cm.allNetworks.firstOrNull { cm.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true } ?: return null
-        return cm.getLinkProperties(net)?.routes?.firstOrNull { it.isDefaultRoute && it.gateway is java.net.Inet4Address }?.gateway
+        val net = wifi() ?: return null
+        return c.getSystemService(ConnectivityManager::class.java)?.getLinkProperties(net)?.routes?.firstOrNull { it.isDefaultRoute && it.gateway is java.net.Inet4Address }?.gateway
     }
 
-    private fun nap(ms: Long) = try { Thread.sleep(ms) } catch (e: InterruptedException) { }
+    /** The Wi-Fi network (the Pixel's hotspot), or null. */
+    private fun wifi(): Network? {
+        val cm = c.getSystemService(ConnectivityManager::class.java) ?: return null
+        @Suppress("DEPRECATION") // the callback replacement needs a listener; one lookup per connect is enough
+        return cm.allNetworks.firstOrNull { cm.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true }
+    }
+
+    /** The loop's sleep: [wake] cuts it short. */
+    private fun nap(ms: Long) = synchronized(napLock) {
+        if (!woken) try { napLock.wait(ms) } catch (e: InterruptedException) { }
+        woken = false
+    }
+
+    /** A sleep no wake cuts short: the 60 s after a wrong or refusing Pixel, and the pinger. */
+    private fun hold(ms: Long) = try { Thread.sleep(ms) } catch (e: InterruptedException) { }
 
     companion object {
         const val PORT = 7014
+        private const val BYE = "{\"t\":\"bye\"}"
         private const val MAX_LINE = 4096
         const val FROM_PIXEL: Byte = 0x01
         const val TO_PIXEL: Byte = 0x02
@@ -169,6 +219,55 @@ class PixelLink(private val c: Context, private val onMessage: (JSONObject) -> U
         }
 
         fun deepLink(k: String) = "aquaone-link://pair?k=$k"
+
+        /**
+         * The `places` line (docs/LINK.md, car sync): Home first as "home", then saved places by name, at most 18 in all,
+         * coordinates rounded to 5 decimals (about 1 m), names with [ ] { } as ( ) and cut to 40 code points, so the body
+         * carries only its own brackets (the parse limit counts brackets inside strings too). 18 is what fits under 4 KB
+         * sealed with 40-character names in a 3-byte UTF-8 script (LogicTest.carSyncSize). [saved] is name to "lat,lng";
+         * a value that doesn't parse is skipped. Built by hand so a JVM test can measure the exact bytes (org.json is a stub there).
+         */
+        fun placesLine(home: String?, saved: List<Pair<String, String>>): String {
+            fun at(v: String?): Pair<Double, Double>? {
+                val p = v?.split(',')?.takeIf { it.size == 2 } ?: return null
+                val la = p[0].trim().toDoubleOrNull() ?: return null
+                val lo = p[1].trim().toDoubleOrNull() ?: return null
+                return if (la in -90.0..90.0 && lo in -180.0..180.0) Math.round(la * 1e5) / 1e5 to Math.round(lo * 1e5) / 1e5 else null
+            }
+            fun str(s: String) = buildString {
+                append('"')
+                val b = s.replace('[', '(').replace('{', '(').replace(']', ')').replace('}', ')')
+                val n = if (b.codePointCount(0, b.length) <= 40) b else b.substring(0, b.offsetByCodePoints(0, 40))
+                for (ch in n) when {
+                    ch == '"' || ch == '\\' -> append('\\').append(ch)
+                    ch < ' ' -> append(String.format(java.util.Locale.ROOT, "\\u%04x", ch.code))
+                    else -> append(ch)
+                }
+                append('"')
+            }
+            val all = listOfNotNull(at(home)?.let { "home" to it }) +
+                saved.filter { it.first != "home" }.sortedBy { it.first }.mapNotNull { (n, v) -> at(v)?.let { n to it } }
+            return all.take(18).joinToString(",", "{\"t\":\"places\",\"p\":[", "]}") { (n, c) -> "{\"n\":${str(n)},\"la\":${c.first},\"lo\":${c.second}}" }
+        }
+
+        /**
+         * Both sides refuse a line with more than 32 `[` or `{`, counting those inside strings ([parse]), so free text
+         * (a road name, a destination, a reply) could get a whole line dropped. Inside JSON strings, `[` `{` become `(`
+         * and `]` `}` become `)`; the line's own brackets stay. Same mapping as [placesLine], same byte length.
+         */
+        fun unbracket(json: String): String {
+            val b = StringBuilder(json.length)
+            var inStr = false; var esc = false
+            for (ch in json) b.append(when {
+                esc -> { esc = false; ch }
+                inStr && ch == '\\' -> { esc = true; ch }
+                ch == '"' -> { inStr = !inStr; ch }
+                inStr && (ch == '[' || ch == '{') -> '('
+                inStr && (ch == ']' || ch == '}') -> ')'
+                else -> ch
+            })
+            return b.toString()
+        }
 
         /** Shown under the QR and on the Pixel's confirm screen: the first 6 hex digits of SHA-256(secret), upper case. */
         fun fingerprint(secret: ByteArray) = hex(MessageDigest.getInstance("SHA-256").digest(secret)).take(6).uppercase()

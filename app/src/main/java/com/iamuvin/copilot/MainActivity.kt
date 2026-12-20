@@ -34,12 +34,17 @@ import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.net.ConnectivityManager
+import android.net.LinkProperties
+import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
+import android.os.Process
 import android.os.SystemClock
 import android.provider.Settings
 import android.speech.tts.TextToSpeech
@@ -53,6 +58,7 @@ import android.util.Log
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.widget.FrameLayout
 import android.widget.EditText
 import android.widget.ArrayAdapter
@@ -129,8 +135,8 @@ class MainActivity : Activity() {
     private val connectPixel by lazyView<View>(R.id.connectPixel)
     private val tileNet by lazyView<TextView>(R.id.tileNet)
     private val tileNetL by lazyView<TextView>(R.id.tileNetL)
-    private val tileSvc by lazyView<TextView>(R.id.tileSvc)
-    private val tileSvcL by lazyView<TextView>(R.id.tileSvcL)
+    private val tilePhone by lazyView<TextView>(R.id.tilePhone)
+    private val tilePhoneL by lazyView<TextView>(R.id.tilePhoneL)
     private val phases by lazy(LazyThreadSafetyMode.NONE) { listOf("board" to R.id.phBoard, "taxi" to R.id.phTaxi, "flight" to R.id.phFlight, "arrive" to R.id.phArrive).map { (k, id) -> k to findViewById<TextView>(id) } }
     private val songSub by lazyView<TextView>(R.id.songSub)
     private val mediaBar by lazyView<View>(R.id.mediaBar)
@@ -326,6 +332,7 @@ class MainActivity : Activity() {
         findViewById<View>(R.id.mapOpen).setOnClickListener { lastLoc?.let { openMapsAt(it) } ?: info("Live location", "No position yet.") }
         findViewById<View>(R.id.mapCentre).setOnClickListener { fetchMap(force = true) }
         connectPixel.setOnClickListener { start(Intent(Settings.Panel.ACTION_WIFI)) } // join the Pixel's hotspot
+        startup.setOnClickListener { ui.removeCallbacks(revealCar); startup.animate().cancel(); startup.visibility = View.GONE } // a tap skips the logo
         // Settings sheet
         findViewById<View>(R.id.moreClose).setOnClickListener { more.visibility = View.GONE }
         moreItem(R.id.moreParked) { parkedCar() }
@@ -367,16 +374,24 @@ class MainActivity : Activity() {
         if (missing.isNotEmpty()) requestPermissions(missing.toTypedArray(), 1)
 
         Telegram.snapshotUrl = { snapUrl }
-        if (!started) { started = true; runStartup() }
+        if (!started) { started = true; openStart(Process.getStartElapsedRealtime(), "cold boot"); runStartup() } // t0 = process start
         else if (replaced != null && SystemClock.elapsedRealtime() < greetBy) {
             // The player swapped in a second cockpit (boot or wake) before the greeting was heard: this one says it.
             startedAt = greetBy - 60_000
             ui.postDelayed({ if (!needsSetup()) greetAndAsk() }, 3000)
         }
+        if (replaced != null && startT0 != 0L) { watchDraw(); ui.post(startWatch) } // a replacement cockpit carries on with the open start
+        getSystemService(ConnectivityManager::class.java).run {
+            registerNetworkCallback(NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build(), wifiWatch, ui)
+            registerDefaultNetworkCallback(netWatch, ui)
+        }
         ui.post(tick)
-        // The speech model loads after the start-up mark (first run: unpacked to filesDir once, about 70 MB).
-        ui.postDelayed({ Ears.load(this) { runOnUiThread { refreshIdentity(); voiceLoaded() } } }, 3500)
+        // The speech model loads after the greeting or at 8 s, whichever comes first (first run: unpacked to filesDir once, about 70 MB).
+        ui.postDelayed(loadEars, 8000)
     }
+
+    /** Loads the offline voice if it isn't resident yet (Ears.load is a no-op then), on a background-priority thread. */
+    private val loadEars = Runnable { Ears.load(this) { runOnUiThread { startMark("voice"); refreshIdentity(); voiceLoaded() } } }
 
     override fun onResume() {
         super.onResume()
@@ -410,6 +425,7 @@ class MainActivity : Activity() {
         }
         ui.removeCallbacksAndMessages(null)
         unregisterReceiver(power)
+        getSystemService(ConnectivityManager::class.java).run { unregisterNetworkCallback(wifiWatch); unregisterNetworkCallback(netWatch) }
         contentResolver.unregisterContentObserver(lightsWatch)
         media?.unregisterCallback(mediaCallback)
         getSystemService(LocationManager::class.java).run {
@@ -446,6 +462,8 @@ class MainActivity : Activity() {
                 tts.setAudioAttributes(speechAttrs)
                 ttsReady = true
                 voiceState = "ready, ${tts.defaultEngine}, ${lang?.toLanguageTag() ?: "no language data"}"
+                startMark("tts")
+                if (!listening && speaking == null) setDot(Dot.IDLE) // the voice dot may turn green
                 pump() // anything queued while the engine started
             } else {
                 Log.w(TAG, "TTS init failed: $status (try $attempt)")
@@ -489,8 +507,10 @@ class MainActivity : Activity() {
         startup.alpha = 1f
         mark.alpha = 0f
         markLine.scaleX = 0f
+        startMark("logo")
+        // 1.2 s in all (0.8.3): 0.7 s in, held to 0.9 s, 0.3 s out. A tap skips it.
         ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 1600
+            duration = 700
             addUpdateListener {
                 val f = it.animatedValue as Float
                 mark.alpha = f
@@ -500,11 +520,11 @@ class MainActivity : Activity() {
             start()
         }
         ui.postDelayed({ if (!needsSetup()) greetAndAsk() }, 3000) // TTS is up by then; waits up to 15 s more for the iPhone
-        ui.postDelayed(revealCar, 2300)
+        ui.postDelayed(revealCar, 900)
     }
 
     private val revealCar = Runnable {
-        startup.animate().alpha(0f).setDuration(600).withEndAction {
+        startup.animate().alpha(0f).setDuration(300).withEndAction {
             startup.visibility = View.GONE
             stage.spin()
         }.start()
@@ -622,6 +642,8 @@ class MainActivity : Activity() {
             // A long gap is a stop only if the last real reading was slow; a fast car losing its source stays moving (fails closed).
             // ...but never for more than 5 minutes: a parked phone sends nothing, and the car must not stay "moving" overnight.
             if (!speedKnown && kmh > 0f && el - speedAt > (if (kmh < 20f) 60_000L else 300_000L)) { kmh = 0f; stage.moving = false; gauge.setSpeed(0f); gaugeBig.setSpeed(0f); updateGlance() }
+            if (zeroUntil != 0L && !speedKnown && el > zeroUntil) { zeroUntil = 0L; speedUnknown() } // the wake's cached 0: "—" without a reading
+            if (clockFix != 0L && System.currentTimeMillis() >= BuildConfig.BUILD_TIME) clockFix = 0L // network time set the clock
             if (naviShownAt > 0 && !speedKnown && el - naviShownAt > 3000) { naviShownAt = 0; speedUnknown(); gauge.setSpeed(0f); gaugeBig.setSpeed(0f) } // broadcast stopped: back to "—", display-only, no held needle
             driveSecond(el)
             // The chip itself, not "any speed": a Wi-Fi or iPhone speed must not hide a dead GPS from the owner.
@@ -631,8 +653,12 @@ class MainActivity : Activity() {
                 // 2026-12-02: after days of sleep-only uptime the GNSS driver can wedge (no status at all); a restart wakes it.
                 val days = SystemClock.elapsedRealtime() / 86_400_000L
                 val stuck = gnssSeenAt == 0L && days >= 1
-                if (stuck) Telegram.send(this@MainActivity, "The GPS hasn't reported once since start, after $days days without a restart. Restart the player (power › Restart) to wake it.", "System")
-                speak(when {
+                if (stuck && System.currentTimeMillis() - prefs.getLong("gps_note_at", 0L) > 7 * 86_400_000L) { // the HQ note: once a week
+                    prefs.edit().putLong("gps_note_at", System.currentTimeMillis()).apply()
+                    Telegram.send(this@MainActivity, "The GPS hasn't reported once since start, after $days days without a restart. Restart the player (power › Restart) to wake it.", "System")
+                }
+                // The Pixel is the primary fix source: while it gives fixes, the player's own GPS is never spoken about.
+                if (el - pixelAt > 10_000) speak(when {
                     stuck -> "The GPS isn't responding. Restart the player to wake it."
                     speedKnown -> "The car's GPS has no fix. ${gpsWords().replaceFirstChar { it.uppercase() }}." // speed is showing from another source
                     satsInView == 0 || cn0 in 1f..25f -> "The GPS signal is very weak. The GPS antenna may be loose or covered."
@@ -644,7 +670,8 @@ class MainActivity : Activity() {
             applyNight()
             updateStatus()
             snapUrl = MINI_APP + snapshot() + Live.fragment(this@MainActivity) // channel and key: in the fragment only
-            Live.tick(this@MainActivity, kmh >= MOVING_KMH, online) { snapJson().toString() }
+            if (clockOk()) Live.tick(this@MainActivity, kmh >= MOVING_KMH, online) { snapJson().toString() } // never a snapshot stamped 1970
+            pixelSync(el)
             if (ownScreens == 0) { bubble.setSpeed(if (speedKnown) kmh else null); bubble.show() } else bubble.hide() // any Aqua One screen hides it
             if (kmh < MOVING_KMH) {
                 if (stoppedSince == 0L) stoppedSince = SystemClock.elapsedRealtime()
@@ -692,6 +719,7 @@ class MainActivity : Activity() {
             Ears.state.startsWith("failed") -> "Voice off"
             else -> "Loading…"
         }
+        if (!listening && speaking == null) setDot(Dot.IDLE) // the voice dot: grey until ready, then green
         refreshGreeting()
     }
 
@@ -842,6 +870,9 @@ class MainActivity : Activity() {
         if (prevSat && prev!!.hasSpeed() && l.hasSpeed() && l.provider != IPHONE && l.provider != PIXEL) tripEvents(prev, l) // the Pixel reports braking itself (imu)
         lastLoc = l
         fixAt = SystemClock.elapsedRealtime()
+        startMark("fix")
+        // The wall clock is before the build (RTC lost): a GNSS time (the Pixel's or the chip's) stands in until network time.
+        if (System.currentTimeMillis() < BuildConfig.BUILD_TIME && l.time >= BuildConfig.BUILD_TIME && l.provider != FUSED) clockFix = l.time - System.currentTimeMillis()
         if (gpsFirstAt == 0L) { gpsFirstAt = fixAt; Logbook.gpsLog(this, "first fix from ${l.provider} after ${(fixAt - startedAt) / 1000} s, ${satsUsed}/${satsInView} sats, ±${l.accuracy.roundToInt()} m") }
         // The stock launcher's rule (HARDWARE.md › Speed): under 1 m/s is standing still, not GPS drift.
         val v = if (mps == null || mps <= 1f) 0f else mps * 3.6f
@@ -1064,7 +1095,7 @@ class MainActivity : Activity() {
         todayMetres += m
         todaySeconds += 1
         val pos = lastLoc?.takeIf { satFix(it) && now - fixAt < 10_000 }
-        Logbook.onMove(this, m, kmh, pos?.latitude, pos?.longitude)
+        if (clockOk()) Logbook.onMove(this, m, kmh, pos?.latitude, pos?.longitude) // a wall clock before the build: wait for fix or network time
     }
     private var lastDriveTick = 0L
 
@@ -1088,8 +1119,8 @@ class MainActivity : Activity() {
             lm.registerGnssStatusCallback(gnss, ui)
             gpsOn = true
             assistGps(lm)
-            lastLoc = lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)
-                ?: lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
+            // Null right after a reboot: keep the parked spot openStart restored.
+            (lm.getLastKnownLocation(LocationManager.GPS_PROVIDER) ?: lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER))?.let { lastLoc = it }
             fetchWeather()
         } catch (e: Exception) {
             Log.w(TAG, "GPS unavailable: $e")
@@ -1236,7 +1267,7 @@ class MainActivity : Activity() {
         Log.i(TAG, if (BuildConfig.DEBUG) "say [${l.id}]: ${l.text}" else "say [${l.id}] ${l.text.length} chars")
         caption.text = l.text
         bubble.say(l.text)
-        if (l.id == GREET || l.id == ASK || l.id == FLIGHT) showAnnounce(l.text) else if (announce.visibility == View.VISIBLE) annText.text = l.text
+        if (l.id == FLIGHT) showAnnounce(l.text) else if (announce.visibility == View.VISIBLE) annText.text = l.text
         if (l.id == GREET || l.id == FLIGHT || l.id == CABIN) chime() // our own two-tone chime before a captain's announcement
         if (focus == null) focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
             .setAudioAttributes(speechAttrs).build().also { audio.requestAudioFocus(it) }
@@ -1251,7 +1282,9 @@ class MainActivity : Activity() {
         val l = speaking?.takeIf { it.uid == uid } ?: return
         speaking = null
         Log.i(TAG, "said [${l.id}] ${if (completed) "done" else "cut"}")
+        if (l.id == GREET || l.id == ASK) ui.post(loadEars) // after the greeting (or at 8 s): the voice model, if not resident
         if (completed && (l.id == GREET || l.id == ASK)) {
+            startMark("greeting")
             greetBy = 0L // the briefing was heard: a replacement cockpit doesn't say it again
             if (notesRead > 0) { Logbook.clearNotes(this, notesRead); notesRead = 0 } // voice notes count as read only now
         }
@@ -1287,7 +1320,8 @@ class MainActivity : Activity() {
         dot.alpha = 1f
         dot.scaleX = 1f
         dot.scaleY = 1f
-        val color = if (state == Dot.IDLE) R.color.text else R.color.signal // orange only while speaking or listening
+        // Orange only while speaking or listening; idle, the voice dot is grey until the voice is ready, then green.
+        val color = if (state != Dot.IDLE) R.color.signal else if (ttsReady && Ears.ready) R.color.grad_a else R.color.text2
         (dot.background.mutate() as GradientDrawable).setColor(getColor(color))
         bubble.setDot(color)
         if (state == Dot.SPEAKING && !stage.moving) {
@@ -1643,6 +1677,8 @@ class MainActivity : Activity() {
         setSpan(android.text.style.ForegroundColorSpan(getColor(R.color.text2)), v.length, length, 0)
     }
     private fun setText(v: TextView, t: CharSequence) { if (v.text.toString() != t.toString()) v.text = t }
+    /** A pre-flight light: the tile's dot, green when its system is up, grey until then. Changed only when it flips. */
+    private fun light(v: TextView, on: Boolean) { if (v.tag != on) { v.tag = on; v.setCompoundDrawablesRelativeWithIntrinsicBounds(if (on) R.drawable.bg_dot_green else R.drawable.bg_dot_grey, 0, 0, 0) } }
 
     /** Altitude from a fresh GNSS fix only: Wi-Fi fixes carry made-up altitudes (-86 m was seen). */
     private fun altitude(): Int? = baroAlt?.takeIf { SystemClock.elapsedRealtime() - baroAt < 15_000 }?.roundToInt()
@@ -1701,18 +1737,23 @@ class MainActivity : Activity() {
         setText(statAlt, stat(alt?.toString() ?: "—", "m alt"))
         // GPS: the chip, the iPhone or a Wi-Fi estimate; hotspot; next service. The Pixel tile waits for Aqua One Link.
         val pb = pixelBat
-        setText(tilePixel, if (link.connected && pb != null) "$pb%" else "—")
-        setText(tilePixelL, when { link.connected -> if (pixelChg) "Pixel battery · charging" else "Pixel battery"; prefs.getBoolean("link_paired", false) -> "Pixel not connected"; else -> "Pixel not linked" })
+        // Pre-flight lights (0.8.3): Link, GPS, Internet, Phone, each grey until its system is up, then green.
+        setText(tilePixel, if (!link.connected) "—" else if (pb != null) "$pb%" else "Up")
+        setText(tilePixelL, when { link.connected -> if (pixelChg) "Link · Pixel charging" else "Link · Pixel battery"; prefs.getBoolean("link_paired", false) -> "Link down"; else -> "Pixel not linked" })
+        light(tilePixel, link.connected)
         connectPixel.visibility = if (prefs.getBoolean("link_paired", false) && !link.connected && !glance && startedAt > 0
             && SystemClock.elapsedRealtime() - startedAt > 20_000) View.VISIBLE else View.GONE
         setText(tileGps, when { speedKnown && speedSource == "Pixel" -> "Pixel"; SystemClock.elapsedRealtime() - gpsChipAt < 5000 -> "$satsUsed sats"; speedKnown && speedSource == "iPhone" -> "iPhone"
             speedKnown && speedSource == "fused" -> "Wi-Fi"; satsInView > 0 -> "$satsInView seen"; else -> "No fix" })
+        light(tileGps, SystemClock.elapsedRealtime() - fixAt < 5000)
         setText(gpsLine, if (speedKnown) roadLine() ?: gpsWords().replaceFirstChar { it.uppercase() } else gpsTrouble())
         setText(tileNet, if (online) "Online" else "Offline")
         setText(tileNetL, if (online) "Internet via $netRoute" else if (Telegram.linked(this)) "Messages wait" else "No internet")
-        val svc = Logbook.nextReminder(this)
-        setText(tileSvc, svc?.substringAfter(" in ", svc)?.take(14) ?: "—")
-        setText(tileSvcL, svc?.substringBefore(" in ")?.let { "Next: $it" } ?: "No reminders")
+        light(tileNet, online)
+        val phone = ownerPhone()
+        setText(tilePhone, if (phone) "iPhone" else "—")
+        setText(tilePhoneL, if (phone) "Phone connected" else "No phone")
+        light(tilePhone, phone)
         // Flight phase strip and badge
         val ph = phase()
         phases.forEach { (k, v) ->
@@ -1916,7 +1957,7 @@ class MainActivity : Activity() {
 
     // ---- Aqua One Link: the Pixel 8a (docs/LINK.md) ----------------------------------------------
 
-    private val link by lazy(LazyThreadSafetyMode.NONE) { PixelLink(this, ::onPixel) { up -> if (!up) pixelDown(); cockpit() } }
+    private val link by lazy(LazyThreadSafetyMode.NONE) { PixelLink(this, ::onPixel) { up -> Log.i(TAG, "link ${if (up) "up" else "down"}"); if (up) { syncKey = null; syncPlaces = null; startMark("link") } else pixelDown(); cockpit() } }
     @Volatile private var pixelAt = 0L
     private var pixelBat: Int? = null
     private var pixelChg = false
@@ -1933,6 +1974,29 @@ class MainActivity : Activity() {
     private var turbulenceSaid = false
     private val altSaid = mutableSetOf<Int>()
     private var answered = true
+    private var syncKey: String? = null // what the last snap carried that should send a new one at once (s, sl, d, tf, places)
+    private var syncPlaces: String? = null // Home and the saved places as last sent
+    private var syncAt = 0L
+
+    /**
+     * Car sync (docs/LINK.md 0.8.3), from the 1 s tick: places on connect and on change; a snap on connect, every 5 s
+     * driving, 60 s parked, and at once when the key changes. The key is a few prefs reads, never a snapshot.
+     * Neither is ever logged: both carry coordinates, and the snap the name and the plate.
+     */
+    private fun pixelSync(el: Long) {
+        if (!link.connected || !clockOk()) return
+        val home = prefs.getString("home", null)
+        val pk = home + "|" + prefs.getString("places", null)
+        if (pk != syncPlaces) {
+            val p = places()
+            if (link.send(PixelLink.placesLine(home, p.keys().asSequence().map { it to p.optString(it) }.toList()))) syncPlaces = pk
+        }
+        val tf = if (routeTo != null && trafficMin >= 0 && el - trafficAt < 15 * 60_000) trafficMin else -1
+        val key = "${kmh >= MOVING_KMH}|${limit()}|${pendingDest != null}|$pendingLabel|$tf|$pk|${Ears.ready}"
+        if (key != syncKey || el - syncAt >= if (kmh >= MOVING_KMH) 5_000 else 60_000) {
+            if (link.send(JSONObject().put("t", "snap").put("snap", snapJson()))) { syncKey = key; syncAt = el }
+        }
+    }
 
     private fun onPixel(j: JSONObject) {
         val now = SystemClock.elapsedRealtime()
@@ -1950,6 +2014,7 @@ class MainActivity : Activity() {
                     if (!j.isNull("alt")) altitude = j.optDouble("alt")
                 }
                 pixelAt = now
+                startMark("pixel")
                 feedMock(l)
                 onFix(l)
             }
@@ -1987,6 +2052,17 @@ class MainActivity : Activity() {
                 }
             }
             "heard" -> onPixelHeard(if (j.isNull("text")) null else j.optString("text").take(200))
+            // A control on the Pixel: the Mini App's handler, confirmed (the session is mutually authenticated), refused
+            // outright while moving by the car's own speed. Exactly one acted per act; q is never logged.
+            "act" -> {
+                val a = j.optString("a").take(16)
+                var line: String? = null
+                var ok = false
+                if (kmh >= MOVING_KMH) line = "moving"
+                else fromApp(j.toString(), confirmed = true, from = "the Pixel") { t, _, good -> if (line == null) { line = t; ok = good } }
+                link.send(JSONObject().put("t", "acted").put("a", a).put("ok", ok).put("why", line?.let { clean(it.replace('\n', ' ')) } ?: JSONObject.NULL))
+                syncKey = null; pixelSync(now) // the next snap at once
+            }
             "answer" -> if (j.optInt("id") == askId && !answered) {
                 answered = true
                 val text = if (j.isNull("text")) null else j.optString("text").take(400)
@@ -2308,51 +2384,55 @@ class MainActivity : Activity() {
         todayText(), statusLine()).joinToString("\n")
 
     /** A button in the Mini App, sent with sendData as {"a": action, "q": text}. Same owner checks as any message. */
-    /** [confirmed]: Uvin tapped Confirm in the private chat for this exact action (askConfirm → onConfirm). */
-    private fun fromApp(data: String, confirmed: Boolean = false) {
+    /** [confirmed]: Uvin tapped Confirm in the private chat for this exact action (askConfirm → onConfirm), or it came from the paired Pixel. */
+    /** [reply] takes (line, Telegram topic, ok); the default posts to Telegram as always. [from] names the source in spoken lines. */
+    private fun fromApp(data: String, confirmed: Boolean = false, from: String = "Telegram",
+                        reply: (String, String?, Boolean) -> Unit = { t, topic, _ -> Telegram.send(this, t, topic) }) {
+        fun ok(t: String, topic: String? = null) = reply(t, topic, true)
+        fun no(t: String) = reply(t, null, false)
         val j = try { JSONObject(data) } catch (e: Exception) { null }
         val q = clean((j?.opt("q") as? String).orEmpty())
         when (j?.optString("a")) {
             "go" -> when {
-                q.isEmpty() -> Telegram.send(this, "Type a place to go to.")
-                q.startsWith("@") -> exactPlace(q.drop(1))?.let { (at, name) -> setDestination(at, name) }
-                    ?: Telegram.send(this, "Those coordinates don't look right.")
-                places().has(q.lowercase(Locale.UK)) -> setDestination(places().getString(q.lowercase(Locale.UK)), q)
-                q.equals("home", ignoreCase = true) && prefs.contains("home") -> setDestination(prefs.getString("home", "")!!, "Home")
-                else -> setDestination(q, q)
+                q.isEmpty() -> no("Type a place to go to.")
+                q.startsWith("@") -> exactPlace(q.drop(1))?.let { (at, name) -> setDestination(at, name, from, reply) }
+                    ?: no("Those coordinates don't look right.")
+                places().has(q.lowercase(Locale.UK)) -> setDestination(places().getString(q.lowercase(Locale.UK)), q, from, reply)
+                q.equals("home", ignoreCase = true) && prefs.contains("home") -> setDestination(prefs.getString("home", "")!!, "Home", from, reply)
+                else -> setDestination(q, q, from, reply)
             }
-            "fuel" -> Telegram.send(this, Logbook.fuel(this, q), "Fuel & Costs")
-            "done" -> Telegram.send(this, Logbook.done(this, q), "Service & Reminders")
-            "lim" -> q.toIntOrNull()?.takeIf { it in LIMITS }?.let { setLimit(it, spoken = false); Telegram.send(this, "Limit set to $it on the car.") }
-                ?: Telegram.send(this, "The limit can be 50, 70, 120 or 150.")
+            "fuel" -> ok(Logbook.fuel(this, q), "Fuel & Costs")
+            "done" -> ok(Logbook.done(this, q), "Service & Reminders")
+            "lim" -> q.toIntOrNull()?.takeIf { it in LIMITS }?.let { setLimit(it, spoken = false); ok("Limit set to $it on the car.") }
+                ?: no("The limit can be 50, 70, 120 or 150.")
             "sp" -> {
                 val (at, name) = placeFrom(q) ?: (null to "")
-                if (at == null || name.isEmpty()) Telegram.send(this, "Send a position and a name, for example the gym.")
+                if (at == null || name.isEmpty()) no("Send a position and a name, for example the gym.")
                 else if (!confirmed) askConfirm(j, "From the Mini App.") // a saved place can replace Home: always Uvin's own Confirm
                 else {
                     if (name == "home") prefs.edit().putString("home", at).apply() else prefs.edit().putString("places", places().put(name, at).toString()).apply()
                     val unknown = Ears.unknownWords(name)
-                    Telegram.send(this, "Saved \"$name\" on the car." + if (unknown.isEmpty()) " Say take me to $name." else " Pick it in Navigate: voice doesn't know \"${unknown.first()}\".")
+                    ok("Saved \"$name\" on the car." + if (unknown.isEmpty()) " Say take me to $name." else " Pick it in Navigate: voice doesn't know \"${unknown.first()}\".")
                 }
             }
             "home" -> {
-                Telegram.send(this, if (prefs.contains("home")) "Starting the route home." else "Home isn't saved on the car yet.")
+                if (prefs.contains("home")) ok("Starting the route home.") else no("Home isn't saved on the car yet.")
                 handle("take me home")
             }
-            "say" -> if (q.isEmpty()) Telegram.send(this, "Type something to say.") else {
-                speak("Message from Telegram. $q")
-                Telegram.send(this, "Said it in the car.")
+            "say" -> if (q.isEmpty()) no("Type something to say.") else {
+                speak("Message from $from. $q")
+                ok("Said it in the car.")
             }
             "spin" -> {
-                Telegram.send(this, if (stage.moving) "The car is moving, so the screen stays still." else "Turning the car on the screen.")
+                ok(if (stage.moving) "The car is moving, so the screen stays still." else "Turning the car on the screen.")
                 stage.spin() // does nothing while moving
             }
-            "status" -> Telegram.send(this, statusText())
+            "status" -> ok(statusText())
             "brief" -> {
                 speak(preflight())
-                Telegram.send(this, "Reading the briefing in the car.")
+                ok("Reading the briefing in the car.")
             }
-            else -> Telegram.send(this, "That action isn't supported.")
+            else -> no("That action isn't supported.")
         }
     }
 
@@ -2367,7 +2447,7 @@ class MainActivity : Activity() {
     /** The snapshot as JSON: the link (base64url, above) and the live broadcast (encrypted, Live.kt) share it. */
     private fun snapJson(drop: Set<String> = emptySet(), nonce: String? = null): JSONObject {
         val gpsOk = speedKnown // a fresh GPS reading with speed
-        val j = JSONObject().put("v", 1).put("t", System.currentTimeMillis() / 1000).put("c", callSign(this))
+        val j = JSONObject().put("v", 1).put("t", wallNow() / 1000).put("c", callSign(this))
         prefs.getString("name", null)?.takeIf { it.isNotBlank() }?.let { j.put("n", it) }
         prefs.getString("plate", null)?.takeIf { it.isNotBlank() }?.let { j.put("p", it) }
         j.put("s", if (kmh >= MOVING_KMH) "driving" else "parked")
@@ -2392,6 +2472,8 @@ class MainActivity : Activity() {
         Logbook.nextReminderKey(this)?.let { j.put("rk", it.take(24)) }
         places().keys().asSequence().sorted().take(8).map { it.take(16) }.toList().takeIf { it.isNotEmpty() }?.let { j.put("pl", org.json.JSONArray(it)) }
         j.put("sl", limit())
+        j.put("vo", Ears.ready) // the offline voice model is loaded
+        j.put("ob", "none") // no OBD adapter fitted today; the Pixel shows "Not fitted"
         Roads.road?.takeIf { System.currentTimeMillis() - it.at < 300_000 }?.let { r ->
             (r.name ?: r.ref)?.let { j.put("rd", it.take(40)) }
             r.limit?.let { j.put("lm", it) }
@@ -2420,12 +2502,13 @@ class MainActivity : Activity() {
         return "$la,$lo" to m.groupValues[3].trim().ifEmpty { "the pinned place" }.take(40)
     }
 
-    private fun setDestination(q: String, label: String) {
+    private fun setDestination(q: String, label: String, from: String = "Telegram",
+                               reply: (String, String?, Boolean) -> Unit = { t, topic, _ -> Telegram.send(this, t, topic) }) {
         pendingDest = q
         pendingLabel = label.take(60)
         showTurn()
-        speak("New destination from Telegram: $pendingLabel. Tap the route card to go.")
-        Telegram.send(this, "Sent to the car: $pendingLabel. It's waiting on the route card.")
+        speak("New destination from $from: $pendingLabel. Tap the route card to go.")
+        reply("Sent to the car: $pendingLabel. It's waiting on the route card.", null, true)
     }
 
     private fun mapLink(l: Location) = String.format(Locale.US, "https://maps.google.com/?q=%.5f,%.5f", l.latitude, l.longitude)
@@ -2691,39 +2774,142 @@ class MainActivity : Activity() {
 
     private val power = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
+            if (current?.get() !== this@MainActivity) return // only the live cockpit acts on ACC
             when (i.action) {
-                Intent.ACTION_SCREEN_OFF -> {
-                    prefs.edit().putLong("screen_off_at", System.currentTimeMillis()).apply()
-                    saveToday()
-                    val wasLive = prefs.getLong("hq_live", 0L) != 0L
-                    endTrip()
-                    // The live location's stop leaves its own final pin in Parked; otherwise post the spot once.
-                    if (!wasLive) lastLoc?.let { Telegram.send(c, "Parked. ${mapLink(it)}", "Parked") }
-                    lastLoc?.let { prefs.edit().putString("parked", "${it.latitude},${it.longitude}").putLong("parked_at", System.currentTimeMillis()).apply() }
-                    updateHq()
-                    // The iPhone keeps its GPS on until the share ends: say so, to save its battery.
-                    if (System.currentTimeMillis() - phoneSeenAt < 10 * 60_000L) Telegram.send(c, "Car off. Tap Stop Sharing on your live location to save your iPhone's battery.")
-                    phoneAt = 0L // no more long polls: the next round is a short one
-                    kmh = 0f; stage.moving = false; gauge.setSpeed(0f); gaugeBig.setSpeed(0f) // car off is a real stop: no held speed into the next start
-                    Thread { Telegram.flushNow(c) }.start() // before the player sleeps, not behind a poll in flight
-                    val parked = snapJson().toString()
-                    if (online) Thread { Live.sendNow(c, parked) }.start() // parked: the Mini App knows before the player sleeps
-                    pollTelegram()
-                    Ears.stop()
-                    if (listening) stopListening() // a listen cut by ACC off must not block the mic at the next start
-                    lines.clear(); speaking = null; hideAnnounce()
-                    flightTo = null; flightSecs = 0; flightMeters = 0; flightTotal = 0; moveStartAt = 0L // car off ends the flight
-                    tts.stop()
-                }
-                Intent.ACTION_SCREEN_ON -> {
-                    val off = prefs.getLong("screen_off_at", 0L)
-                    if (off > 0 && System.currentTimeMillis() - off > 2 * 60_000) {
-                        startActivity(Intent(c, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                        runStartup()
-                    }
-                }
+                Intent.ACTION_SCREEN_OFF -> carOff()
+                Intent.ACTION_SCREEN_ON -> carOn()
             }
         }
+    }
+
+    /**
+     * ACC off (the Aqua only sleeps the player). The bye goes first, then the parked spot, trip end, Telegram flush and
+     * the parked Live snapshot, under a partial wake lock of at most 10 s released in finally. The next start logs how it went.
+     */
+    private fun carOff() {
+        val t0 = SystemClock.elapsedRealtime()
+        closeStart()
+        offAt = t0 // time off is measured on elapsedRealtime, never the wall clock
+        link.bye()
+        saveToday()
+        val wasLive = prefs.getLong("hq_live", 0L) != 0L
+        pausedTrip = prefs.getString("trip", null) // back at once if ACC returns within 2 min (same flight)
+        endTrip()
+        // The live location's stop leaves its own final pin in Parked; otherwise post the spot once.
+        val fresh = lastLoc?.takeIf { it.provider != "parked" } // the restored spot from the last stop is not news: no fix this drive, no new spot
+        if (!wasLive) fresh?.let { Telegram.send(this, "Parked. ${mapLink(it)}", "Parked") }
+        fresh?.let { prefs.edit().putString("parked", "${it.latitude},${it.longitude}").putLong("parked_at", wallNow()).apply() }
+        updateHq()
+        // The iPhone keeps its GPS on until the share ends: say so, to save its battery.
+        if (System.currentTimeMillis() - phoneSeenAt < 10 * 60_000L) Telegram.send(this, "Car off. Tap Stop Sharing on your live location to save your iPhone's battery.")
+        phoneAt = 0L // no more long polls: the next round is a short one
+        kmh = 0f; stage.moving = false; gauge.setSpeed(0f); gaugeBig.setSpeed(0f) // car off is a real stop: no held speed into the next start
+        val parked = snapJson().toString()
+        val send = online && clockOk()
+        val app = applicationContext
+        val wl = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "AquaOne:stop")
+            .apply { setReferenceCounted(false); acquire(10_000) } // 10 s at most, even if the network hangs
+        Thread {
+            try {
+                // commit() writes the whole prefs file, so the parked spot, trip end, today's totals and the outbox
+                // applied just above are on disk before any network work, and stop_ms -1 marks a stop in progress.
+                prefs.edit().putLong("stop_ms", -1L).commit()
+                val live = if (send) Thread { Live.sendNow(app, parked) }.apply { start() } else null // the Mini App knows before the player sleeps
+                Telegram.flushNow(app)
+                live?.join(9_000)
+                if (Telegram.queued(app) == 0 && live?.isAlive != true) prefs.edit().putLong("stop_ms", SystemClock.elapsedRealtime() - t0).commit()
+            } finally { wl.release() }
+        }.start()
+        pollTelegram()
+        Ears.stop()
+        if (listening) stopListening() // a listen cut by ACC off must not block the mic at the next start
+        lines.clear(); speaking = null; hideAnnounce()
+        tts.stop()
+    }
+
+    /**
+     * ACC on. The cockpit is drawn from what it already knows at once; the link drops its dead socket and reconnects now.
+     * Off under 2 min (a fuel stop, a stall) continues the same flight: no logo, no greeting, no new trip, no "is on".
+     */
+    private fun carOn() {
+        val now = SystemClock.elapsedRealtime()
+        val off = if (offAt > 0) now - offAt else -1L // -1: no ACC off seen in this process
+        offAt = 0L
+        link.resume()
+        val same = off in 0 until FLAP_MS
+        openStart(now, "wake, off " + (if (off < 0) "unknown" else secs(off)) + if (same) ", same flight" else "")
+        if (same) {
+            pausedTrip?.takeIf { !Logbook.tripRunning(this) }?.let { prefs.edit().putString("trip", it).apply(); startNote += ", trip resumed" }
+            pausedTrip = null
+            return
+        }
+        pausedTrip = null
+        flightTo = null; flightSecs = 0; flightMeters = 0; flightTotal = 0; moveStartAt = 0L // a real stop ends the flight
+        startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        runStartup()
+    }
+
+    // ---- Start log (0.8.3): ms from key-on to each system, on elapsedRealtime only ----------------
+
+    /** Key-on: a wake or a cold boot ([t0] = process start). What is already up counts from when it is checked, a moment after t0; the cockpit draws from cache. */
+    private fun openStart(t0: Long, note: String) {
+        closeStart()
+        startT0 = t0; startMarks.clear()
+        val stop = prefs.getLong("stop_ms", -2L)
+        startNote = note + when { stop == -1L -> ", last stop: didn't finish"; stop >= 0 -> ", last stop: sent in ${secs(stop)}"; else -> "" }
+        if (stop != -2L) prefs.edit().remove("stop_ms").apply()
+        if (ttsReady) startMark("tts")
+        if (Ears.ready) startMark("voice")
+        val cm = getSystemService(ConnectivityManager::class.java)
+        @Suppress("DEPRECATION") // one look at key-on; the callbacks carry it from here
+        if (cm.allNetworks.any { cm.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true }) startMark("wifi")
+        if (cm.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true) startMark("online")
+        // From cache: the parked spot (a cold boot has no position yet), weather, today's totals, 0 km/h.
+        if (lastLoc == null) prefs.getString("parked", null)?.split(',')?.takeIf { it.size == 2 }?.let { p ->
+            val la = p[0].toDoubleOrNull(); val lo = p[1].toDoubleOrNull()
+            if (la != null && lo != null) lastLoc = Location("parked").apply { latitude = la; longitude = lo } // never a satellite fix: no distance or speed from it
+        }
+        restoreWeather()
+        updateStatus()
+        if (!speedKnown) { speed.text = "0"; speedBig.text = "0"; zeroUntil = t0 + 10_000 }
+        watchDraw()
+        ui.removeCallbacks(startWatch); ui.post(startWatch)
+    }
+
+    /** One system came up: kept once per start. Main thread. */
+    private fun startMark(what: String, at: Long = SystemClock.elapsedRealtime()) {
+        if (startT0 != 0L && what !in startMarks) startMarks[what] = (at - startT0).coerceAtLeast(0L)
+    }
+
+    /** "Cockpit drawn": the next frame after key-on. */
+    private fun watchDraw() {
+        root.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean { root.viewTreeObserver.removeOnPreDrawListener(this); startMark("cockpit"); return true }
+        })
+        root.invalidate()
+    }
+
+    /** Four times a second during a start: the gateway, Telegram and the iPhone; the record closes after 90 s. */
+    private val startWatch = object : Runnable {
+        override fun run() {
+            if (startT0 == 0L) return
+            link.gatewayAt.takeIf { it >= startT0 }?.let { startMark("gateway", it) }
+            Telegram.flushedAt.takeIf { it >= startT0 }?.let { startMark("telegram", it) }
+            if ("phone" !in startMarks && ownerPhone()) startMark("phone")
+            if (SystemClock.elapsedRealtime() - startT0 >= START_WINDOW) closeStart() else ui.postDelayed(this, 250)
+        }
+    }
+
+    /** Writes the start to filesDir/starts.log (the last 20, System › Diagnostics) and its one line to HQ › System. */
+    private fun closeStart() {
+        if (startT0 == 0L) return
+        startT0 = 0L
+        ui.removeCallbacks(startWatch)
+        val entry = SimpleDateFormat("MM-dd HH:mm:ss", Locale.UK).format(Date()) + "  " + startEntry(startNote, startMarks)
+        Log.i(TAG, "start $entry") // times and states only
+        Telegram.send(this, startLine(startMarks), "System")
+        val f = java.io.File(filesDir, "starts.log")
+        Thread { synchronized(STARTS) { f.writeText(((if (f.exists()) f.readLines() else emptyList()) + entry).takeLast(20).joinToString("\n", postfix = "\n")) } }.start()
     }
 
     private val gnss = object : GnssStatus.Callback() {
@@ -2806,6 +2992,18 @@ class MainActivity : Activity() {
     private var breakSaid = false
     private var rainSaidAt = -3_600_000L
     private var startedAt = 0L
+    private var zeroUntil = 0L // the wake's cached 0 km/h holds until a reading or this elapsedRealtime
+    private val wifiWatch = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(n: Network) { // Wi-Fi (re)joined: try the Pixel now, not at the next nap
+            Log.i(TAG, "wifi up"); startMark("wifi")
+            if (link.connected && link.net != n) link.kick() // a socket from before this Wi-Fi is on a dead route: drop it now, not after 30 s of silence
+            link.wake()
+        }
+        override fun onLinkPropertiesChanged(n: Network, lp: LinkProperties) { link.wake() }
+    }
+    private val netWatch = object : ConnectivityManager.NetworkCallback() {
+        override fun onCapabilitiesChanged(n: Network, caps: NetworkCapabilities) { if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) startMark("online") }
+    }
     private var gpsWarned = false
     private var online = true
 
@@ -2951,6 +3149,31 @@ class MainActivity : Activity() {
         @Volatile var ownScreens = 0
         private var crashHook = false
         private var started = false
+        // Car on and off (0.8.3), process-wide so a replacement cockpit keeps them. Main thread only.
+        private const val FLAP_MS = 120_000L // ACC back within 2 min: the same flight
+        private const val START_WINDOW = 90_000L
+        private var offAt = 0L // elapsedRealtime at the last SCREEN_OFF
+        private var pausedTrip: String? = null // the trip as it was at ACC off
+        private var startT0 = 0L // 0: no start being recorded
+        private val startMarks = LinkedHashMap<String, Long>()
+        private var startNote = ""
+        private val STARTS = Any() // guards starts.log
+
+        /** The wall clock, with a GNSS time standing in while the clock is before the build (cold boot, RTC lost). */
+        @Volatile var clockFix = 0L
+        fun wallNow() = System.currentTimeMillis() + clockFix
+        fun clockOk() = wallNow() >= BuildConfig.BUILD_TIME
+
+        private fun secs(ms: Long) = String.format(Locale.US, "%.1f s", ms / 1000.0)
+
+        /** HQ › System: "Start: link 4.2 s, fix 6.1 s, online 7.9 s, phone 12.4 s", missing items left out. */
+        fun startLine(marks: Map<String, Long>): String =
+            listOf("link", "fix", "online", "phone").mapNotNull { k -> marks[k]?.let { "$k ${secs(it)}" } }
+                .ifEmpty { listOf("no link, fix, internet or phone in ${START_WINDOW / 1000} s") }.joinToString(", ", "Start: ")
+
+        /** One starts.log entry: how the start began, then each system in the order it came up. */
+        fun startEntry(note: String, marks: Map<String, Long>): String =
+            (listOf(note) + marks.entries.sortedBy { it.value }.map { "${it.key} ${secs(it.value)}" }).joinToString(" · ")
 
         private const val NOW_METRES = 120
         // Female en-GB voices in Google TTS, measured by pitch on 2026-12-01: gba 230 Hz, fis 235 Hz, gbc 201 Hz.

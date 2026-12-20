@@ -34,7 +34,7 @@ The cockpit map (0.6.0, `play-services-maps`) is gone, with its AndroidX flag, `
 ## Recording (0.7.0)
 
 - `files/gps.log`: speed sources accepted, first fix and its time, A-GPS assist results (under 200 KB). The last lines show in System › Diagnostics.
-- `files/tracks/<t0>.csv`: a point every 5 s while a trip runs (time, lat, lng, km/h, accuracy, satellites). At the trip's end it becomes `aqua-trip-<date>.gpx` and is sent to the Trips topic with `sendDocument`, queued in the outbox while offline; the 30 newest GPX files are kept.
+- `files/tracks/<t0>.csv`: a point every 5 s while a trip runs (time, lat, lng, km/h, accuracy, satellites). At the trip's end it becomes `aqua-trip-<date>.gpx` (a trip resumed after a short off keeps its t0, so its later part becomes `aqua-trip-<date>-2.gpx`, never over the first) and is sent to the Trips topic with `sendDocument`, queued in the outbox while offline; the 30 newest GPX files are kept.
 - Trip JSON (prefs) adds `over` (seconds over the limit), `hb`/`ha` (harsh brakes/accelerations, from GPS speed, at most one per 3 s).
 
 ## Libraries

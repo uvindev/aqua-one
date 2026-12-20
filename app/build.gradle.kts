@@ -13,6 +13,8 @@ android {
         targetSdk = 34
         versionCode = 27
         versionName = "0.8.2"
+        // The start of the build day (UTC): a wall clock before it is wrong (RTC lost), so trips wait for a fix or network time.
+        buildConfigField("long", "BUILD_TIME", "${System.currentTimeMillis() / 86_400_000L * 86_400_000L}L")
     }
 
     // Release key lives outside the repo: ~/.gradle/gradle.properties holds AQUA_STORE_FILE etc.

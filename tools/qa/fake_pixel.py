@@ -2,7 +2,9 @@
 """A stand-in for the Aqua One Link app on the Pixel (docs/LINK.md v3), for QA on the emulator.
 Listens on 127.0.0.1:7014 (the emulator reaches it as 10.0.2.2). After a correct hello it streams fixes along a
 straight road at 50 km/h, a 18% battery, a place name and a barometer altitude; answers listen with HEARD and ask
-with ANSWER (or a 429 when ANSWER is "429"). With FAKE_TOKEN=1 it also sends a fake bot token. Every line the player sends is appended to the log file.
+with ANSWER (or a 429 when ANSWER is "429"). With FAKE_TOKEN=1 it also sends a fake bot token. Every line the player sends is appended to the log file
+(snap, places and acted included: local QA output, it holds coordinates). Test controls, read each second: <log>.speed holds the km/h to stream
+(0 stops the car where it is); <log>.cmd holds JSON lines to send sealed once (write it elsewhere, then mv it into place).
 Run: python3 -I tools/qa/fake_pixel.py <secret-base64url> <log> [heard] [answer]   (needs the cryptography package)"""
 import base64, hashlib, hmac, json, os, secrets, socket, struct, sys, threading, time
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -38,10 +40,17 @@ def serve(conn):
     def stream():
         la = 6.8406
         while alive[0]:
-            la += 50 / 3.6 / 111195
+            try: kmh = float(open(LOG + ".speed").read())
+            except (OSError, ValueError): kmh = 50
+            la += kmh / 3.6 / 111195
             try:
-                send({"t": "fix", "lat": la, "lon": 79.8712, "acc": 4, "spd": 50 / 3.6, "brg": 0, "alt": 9, "ts": int(time.time() * 1000)})
+                send({"t": "fix", "lat": la, "lon": 79.8712, "acc": 4, "spd": kmh / 3.6, "brg": 0, "alt": 9, "ts": int(time.time() * 1000)})
                 send({"t": "baro", "alt": 14.2})
+                try: os.replace(LOG + ".cmd", LOG + ".cmd.taken")  # taken once: a command never repeats
+                except OSError: pass
+                else:
+                    for line in open(LOG + ".cmd.taken"):
+                        if line.strip(): send(json.loads(line))
             except OSError: return
             time.sleep(1)
     threading.Thread(target=stream, daemon=True).start()

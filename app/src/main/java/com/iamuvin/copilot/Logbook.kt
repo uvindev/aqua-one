@@ -32,12 +32,12 @@ object Logbook {
     fun onMove(c: Context, metres: Float, kmh: Float, la: Double?, lo: Double?) {
         val e = p(c).edit().putFloat("odo_m", p(c).getFloat("odo_m", 0f) + metres)
         val trip = p(c).getString("trip", null)?.let { JSONObject(it) }
-            ?: JSONObject().put("t0", System.currentTimeMillis()).put("m", 0.0).put("max", 0)
+            ?: JSONObject().put("t0", MainActivity.wallNow()).put("m", 0.0).put("max", 0)
         if (la != null && lo != null) {
             if (!trip.has("la0")) trip.put("la0", la).put("lo0", lo)
             trip.put("la1", la).put("lo1", lo)
         }
-        trip.put("m", trip.optDouble("m") + metres).put("max", maxOf(trip.optInt("max"), kmh.roundToInt())).put("t1", System.currentTimeMillis())
+        trip.put("m", trip.optDouble("m") + metres).put("max", maxOf(trip.optInt("max"), kmh.roundToInt())).put("t1", MainActivity.wallNow())
         e.putString("trip", trip.toString()).apply()
     }
 
@@ -153,7 +153,10 @@ object Logbook {
                 "<extensions><speed>${String.format(Locale.US, "%.1f", f[3].toFloat() / 3.6f)}</speed></extensions></trkpt>"
         }
         if (pts.size < 2) return null
-        val out = java.io.File(java.io.File(c.filesDir, "tracks"), "aqua-trip-${SimpleDateFormat("yyyy-MM-dd-HHmm", Locale.US).format(Date(t0))}.gpx")
+        // A trip resumed after a short off keeps its t0, so its second part gets "-2" (then "-3", ...): never over a
+        // part that may still be queued for Telegram by path.
+        val base = "aqua-trip-${SimpleDateFormat("yyyy-MM-dd-HHmm", Locale.US).format(Date(t0))}"
+        val out = generateSequence(1) { it + 1 }.map { java.io.File(java.io.File(c.filesDir, "tracks"), base + (if (it == 1) "" else "-$it") + ".gpx") }.first { !it.exists() }
         out.writeText("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<gpx version=\"1.1\" creator=\"Aqua One\" xmlns=\"http://www.topografix.com/GPX/1/1\">" +
             "<trk><name>Aqua One trip</name><trkseg>" + pts.joinToString("") + "</trkseg></trk></gpx>\n")
         csv.delete()

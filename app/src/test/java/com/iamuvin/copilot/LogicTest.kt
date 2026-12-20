@@ -137,6 +137,69 @@ class LogicTest {
         assertTrue(fails { PixelLink.readLine(java.io.ByteArrayInputStream(ByteArray(5000) { 'a'.code.toByte() })) }) // 4 KB cap
     }
 
+    // Car sync (docs/LINK.md 0.8.3): the worst-case places and snap lines stay under the 4 KB line cap once sealed,
+    // and under the 32-bracket parse limit, which counts brackets inside strings too.
+    @Test fun carSyncSize() {
+        val k = ByteArray(32) { 3 }
+        fun sealedSize(body: String) = PixelLink.seal(k, PixelLink.TO_PIXEL, 1, body).toByteArray().size + 1 // + the newline
+        fun brackets(body: String) = body.count { it == '[' || it == '{' }
+        fun fits(body: String) {
+            assertTrue("sealed ${sealedSize(body)} bytes", sealedSize(body) < 4096)
+            assertTrue("brackets", brackets(body) < 32)
+        }
+        fun count(line: String) = Regex("\\{\"n\"").findAll(line).count()
+        // Bytes: 40 Sinhala letters (3 UTF-8 bytes each), all different names; more than 18 places, long coordinates.
+        val saved = (0 until 25).map { "ශ".repeat(39) + (0x0D9A + it).toChar() to "-89.123456789012345,-179.123456789012345" }
+        val places = PixelLink.placesLine("-89.123456789,-179.123456789", saved)
+        assertEquals(18, count(places))                                      // Home + 17
+        assertTrue(places.startsWith("{\"t\":\"places\",\"p\":[{\"n\":\"home\",\"la\":-89.12346,\"lo\":-179.12346}"))
+        fits(places)
+        val noHome = PixelLink.placesLine(null, saved).also { assertEquals(18, count(it)); fits(it) } // 18 Sinhala names
+        // Why 18: a 19th such place goes over 4 KB sealed.
+        val more = noHome.dropLast(2) + ",{\"n\":\"${"ශ".repeat(40)}\",\"la\":-89.12346,\"lo\":-179.12346}]}"
+        assertTrue("19 places: ${sealedSize(more)} bytes", sealedSize(more) >= 4096)
+        // Brackets: 25 names of 50 characters, all brackets: cut to 40, every bracket becomes ( or ), so the body
+        // holds only its own { and [ (one per place, plus two).
+        val bracketed = (0 until 25).map { "[{]}".repeat(12) + "[" + (0x0D9A + it).toChar() to "6.9,79.8" }
+        PixelLink.placesLine("6.9,79.8", bracketed).also {
+            assertEquals(18, count(it)); fits(it); assertEquals(18 + 2, brackets(it))
+            assertTrue(it.contains("\"n\":\"${"(())".repeat(10)}\""))        // 40 code points, the tail cut
+        }
+        assertEquals("{\"t\":\"places\",\"p\":[{\"n\":\"a(b)(c)\",\"la\":1.0,\"lo\":2.0}]}", PixelLink.placesLine(null, listOf("a[b]{c}" to "1,2")))
+        val n16 = "ශ".repeat(16); val n24 = "ශ".repeat(24); val s80 = "ශ".repeat(80)
+        val snap = "{\"t\":\"snap\",\"snap\":{\"v\":1,\"t\":1766200000,\"c\":\"$n24\",\"n\":\"$n24\",\"p\":\"$n24\",\"s\":\"driving\"," +
+            "\"k\":150,\"h\":359.9,\"la\":-89.12345,\"lo\":-179.12345,\"w\":\"$s80\",\"tk\":12345.6,\"td\":86400,\"g\":true," +
+            "\"ss\":\"headunit\",\"gs\":\"${s80.take(60)}\",\"tf\":999,\"d\":\"$s80\",\"nav\":\"$s80\"," +
+            "\"tr\":[123456,1440,180,180,1440,999,999,1766200000],\"pt\":1766200000,\"fu\":[9999,9999]," +
+            "\"rm\":\"${s80.take(40)}\",\"rk\":\"$n24\"," +
+            "\"pl\":[" + (1..8).joinToString(",") { "\"$n16\"" } + "],\"sl\":150,\"vo\":false,\"ob\":\"none\",\"rd\":\"${s80.take(40)}\",\"lm\":150}}"
+        fits(snap)
+        assertEquals("{\"t\":\"places\",\"p\":[]}", PixelLink.placesLine(null, listOf("gym" to "x,y", "bad" to "1", "far" to "91,0"))) // skipped
+        assertEquals("{\"t\":\"places\",\"p\":[{\"n\":\"a\\\"b\",\"la\":6.84,\"lo\":79.87}]}", PixelLink.placesLine(null, listOf("a\"b" to "6.84, 79.87", "home" to "1,1")))
+    }
+
+    // Free text in a snap (destination, road name, Maps turn, saved names) can be all brackets: PixelLink.send maps
+    // those inside strings, so the line keeps only its own 5 and still parses on the Pixel.
+    @Test fun snapBrackets() {
+        val k = ByteArray(32) { 3 }
+        fun br(s: String) = s.count { it == '[' || it == '{' }
+        fun b(n: Int) = "[{]}".repeat(n / 4 + 1).take(n)
+        val raw = "{\"t\":\"snap\",\"snap\":{\"v\":1,\"c\":\"${b(24)}\",\"n\":\"${b(24)}\",\"p\":\"${b(24)}\",\"s\":\"parked\"," +
+            "\"w\":\"${b(80)}\",\"gs\":\"${b(60)}\",\"d\":\"${b(60)}\",\"nav\":\"${b(80)}\",\"tr\":[1,2,3],\"fu\":[9,9]," +
+            "\"rm\":\"${b(40)}\",\"rk\":\"${b(24)}\",\"pl\":[" + (1..8).joinToString(",") { "\"${b(16)}\"" } + "]," +
+            "\"esc\":\"a\\\\\",\"q\":\"x\\\"[y\\/{\",\"rd\":\"${b(40)}\",\"sl\":150}}"
+        assertTrue(br(raw) > 32)
+        val line = PixelLink.unbracket(raw)
+        assertEquals(5, br(line))                                            // snap {, tr [, fu [, pl [, the line's {
+        assertEquals(raw.length, line.length)
+        assertTrue(line.contains("\"tr\":[1,2,3]") && line.contains("\"pl\":[\"(())"))
+        assertTrue(line.contains("\"esc\":\"a\\\\\",\"q\":\"x\\\"(y\\/(\"")) // an escaped backslash ends the string; \" doesn't
+        assertTrue(PixelLink.seal(k, PixelLink.TO_PIXEL, 1, line).toByteArray().size + 1 < 4096)
+        val places = PixelLink.placesLine(null, listOf("a[b]{c}" to "1,2"))
+        assertEquals(places, PixelLink.unbracket(places))                    // places is already clean
+        assertEquals("{\"t\":\"acted\",\"why\":\"Sent: ((((\",\"ok\":true}", PixelLink.unbracket("{\"t\":\"acted\",\"why\":\"Sent: [[{{\",\"ok\":true}"))
+    }
+
     // Vault's wrapped form with a software AES key standing in for the Keystore one: IV + ciphertext + tag, name as AAD.
     @Test fun vaultWrap() {
         val k = javax.crypto.spec.SecretKeySpec(ByteArray(32) { 7 }, "AES")
@@ -150,5 +213,15 @@ class LogicTest {
         val bad = java.util.Base64.getDecoder().decode(a).also { it[14] = (it[14].toInt() xor 1).toByte() }
         assertTrue(fails { Vault.open(k, "tg_token", java.util.Base64.getEncoder().encodeToString(bad)) })
         assertTrue(fails { Vault.open(k, "tg_token", "AAAA") })              // too short to hold IV and tag
+    }
+
+    /** Start log (0.8.3): the HQ line names only what came up, in a fixed order; starts.log lists everything by time. */
+    @Test fun startLog() {
+        val marks = linkedMapOf("phone" to 12_400L, "cockpit" to 40L, "fix" to 6_100L, "link" to 4_200L, "online" to 7_949L)
+        assertEquals("Start: link 4.2 s, fix 6.1 s, online 7.9 s, phone 12.4 s", MainActivity.startLine(marks))
+        assertEquals("Start: link 0.6 s", MainActivity.startLine(mapOf("link" to 640L, "tts" to 0L)))
+        assertEquals("Start: no link, fix, internet or phone in 90 s", MainActivity.startLine(mapOf("tts" to 0L)))
+        assertEquals("wake, off 31.0 s, same flight · cockpit 0.0 s · link 4.2 s · fix 6.1 s · online 7.9 s · phone 12.4 s",
+            MainActivity.startEntry("wake, off 31.0 s, same flight", marks))
     }
 }
