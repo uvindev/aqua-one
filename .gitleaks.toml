@@ -3,10 +3,13 @@
 useDefault = true
 
 [[allowlists]]
-# MobSF's report (tools/qa/mobsf.sh, gitignored build output) lists strings from libvosk.so side by side,
-# and generic-api-key reads two adjacent Kaldi strings as "key-scale" = <value> (checked 2026-12-20).
-# Only that rule is muted, only on this one file: every other rule (GitHub, Google, Slack, ...) still runs
-# on it (verify.sh also scans the native libraries' strings inside each APK, where they appear one per line).
-description = "MobSF report: generic-api-key false positives from libvosk.so strings"
+# MobSF's reports (tools/qa/mobsf.sh, gitignored build output) list an APK's strings side by side, and
+# generic-api-key reads two adjacent strings as <name> = <value>. The car's report: Kaldi strings from libvosk.so
+# ("key-scale" next to a value). The Link app's report: app strings that name a key or secret next to Kotlin
+# stdlib mangled function names (a name plus a 7-character hash, from kotlin/, kotlin/time and
+# kotlin/collections/unsigned). Both checked 2026-12-20; none is a value.
+# Only that rule is muted, only on these two files: every other rule (GitHub, Google, Slack, ...) still runs
+# on them (verify.sh also scans the native libraries' strings inside each APK, where they appear one per line).
+description = "MobSF reports: generic-api-key false positives from adjacent APK strings"
 targetRules = ["generic-api-key"]
-paths = ['''^app/build/mobsf/report\.json$''']
+paths = ['''^(link/)?app/build/mobsf/report\.json$''']

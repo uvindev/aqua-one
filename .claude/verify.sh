@@ -7,8 +7,9 @@ cd "$(dirname "$0")/.."
 studio_jdk="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
 [ -z "${JAVA_HOME:-}" ] && [ -d "$studio_jdk" ] && export JAVA_HOME="$studio_jdk"
 out=$(./gradlew assembleDebug lintDebug testDebugUnitTest --console=plain 2>&1) || { echo "$out" | tail -40; exit 1; }
-# The Pixel's Link app is its own build (link/, AGP 9); its output joins the warning check below.
-out+=$'\n'$(cd link && ./gradlew assembleDebug lintDebug testDebugUnitTest --console=plain 2>&1) || { echo "$out" | tail -40; exit 1; }
+# The Pixel's Link app is its own build (link/, AGP 9); its output joins the warning check below. Its release
+# build (minified, signed when the AQUA_* properties exist) ships with every car release, so it's linted and built too.
+out+=$'\n'$(cd link && ./gradlew assembleDebug lintDebug testDebugUnitTest assembleRelease lintRelease --console=plain 2>&1) || { echo "$out" | tail -40; exit 1; }
 # CLAUDE.md: no compiler warnings introduced.
 if echo "$out" | grep -E '^w: ' ; then echo "verify: Kotlin warnings above"; exit 1; fi
 # No secrets: a Telegram bot token or a Google API key in any repo file (tracked or new, not ignored),
@@ -45,21 +46,23 @@ if [ -x "$gl" ]; then
     "$gl" dir "$tmp/x" --redact --no-banner -l warn || { echo "verify: gitleaks finding in $apk"; exit 1; }
   done
 else echo "verify: gitleaks not installed, secret scan skipped"; fi
-# MobSF on the release APK (tools/release.sh builds it). The scan takes minutes, so it reruns only when
-# the APK's sha256 changes; the cached report is checked on every run against tools/qa/mobsf_triage.txt.
-apk=app/build/outputs/apk/release/app-release.apk mob=app/build/mobsf
+# MobSF on both release APKs: the car's (tools/release.sh builds it) and the Pixel's Link app (built above). A scan
+# takes minutes, so it reruns only when an APK's sha256 changes; each cached report is checked on every run against
+# tools/qa/mobsf_triage.txt.
 docker=$(command -v docker || echo /usr/local/bin/docker)
-if [ ! -f "$apk" ]; then echo "verify: no release APK, MobSF skipped"
-else
+link_apk=$(ls link/app/build/outputs/apk/release/app-release*.apk 2>/dev/null | head -1)
+for pair in "app/build/outputs/apk/release/app-release.apk:app/build/mobsf" "${link_apk:-link/app/build/outputs/apk/release/app-release.apk}:link/app/build/mobsf"; do
+  apk=${pair%%:*} mob=${pair##*:}
+  if [ ! -f "$apk" ]; then echo "verify: no $apk, MobSF skipped"; continue; fi
   sha=$(shasum -a 256 "$apk" | cut -d' ' -f1)
   if [ "$sha" != "$(cat "$mob/sha" 2>/dev/null)" ]; then
     if [ -x "$docker" ] && "$docker" info >/dev/null 2>&1; then
-      tools/qa/mobsf.sh "$apk" "$mob" || { echo "verify: MobSF scan failed"; exit 1; }
+      tools/qa/mobsf.sh "$apk" "$mob" || { echo "verify: MobSF scan failed for $apk"; exit 1; }
       echo "$sha" > "$mob/sha"
     else echo "verify: docker unavailable, MobSF report is stale or missing for $apk"; fi
   fi
   if [ "$sha" = "$(cat "$mob/sha" 2>/dev/null)" ]; then
-    python3 - "$mob/report.json" tools/qa/mobsf_triage.txt <<'PY' || { echo "verify: untriaged MobSF high finding"; exit 1; }
+    python3 - "$mob/report.json" tools/qa/mobsf_triage.txt "$apk" <<'PY' || { echo "verify: untriaged MobSF high finding in $apk"; exit 1; }
 import json, sys
 r = json.load(open(sys.argv[1])); card = r["appsec"]
 ok = {l.split("|")[0].strip() for l in open(sys.argv[2]) if l.strip() and not l.startswith("#")}
@@ -69,11 +72,11 @@ native = lambda sev: [f"{b['name']}: {k}" for b in r["binary_analysis"] for k, v
 high = [f["title"] for f in card["high"]] + native("high")
 new = [t for t in high if t not in ok]
 for t in new: print("MobSF high, not in triage:", t)
-print(f"verify: MobSF score {card.get('security_score')}, high {len(high)} ({len(high) - len(new)} triaged), warning {len(card['warning']) + len(native('warning'))}")
+print(f"verify: MobSF {sys.argv[3]}: score {card.get('security_score')}, high {len(high)} ({len(high) - len(new)} triaged), warning {len(card['warning']) + len(native('warning'))}")
 sys.exit(1 if new else 0)
 PY
   fi
-fi
+done
 # The Mini App ships with the car: every snapshot field must be rendered on gh-pages.
 python3 tools/qa/snapshot_keys.py
 echo "verify: ok"
