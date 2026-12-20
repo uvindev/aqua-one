@@ -26,6 +26,16 @@ Source of truth: the design canvas (3 screens), copied to `docs/design/*.dc.html
 - [ ] Map card: Maps Static image, 30 s / 200 m, tap opens Google Maps. Blocked: Maps Static API not enabled on the Cloud project (403, 2026-12-20); Android-key restriction for it [UNVERIFIED]
 - [ ] Car frames: `_lights` + `car_270` cut with rembg isnet-general-use (960×540 canvas, holes filled, largest blob); `tools/spin` cut step; 7 day frames from PR #1 after it merges
 
+0.8.1 (released 2026-12-20, v0.8.1, versionCode 26; emulator: unit 12/12, live 10/10, hq 45/45, link 15/15):
+- [x] 7 cut-out day frames from origin/gh-pages app/car; car_090_lights, car_225_lights, car_270 padded 960×536 → 960×540; all 12 frames RGBA 960×540
+- [x] CarStage: no saveLayer / DST_IN feather; carWidth from alpha > 128; decode inSampleSize 2 (~480 px)
+- [x] SpeedGauge: hidden → value set directly, no animator
+- [ ] On the player (needs it on adb): `tools/qa/player_smoke.sh` cold start ×3 < 1.5 s (else ViewStubs for in-flight + announcement): __ / __ / __ s
+- [ ] `dumpsys meminfo com.iamuvin.copilot` TOTAL PSS / Native Heap / Graphics ≤ 172 MB: __ / __ / __ MB
+- [ ] `dumpsys gfxinfo com.iamuvin.copilot reset`, spin the car 3× → janky frames __, p90 __ ms (< 16 ms); again at simulated 60 km/h in-flight: __, __ ms
+- [ ] Car posts to Telegram HQ again (last post 2 Dec)
+- [ ] Photos: 4 day angles + 1 night, no backdrop, full tyres
+
 0.8.x Pixel 8a "Aqua One Link" (com.iamuvin.copilot.link): connection (Instant hotspot, else always-on hotspot), foreground service, socket 7014 NDJSON, pairing code, Pixel fix as the speed source, Geocoder place names, battery, secrets typed on the Pixel.
 0.9 airline layer: flight phases (fp in the snapshot), original chime, offline announcement templates, Gemini on the Pixel (free tier, no billing; prompts carry a place name at most; no Maps grounding), Ask Captain Aqua.
 
