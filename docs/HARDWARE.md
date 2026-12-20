@@ -133,7 +133,7 @@ Still to photograph: the 0.6.0 Diagnostics summary card, plus reverse, steering-
 
 ### Results: 0.7.0 audit over adb Wi-Fi (1 Dec 2026)
 
-Collected from the player at `192.168.1.161` with `logcat`, `dumpsys`, `pm` and jadx. Raw files stay on the Mac; the facts are here.
+Collected from the player at `<player-lan-ip>` with `logcat`, `dumpsys`, `pm` and jadx. Raw files stay on the Mac; the facts are here.
 
 **Player basics.** `ro.product.cpu.abilist` = `armeabi-v7a,armeabi`: 32-bit userspace, so native code ships armeabi-v7a only (the arm64 emulator would hide a mismatch). Wireless debugging changes port after the player sleeps; the adb server must run outside the Claude sandbox or `adb connect` fails with "No route to host".
 
@@ -150,7 +150,7 @@ Collected from the player at `192.168.1.161` with `logcat`, `dumpsys`, `pm` and 
 
 **Audio.** `dumpsys audio`: every stream, including `STREAM_ASSISTANT` and `STREAM_MUSIC`, routes to `speaker` at index 6, none muted; `com.carletter.car` and Bluetooth take focus normally. Speech uses **`USAGE_MEDIA`** (0.7.8). Uvin heard no voice with `USAGE_ASSISTANT`: the player's log showed the voice playing as usage 16 while music (usage 1) was audible, so on this head unit only the media path reaches the external amplifier. Speech still ducks the music (transient focus, may duck) and follows the media volume.
 
-**Bluetooth.** Android's own stack: "Uvin's iPhone 17 Pro Max" `D8:46:CE:2E:40:89` connected as A2DP sink and HFP client (`HeadsetClientService`, operator Dialog). The active media session is `com.android.bluetooth` (AVRCP controller), so Aqua One's now-playing card controls the iPhone's music. Aqua One learns the owner's phone address the first time a connected phone's name holds the driver's name, and keeps it in prefs, never in the APK.
+**Bluetooth.** Android's own stack: "Uvin's iPhone 17 Pro Max" `<iphone-bt-address>` connected as A2DP sink and HFP client (`HeadsetClientService`, operator Dialog). The active media session is `com.android.bluetooth` (AVRCP controller), so Aqua One's now-playing card controls the iPhone's music. Aqua One learns the owner's phone address the first time a connected phone's name holds the driver's name, and keeps it in prefs, never in the APK.
 
 **Player apps** (`pm list packages`, launcher activities):
 

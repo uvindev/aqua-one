@@ -26,8 +26,9 @@ It becomes a product in M5. Until then, every decision serves this one car.
    - Nothing speaks except the callouts listed in SPEC › Voice.
    - No keyboard input above 5 km/h.
 6. **Brand constants** (see `docs/DESIGN.md`):
-   - Use the Graphite & Champagne palette. IAMUVIN orange `#F7931A` is only for the start-up mark, speaking, listening and alerts.
-   - Fonts are Instrument Serif and Schibsted Grotesk, bundled as TTF files and never downloaded.
+   - Use the IAMUVIN Airlines look: the deep-blue gradient cockpit, glass cards, white and `#C9D5EE` text, cyan `#45C8F5`, selected `#4C6FFF`, the `#2FE6A0` → `#45C8F5` → `#9180FF` gauge gradient, amber `#F5C76B`, red `#F0506E`. IAMUVIN orange `#F7931A` is only for the IAMUVIN mark, speaking or listening, and alerts.
+   - The font is Exo 2 (400, 500, 600, 700), bundled as TTF files and never downloaded.
+   - Airline sounds and music are original (our own chime, music Uvin supplies or plays from his phone); no airline's chime, music or livery.
    - Banned fonts: Inter, Poppins, Manrope, Space Grotesk, Plus Jakarta Sans, DM Sans, Outfit, Nunito, Raleway, Rubik.
    - Log the IAMUVIN ASCII signature at start-up.
    - The System screen footer reads: `Designed and built by IAMUVIN · iamuvin.com`.

@@ -67,14 +67,14 @@ Layout arithmetic (1280×720, density 1.0): 24 px padding leaves 1232×672. Top 
 
 ### Verified on the player (0.7.0 release build, 2026-12-01)
 
-- `tools/qa/player_smoke.sh 192.168.1.161:<port>`: 17/17. Cold start 992, 1144, 1065 ms. Phone → `com.imotor.contacts`, Radio → `com.imotor.fmam`, Music → `com.imotor.btmusic`, pill over Radio, CarPlay resolves (not launched), clock long-press → System, Stock apps → drawer, listeners gps/network/passive/fused + GnssStatus, no crash. 172 MB PSS (Vosk model; over the 120 MB budget, about 700 MB free on the player).
+- `tools/qa/player_smoke.sh <player-lan-ip>:<port>`: 17/17. Cold start 992, 1144, 1065 ms. Phone → `com.imotor.contacts`, Radio → `com.imotor.fmam`, Music → `com.imotor.btmusic`, pill over Radio, CarPlay resolves (not launched), clock long-press → System, Stock apps → drawer, listeners gps/network/passive/fused + GnssStatus, no crash. 172 MB PSS (Vosk model; over the 120 MB budget, about 700 MB free on the player).
 - Speed sources accepted: gps, network, passive, fused, nmea. A-GPS assist accepted: force_time_injection, force_psds_injection, force_xtra_injection.
 - Greeting by name with the iPhone connected; "Where to?" once the model loads; "—" and "No GPS · N sats" with no fix; limit chip persists; swipe turns the car; now playing shows the iPhone's song with working controls; Telegram linked to @iamuvin (QR verified with zbarimg).
 - Still needs Uvin in the car: voice commands by ear, "Oovin", speech loudness through the amplifier (USAGE_ASSISTANT), bot admin + /link in HQ topics, /start in Launcher, Mini App on the iPhone (compass sign, location, DeviceStorage), a drive with a real GPS fix, TomTom key (optional).
 
 ### Problems found on the player (step 1, 0.6.1, 2026-12-01 17:00)
 
-Player: `192.168.1.161`, rockchip `auto_rk_t20`, Android 11, **32-bit userspace (`armeabi-v7a,armeabi`)**, 1280×720 @160. Paired over Wi-Fi; the adb server must run outside the Claude sandbox, or `adb connect` fails with "No route to host".
+Player: `<player-lan-ip>`, rockchip `auto_rk_t20`, Android 11, **32-bit userspace (`armeabi-v7a,armeabi`)**, 1280×720 @160. Paired over Wi-Fi; the adb server must run outside the Claude sandbox, or `adb connect` fails with "No route to host".
 
 - [ ] Speed shows `0` with no GPS fix (screenshot 061_cockpit). Fix: `--` and "No GPS · N sats" until a real speed (step 2)
 - [ ] GPS: 17 min running, `last location=null`; KPI over 5 days: 9104 fixes, mean CN0 21 dB-Hz (weak antenna), mean TTFF 175 s, used constellations GPS, QZSS, BeiDou. Network position works
@@ -86,7 +86,7 @@ Player: `192.168.1.161`, rockchip `auto_rk_t20`, Android 11, **32-bit userspace 
 - [ ] Caption cut off: the briefing is too long for 2 lines ("GPS is se…"); step 7 shortens it
 - [ ] Status line `NO GPS · ONLINE` at 11 sp, too small to read while driving
 - [ ] Crash buffer: one native crash in the system's `omx@1.0-service` (`libomxvpu_dec.so`, video decoder), not Aqua One. Aqua One: no crash, no warnings
-- [ ] Bluetooth: Android stack, iPhone `D8:46:CE:2E:40:89` "Uvin's iPhone 17 Pro Max" connected as A2DP sink + HFP client; media session `com.android.bluetooth` active
+- [ ] Bluetooth: Android stack, iPhone `<iphone-bt-address>` "Uvin's iPhone 17 Pro Max" connected as A2DP sink + HFP client; media session `com.android.bluetooth` active
 - [ ] Player apps for the dock: Phone `com.imotor.dialer`, Radio `com.imotor.fmam`, Music `com.imotor.music` (BT music `com.imotor.btmusic`), phone link `com.imotor.phoneconnect` (0.6.1's label search missed it: "Phone link app: none found")
 - [ ] The grey floating circle is the player's own `com.clw.point` touch button, not Aqua One
 

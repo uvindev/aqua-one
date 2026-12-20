@@ -1,81 +1,78 @@
-# DESIGN: Graphite & Champagne
+# DESIGN: IAMUVIN Airlines
 
-A quiet, expensive cockpit. Dark graphite surfaces carry champagne detail. IAMUVIN orange is the signal colour: it shows up only when the car starts, speaks, listens or warns.
+The car is an aircraft and the driver its captain. A deep-blue cockpit, glass cards, Exo 2, and a captain who announces the flight. Source of truth: the design canvas, copied to `docs/design/` (`Main.dc.html` boarding, `Announce.dc.html`, `InFlight.dc.html`). Replaces Graphite & Champagne (decision 2026-12-20, Uvin; `tasks/lessons.md`).
 
 ## Palette
 
 | Token | Hex | Use |
 |---|---|---|
-| `bg` | `#0B0C0E` | Base. The window background is a gradient from `#121417` to `#08090B`, top to bottom. |
-| `surface` | `#16181C` | Cards, tiles |
-| `surface2` | `#1D2025` | Voice bar, round buttons |
-| `hairline` | `#2A2D33` | 1 dp card stroke |
-| `text` | `#F3F1EC` | Primary text (warm white) |
-| `text2` | `#A3A6AD` | Secondary |
-| `text3` | `#6B6F77` | Tertiary, labels |
-| `champagne` | `#CBB089` | Accent, line art, the idle voice dot |
-| `signal` | `#F7931A` | IAMUVIN mark, speaking or listening dot, alerts |
-| `amber` | `#E9B872` | Night cockpit text |
-| `alert` | `#E5484D` | Erase and danger actions |
+| background | 155° gradient `#0A1430` → `#11255A` (45%) → `#1A3B78` (72%) → `#0D1B42`, plus a soft light at the top right (ellipse 55%×60% at 78%/18%, `rgba(88,140,220,.35)`) | `res/drawable-nodpi/bg_cockpit.webp`, rendered once by `tools/design/backgrounds.py`: Android 11's XML gradients only take multiples of 45°, and the background never moves |
+| glass card | fill `rgba(150,180,235,.17)` at the top to `rgba(110,140,205,.09)`, 1 dp stroke `rgba(255,255,255,.11)`, 18 dp radius | `bg_glass`; no elevation, a shadow would show through the fill |
+| inner tile | `rgba(10,22,52,.42)`, stroke `rgba(255,255,255,.08)`, 12 dp | `bg_tile_inner` |
+| `text` | `#FFFFFF` | primary |
+| `text2` | `#C9D5EE` | secondary |
+| `cyan` | `#45C8F5` | accents, switches |
+| `selected` | `#4C6FFF` | the chosen destination, "Cleared for take-off" |
+| gauge | `#2FE6A0` → `#45C8F5` → `#9180FF` | speed arcs, progress |
+| `amber` | `#F5C76B` | over the limit, the limit marker, night accent (clock, greeting) |
+| `alert` | `#F0506E` | 10 over the limit, danger |
+| `signal` | `#F7931A` | only the IAMUVIN mark, speaking or listening, and alerts; never a background |
 
-**Night cockpit:** the background becomes `#050506`. The greeting, clock, speed, turn and song text switch to `amber`, and the car shows its lights-on state.
+**Night:** the cabin-lights toggle follows the headlights (else 18:15–06:15) and can be overridden until the next start. The clock and greeting turn amber and the car shows its lights-on frame.
 
 ## Type
 
-- **Instrument Serif 400:** greeting and screen titles.
-- **Schibsted Grotesk 400, 500 and 600:** UI and numbers, with `'tnum'` on the clock and speed.
-- **Bundling:** both fonts are OFL 1.1 and bundled as TTF in `res/font/`. Source them from Fontsource on npm and convert:
+- **Exo 2 400, 500, 600, 700** (OFL 1.1, `docs/OFL-Exo2.txt`), Latin subset from `@fontsource/exo-2`, bundled as TTF in `res/font/` (`exo2.xml` is the family). Instrument Serif and Schibsted Grotesk are gone.
+- Every changing number sets `'tnum'` (rule 7): the font's default digits are proportional.
 
 ```bash
-npm pack @fontsource/instrument-serif @fontsource/schibsted-grotesk
+npm pack @fontsource/exo-2 && tar xzf fontsource-exo-2-*.tgz
 pip install fonttools brotli
-python3 -c "from fontTools.ttLib import TTFont as F; f=F('in.woff2'); f.flavor=None; f.save('out.ttf')"
+python3 -c "from fontTools.ttLib import TTFont as F; f=F('package/files/exo-2-latin-600-normal.woff2'); f.flavor=None; f.save('exo2_600.ttf')"
 ```
 
-| Role | Font | Size |
+| Role | Weight | Size |
 |---|---|---|
-| Greeting | Instrument Serif | 38 sp |
-| Clock | Schibsted 500 | autosize 24–64 sp |
-| Speed | Schibsted 500 | autosize 32–140 sp |
-| Body | Schibsted 400 | 16 sp |
-| Label | Schibsted 500, caps, tracking 0.18 | 12 sp |
-| Tile | Schibsted 500 | 15 sp |
+| Clock | 600 | 32 sp, "pm" 16 sp |
+| Card title | 600 | 20 sp |
+| Boarding speed / in-flight speed | 600 | 44 / 150 sp |
+| Airport codes | 700 | 36 sp (pass), 34 sp (progress) |
+| Caps labels (DEPART, ALTITUDE) | 600, tracking 0.14 | 10–11 sp |
+| Secondary | 400 | 13 sp |
 
-## Layout (0.7.0: 1280×720 landscape, density 1.0, so dp = px)
+## Layout (0.8.0: 1280×720, density 1.0, so dp = px)
 
 ```
-┌──────────────────────────────────────────────────────────────────────────────┐ 24 px padding
-│ 5:24 PM  TUESDAY · 1 DECEMBER  28° · drizzly        ◎ 0/6  ☎  ✈  ⌁  ◐       │ top strip 56
-├───────────────────────────────────────────────┬──────────────────────────────┤ 12
-│ Good evening, Uvin            (serif 44)      │ ┌──────────────────────────┐ │
-│ caption (20, two lines)                       │ │      ◜   88   ◝           │ │
-│                                               │ │      KM/H · NE            │ │
-│        [ CAR STAGE, widest view 88% ]         │ │  Galle Road · limit 60    │ │ middle 480
-│                                               │ │  [ 50 ] [ 70 ] [ 100 ]    │ │
-│                 [ CAC 7014 ]                  │ └──────────────────────────┘ │
-│                                               │ [ Next turn, only on route ] │
-│                                               │ [art] Song · Artist ⏮ ⏯ ⏭   │ 88
-├───────────────────────────────────────────────┴──────────────────────────────┤ 12
-│ [Navigate] [ Voice ] [ Phone ] [ Radio ] [ Music ] [ More ]                  │ dock 112
-└──────────────────────────────────────────────────────────────────────────────┘
-        left weight 60                                  right weight 40
+┌────┬─────────────────────────────────────────────────────────────────────────┐ 18 padding
+│ U  │ 9:24 am                [next turn]   (Ask Captain Aqua) (☾☀) (🔔) (UV)  │ top bar 56
+│────│ Sunday | 20 December 2026                                                 │
+│ ▣  ├────────────────┬───────────────────────────────┬─────────────────────────┤ 14
+│ ◔  │ car            │ Now playing                   │ Captain Aqua      (on)  │
+│ ➤  │ Good morning   ├───────────────────────────────┤  ( ETA ring )           │ 220
+│ ⇄  │ Toyota Aqua …  │ Weather · wind hum sky UV     │  [⌂][▦][⛽][P]          │
+│ ✈  │ ( 200° gauge ) ├───────────────────────────────┼─────────────────────────┤ 14
+│ ☁  │ km · score · m │ BOARDING PASS  DHW ✈ CMB      │ Live location           │
+│    │ [tiles 2×2]    │ DEPART FLIGHT ARRIVE ROUTE    │ (Maps Static image)     │ 380
+│ ⚙  │ BOARD TAXI …   │ 8 apps                        │                         │
+└────┴────────────────┴───────────────────────────────┴─────────────────────────┘
+ 76   320              486                             320
 ```
 
-- **Sizes (×1.25 over 0.6):** clock autosize to 48 sp (a 64 sp clock can't fit a 56 px strip), greeting 44, speed autosize to 120, body 20, labels 15, dock labels 19, chips 22.
-- **Touch:** everything a driver touches is at least 64 px: dock tiles 112, chips 64, media buttons 64, More tiles about 190, dialog buttons 64.
-- **Status strip:** GPS (satellites used/in view, champagne with a fix), phone (owner's phone connected), Telegram (dimmed while messages wait), offline, headlights (amber).
-- **Speed colours:** champagne under the limit, amber `#E9B872` limit+1 to +9, red `#E5484D` from limit+10, 3 km/h hysteresis; "--" when the speed isn't known. The limit is the road's mapped limit when known (OSM), else the chip.
-- **Dock:** Navigate (Home, saved places, save this spot, Google Maps search), Voice (dot + state), Phone, Radio, Music (the player's own apps; a tile hides when its app is missing), More (3×3: Trips, Fuel, Reminders, Parked car, Weather, Telegram, CarPlay, Stock apps, System).
-- **Colour icons (decision 2026-12-01, Uvin: "colourful, like Apple's official apps"):** dock and More icon plates use Apple's dark-mode system colours, lit from the top, with white glyphs. Navigate and Parked blue `#0A84FF`, Phone and CarPlay green `#30D158`, Radio red `#FF453A`, Music and album art pink `#FF375F`, Trips indigo `#5E5CE6`, Fuel orange `#FF9F0A`, Reminders yellow `#FFD60A`, Weather teal `#64D2FF`, Telegram `#2AABEE`, More, Stock apps and System graphite. Brand orange `#F7931A` stays reserved for the start-up mark, the voice dot and alerts.
-- **Glass (0.7.3, Uvin: "Apple new look"):** cards, tiles, round buttons, chips and dialogs are Liquid Glass adapted to Android 11 (no live blur): a translucent body over the graphite backdrop and a lit rim, brightest at the top. App drawer: large serif title, 76 px squircle icons, 17 sp labels. System: iOS Settings rows (64 px, chevron). The pill over other apps is a Dynamic Island-style black capsule.
-- **Surfaces:** cards 24 px radius, top-lit gradient `#1A1D21` → `#14161A`, 1 px hairline; icon plates 16 px radius, champagne glyphs. Dialogs: 20 sp champagne buttons, 72 px list rows.
-- **Glance (≥ 10 km/h):** date, weather and caption hide; the dock stays, because Voice lives there.
+- **Rail:** Home, In flight (preview while parked), Navigate, Trips, Messages, Weather; Settings at the bottom (limit chips 50/70/120/150, System, Stock apps, CarPlay, Parked car).
+- **Car card:** car, greeting, "Toyota Aqua · plate · Hybrid", 200° gauge (full gradient lit, knob at the speed, amber limit marker), today km, flight score (100 − 4 per harsh brake or start − 2 per minute over, as the Mini App), altitude (GNSS fix only), tiles (Pixel battery once Aqua One Link exists, GPS source, internet, next service), flight phase strip.
+- **No sample numbers:** every value is real or "—" (Pixel, altitude without a fix, ETA without a destination, codes without a place).
+- **Airport codes:** first letter, then the next two consonants of the place name (Dehiwala → DHW).
+- **Boarding pass:** tap to start the flight (the captain's briefing); "Cleared for take-off" opens Google Maps to the planned destination.
+- **Map card:** Maps Static, dark style, boarding screen only (parked), new position over 200 m or every 30 min, at most 100 a day; a tap opens Google Maps.
+- **In flight (moving ≥ 10 km/h, or picked on the rail):** 240° gauge with the 150 sp speed and the limit sign; flight progress (codes, arrive, time left, distance left from Google); cabin (altitude, score, smooth or turbulence, the captain's last line); media. Swapped instantly, never animated.
+- **Announcement overlay:** parked only, over the briefing or the flight announcement: lit FASTEN SEAT BELT, "Good …, this is your captain speaking.", the transcript, orange voice bars, Skip, Cleared for take-off.
+- **Touch:** rail and destinations 52 dp, app icons 56 dp, pills 50 dp, overlay buttons 60 dp, chips 64 dp.
 
 ## Car stage (M2)
 
 **Today (M1):** a static cutout of the real car from `assets/photos/side.jpg`, plus a plate chip. The plate chip is a white rounded rect with black Schibsted 600 text, `CAC 7014`.
 
-**Now: 8 studio angles (decision 2026-12-01).** Generated with Google Nano Banana from `assets/photos/front.jpg` and `side.jpg` (add a rear photo if you have one, or the model guesses the back). Every image sits on `#0B0C0E`, and `CarStage` feathers the edges so it melts into the cockpit with no cut-out work. Swiping snaps between the 8 views with a 240 ms crossfade, or an instant swap while moving. Night shows the `_lights` frame for that angle when one exists, otherwise the day frame.
+**Now: 8 studio angles (decision 2026-12-01).** Generated with Google Nano Banana from `assets/photos/front.jpg` and `side.jpg` (add a rear photo if you have one, or the model guesses the back). 0.8.0: frames are transparent cut-outs (`tools/spin/cut.py`: rembg isnet-general-use, the 960 px canvas kept, holes filled, largest blob only, floor shadow below the sill dropped). The 7 day frames come from the Mini App's PR #1 once it merges. Swiping snaps between the 8 views with a 240 ms crossfade, or an instant swap while moving. Night shows the `_lights` frame for that angle when one exists, otherwise the day frame.
 
 | View | File | Lights |
 |---|---|---|
@@ -122,17 +119,15 @@ pip install rembg pillow && rembg p frames/ cut/          # remove the backgroun
 
 ## Motion
 
-- **Start-up:**
-  - 0–1.6 s: "IAMUVIN" fades in while its letter-spacing tightens from 0.9 em to 0.4 em, and a 2 dp orange line grows from the centre.
-  - 0.9 s: the voice starts.
-  - 2.3 s: the overlay fades out over 0.6 s and the car spins in.
-- **Voice dot:** champagne when idle. Orange pulsing at 520 ms while speaking. While listening, it scales with mic level.
-- **While moving:** nothing animates except the speed number.
+- **Start-up:** "IAMUVIN" fades in as its letter-spacing tightens, an orange line grows from the centre, then the cockpit shows.
+- **Voice dot:** white when idle, orange while speaking or listening.
+- **Announcement bars:** five orange bars, 520 ms, staggered; parked only, and only while the overlay shows.
+- **While moving:** nothing animates except the speed number and its gauge fill.
 
 ## Don'ts
 
-- No gradient orbs, glassmorphism, neural-network decoration or emoji on the car screen.
-- **Exception, the Telegram Mini App (decision 2026-12-01, Uvin):** the phone page uses Apple-style frosted glass panels and a luxury type pairing, with a solid fallback without `backdrop-filter` and under `prefers-reduced-transparency`. The car screen stays solid: frosted layers cost readability at a glance.
+- No emoji, neural-network decoration or animated backgrounds on the car screen.
+- Glass on the car is the design's translucent fill over a static background, never a live blur.
 - No KITT red scanner. Our light is the orange voice dot.
 - No font that isn't bundled.
 - Orange is never a background.
