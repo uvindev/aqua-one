@@ -80,36 +80,39 @@ class PixelLink(private val c: Context, private val onMessage: (JSONObject) -> U
                     socket = s
                     if (!running) return
                     s.connect(InetSocketAddress(gw, PORT), 3000)
-                    s.soTimeout = 5_000 // the whole handshake has 5 s
+                    s.soTimeout = 5_000
+                    val cut = Runnable { if (session == null) kick() } // the whole handshake has 5 s, not 5 s per read
+                    writer.postDelayed(cut, 5_000)
                     val inp = s.getInputStream().buffered()
                     val out = s.getOutputStream()
                     fun plain(j: JSONObject) { out.write((j.toString() + "\n").toByteArray()); out.flush() }
                     val nCar = ByteArray(16).also(SecureRandom()::nextBytes)
                     plain(JSONObject().put("t", "hello").put("v", 3).put("n", hex(nCar)))
-                    val chal = JSONObject(readLine(inp) ?: return@use)
+                    val chal = parse(readLine(inp) ?: return@use) ?: JSONObject()
                     val nPixel = chal.optString("n").takeIf { Regex("^[0-9a-f]{32}$").matches(it) }?.let(::unhex)
                     if (chal.optString("t") != "chal" || nPixel == null || !same(chal.optString("mac"), proof(secret, "pixel", nCar, nPixel))) {
                         state = if (chal.optString("t") == "bad") "the Pixel isn't paired: show the QR again" else "something at the gateway isn't the paired Pixel"
                         nap(60_000); return@use
                     }
                     plain(JSONObject().put("t", "auth").put("mac", proof(secret, "player", nCar, nPixel)))
-                    val ok = JSONObject(readLine(inp) ?: return@use)
+                    val ok = parse(readLine(inp) ?: return@use) ?: JSONObject()
                     if (ok.optString("t") != "ok") { state = "the Pixel refused: pair again"; nap(60_000); return@use }
                     s.soTimeout = 30_000 // the Pixel answers every ping (10 s): 30 s of silence means it's gone
                     val sess = Session(out, sessionKey(secret, nCar, nPixel))
                     session = sess
+                    writer.removeCallbacks(cut)
                     device = ok.optString("device", "Pixel").take(40)
                     connected = true; state = "connected to $device"
                     MainActivity.prefs(c).edit().putBoolean("link_paired", true).apply()
                     main.post { onState(true) }
-                    val pinger = Thread { while (running && connected) { nap(10_000); if (connected) send(JSONObject().put("t", "ping")) } }
+                    val pinger = Thread { while (running && session === sess) { nap(10_000); if (session === sess) send(JSONObject().put("t", "ping")) } }
                         .apply { isDaemon = true; start() }
                     try {
                         while (running) {
                             val line = readLine(inp) ?: break
                             sess.received++
                             val body = open(sess.key, FROM_PIXEL, sess.received, line) // a bad tag or counter ends the connection
-                            val j = try { JSONObject(body) } catch (e: Exception) { continue }
+                            val j = parse(body) ?: continue
                             if (j.optString("t") != "pong") main.post { onMessage(j) }
                         }
                     } finally { pinger.interrupt() }
@@ -157,6 +160,18 @@ class PixelLink(private val c: Context, private val onMessage: (JSONObject) -> U
         }
 
         fun deepLink(k: String) = "aquaone-link://pair?k=$k"
+
+        /** Shown under the QR and on the Pixel's confirm screen: the first 6 hex digits of SHA-256(secret), upper case. */
+        fun fingerprint(secret: ByteArray) = hex(MessageDigest.getInstance("SHA-256").digest(secret)).take(6).uppercase()
+
+        /**
+         * A peer's JSON line, or null. org.json parses recursively, so deep nesting could overflow the stack
+         * (an Error, which would kill the app): more than 32 brackets is refused unparsed, and any Throwable reads as null.
+         */
+        fun parse(line: String): JSONObject? {
+            if (line.count { it == '[' || it == '{' } > 32) return null
+            return try { JSONObject(line) } catch (e: Throwable) { null }
+        }
 
         /** One line of at most 4 KB; longer drops the connection before it can fill memory. Null at end of stream. */
         fun readLine(inp: InputStream): String? {

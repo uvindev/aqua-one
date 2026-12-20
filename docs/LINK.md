@@ -13,12 +13,13 @@ The Pixel rides in the car as its internet, GPS and sensor hub. The **Link app**
 UTF-8, newline-delimited JSON: one object per line, at most 4 KB, field `t` = type (sealed after the handshake, below). Unknown types are ignored. Times are Unix milliseconds.
 
 **Pairing (QR, Uvin's security pass 2026-12-20).** No short code: one recorded handshake would let anyone brute-force it offline.
-- **The car:** System › Pixel makes 32 random bytes, the link secret, and shows them as a QR code of the deep link `aquaone-link://pair?k=<base64url, no padding>`.
-- **The Pixel:** its camera opens the link in the Link app, which asks for an on-screen confirm before it stores the secret.
+- **The car:** System › Pixel makes 32 random bytes, the link secret, and shows them as a QR code of the deep link `aquaone-link://pair?k=<base64url, no padding>`, with the car code in the same dialog. The dialog is `FLAG_SECURE`: no screenshot, recording or recents snapshot.
+- **Car code:** the first 6 hex digits of SHA-256(secret), upper case. Both screens show it, so a link planted by a web page or another app shows a different code.
+- **The Pixel:** its camera opens the link in the Link app, which shows the car code, says pairing replaces the current car, and stores the secret only when Uvin taps Pair.
 - **Re-pairing:** a new QR replaces the secret on both sides and closes any live connection.
-- **Storage:** both sides keep the secret wrapped with an Android Keystore AES-256-GCM key. On the Pixel the key is StrongBox-backed. The secret is never logged.
+- **Storage:** the Pixel keeps the secret wrapped with an Android Keystore AES-256-GCM key, StrongBox-backed (TEE if StrongBox is missing; the log says which). The car stores it in private prefs until 0.8.2, which wraps it the same way. The secret is never logged.
 
-**Handshake (v3), on every connection.** Plain JSON lines, each at most 4 KB (longer drops the connection), the whole handshake within 5 s.
+**Handshake (v3), on every connection.** Plain JSON lines, each at most 4 KB (longer drops the connection), the whole handshake within 5 s in total (not per read). A line with more than 32 `[` or `{` is refused unparsed: `org.json` recurses, and deep nesting could overflow the stack.
 - `nCar` and `nPixel` are 16 fresh random bytes, sent as 32 lowercase hex characters.
 - A proof is `HMAC-SHA256(key = the 32 secret bytes, msg = "role:" + nCarHex + ":" + nPixelHex)` as lowercase hex.
 
@@ -37,9 +38,10 @@ X→P {"t":"ok","v":3,"device":"Pixel 8a"}                        or {"t":"bad"}
 - **Counters:** each side counts its own sends from 1. The counter isn't in the line: the receiver uses the counter it expects next. So a dropped, replayed, reordered or reflected line fails the tag, and the connection closes.
 
 **Pixel server.**
-- It binds to the hotspot interface's IPv4 address only, never `0.0.0.0`.
+- It binds to the hotspot interface's IPv4 address only, never `0.0.0.0`: the first up, non-loopback, non-point-to-point interface with a site-local IPv4 that belongs to none of the phone's own networks (Wi-Fi, cellular, VPN). No such interface, no server.
 - It takes one connection at a time.
-- After 3 failed handshakes it refuses everything for 60 s.
+- After 3 failed handshakes it refuses everything for 60 s, timed on `elapsedRealtime` so a clock change can't stretch it.
+- Known limit: anyone who has the hotspot password can keep tripping the lockout. The hotspot's WPA password is the barrier.
 
 **Test vectors.** Secret = 32 bytes of `0xa5`, `nCar` = 16 bytes of `0x00`, `nPixel` = 16 bytes of `0x11`.
 
@@ -49,6 +51,7 @@ X→P {"t":"ok","v":3,"device":"Pixel 8a"}                        or {"t":"bad"}
 | pixel mac | `6af054763ffb47d079392191bfe4587cd4697ef1e83ae4cab3de8de075cb9d72` |
 | player mac | `a88df52bf0a48410ae66fb2ee1a40af176c549076dd4841305a8a32cfc810eaa` |
 | K | `0de620b96fc2330224486297726bd57370f750c59babe5383b1402191dc25af7` |
+| car code | `FC8B64` |
 | sealed Pixel → car, counter 1, iv = 12 × `0x22`, `{"t":"ping"}` | `IiIiIiIiIiIiIiIiIQ9ZtiuHYyv5CxnmiDKr4I29sosdzHre5TD7xA==` |
 | sealed car → Pixel, counter 1, same iv | `IiIiIiIiIiIiIiIiIQ9ZtiuHYyv5Cxnmh6s2sOcBX2dDTOA1Oz+qOQ==` |
 

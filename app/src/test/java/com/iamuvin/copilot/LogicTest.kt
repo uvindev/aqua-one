@@ -115,6 +115,9 @@ class LogicTest {
     // Aqua One Link v3: the test vectors in docs/LINK.md (the Pixel's tests check the same ones).
     @Test fun linkVectors() {
         val secret = ByteArray(32) { 0xa5.toByte() }; val nCar = ByteArray(16); val nPixel = ByteArray(16) { 0x11 }
+        assertEquals("FC8B64", PixelLink.fingerprint(secret))
+        assertEquals(null, PixelLink.parse("[".repeat(4000))) // refused before org.json can recurse
+        assertEquals(null, PixelLink.parse("{\"a\":".repeat(33) + "1" + "}".repeat(33)))
         assertEquals("aquaone-link://pair?k=paWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaU",
             PixelLink.deepLink(java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(secret)))
         assertEquals("6af054763ffb47d079392191bfe4587cd4697ef1e83ae4cab3de8de075cb9d72", PixelLink.proof(secret, "pixel", nCar, nPixel))

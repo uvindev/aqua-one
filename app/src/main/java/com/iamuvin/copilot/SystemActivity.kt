@@ -248,9 +248,13 @@ class SystemActivity : Activity() {
             setImageBitmap(MainActivity.qrBitmap(link, 360)); setPadding(24, 24, 24, 24); setBackgroundColor(0xFFFFFFFF.toInt())
             contentDescription = "Pairing QR code for Aqua One Link"
         }
+        val code = PixelLink.secret(this)?.let(PixelLink::fingerprint).orEmpty()
         AlertDialog.Builder(this, R.style.AquaDialog).setTitle("Pair the Pixel")
-            .setMessage("Join the car to the Pixel's hotspot, then point the Pixel's camera at this code and confirm in Aqua One Link. Show it only in the car: the code is the key.")
-            .setView(img).setPositiveButton("Done") { _, _ -> pixelButton.text = pixelLabel() }.show()
+            .setMessage("Join the car to the Pixel's hotspot, then point the Pixel's camera at this code and confirm in Aqua One Link. Car code $code: the Pixel shows the same code. Show it only in the car: the QR is the key.")
+            .setView(img).setPositiveButton("Done") { _, _ -> pixelButton.text = pixelLabel() }.create().apply {
+                window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) // no screenshot, recording or recents snapshot of the key
+                show()
+            }
     }
 
     private fun telegramLabel() = when {
