@@ -45,6 +45,48 @@ Source of truth: the design canvas (3 screens), copied to `docs/design/*.dc.html
 - [ ] Kotlin 2.0.21 has CVE-2026-53914 (build-cache deserialization, build machine only; fixed in 2.4.20); Gradle 8.11.1 has CVE-2026-22865 (fixed in 8.14.4). Bumping needs Uvin's OK, and compatibility with AGP 8.7.3 is [UNVERIFIED]
 - [ ] On the player: `getprop ro.adb.secure` __, `ro.debuggable` __ (if adb.secure is 0: wireless debugging off when not developing)
 
+0.8.3 Pixel app day look + car sync (2026-12-20; emulator: unit car 16/16 + link 27/27, link_e2e 29/29, live 10/10, hq 45/45, wake 15/15; verify.sh green, MobSF car 62 with 2 highs triaged, Link 78 with 0 highs; evaluator PASS on `act`):
+- [x] docs/design/Link{Home,Map,Car,Setup,Pair,Live}.dc.html copied from the canvas, plate replaced with a placeholder
+- [x] LINK.md: snap, places, act, acted, bye; cadence; moving refusal; allowlist; size and bracket limits; maps_key over adb stdin
+- [x] Car: fromApp takes a reply sink (Telegram default unchanged); Pixel act → same handler, confirmed, refused with why "moving" at 5 km/h+ before the action is read; allowlist only, nothing reaches OBD/CAN
+- [x] Car: snap on connect, every 5 s driving / 60 s parked, at once on s, sl, d, tf, places, vo change or after an act; places [{n,la,lo}] on connect and on change, at most 18 (40-char names, brackets to ( ), fits 4 KB)
+- [x] Every line both ways maps [ { ] } inside strings to ( ) (car PixelLink.send → unbracket, Pixel Wire.value), so free text can't trip the 32-bracket guard
+- [x] Unit tests: worst-case places (Sinhala and bracket names) and an all-bracket snap stay under 4 KB sealed and 32 brackets; Pixel free text likewise
+- [x] fake_pixel + link_e2e: snap, places, moving refusal, parked lim acted ok and sl changes, q cleaned, unknown act refused, 31-bracket go label, vo/ob in the first snap
+- [x] Pixel: 4 tabs (Home, Map, Car, Settings) + Pair in the day look, Exo 2 bundled, 48 dp targets, edge to edge; name and plate only from snap
+- [x] Pixel: controls grey while snap.s is driving or unlinked; speed alert steps 50/70/120/150 with lim
+- [x] Pixel Map: Maps Static only while visible, cached, ≤ 50 a day, 403 = not again today; maps_key by adb extra into the Vault; markers from places, car from snap; sheet d and tf
+- [x] Pixel Car: dots from g, gs, ss, vo, ob and the link state. vo = Ears.ready, ob = "none" (CarSpeed has a read-only ELM327/CAN reader; "linked" once an adapter is paired). Mini App rows for vo/ob come after 0.8.3 (snapshot_keys PENDING)
+- [x] Pixel power: pressure 1 Hz, gravity UI, linear acceleration GAME; car off 60 s → sensors, GNSS and wake lock stop; tether broadcast instead of polling; UI tick only while visible; no KEEP_SCREEN_ON
+- [x] Live Update phase 1 (promoted ongoing chip, no ETA)
+- [x] Link app release-signed with the AQUA_* keystore, minified; versionCode 2, 0.8.3. Certificate SHA-1 E4:56:AA:B6:FA:FA:11:88:72:0B:3E:65:D5:19:23:86:43:10:F2:AF
+- [x] verify.sh: link assembleRelease + lintRelease, MobSF on the Link APK; release.sh attaches aqua-one-link.apk with its SHA-256 and both R8 maps, tags the pushed HEAD, refuses a dirty tree
+- [x] DESIGN.md "Phone look (day)"
+- [x] tools/qa/pixel_setup.sh: install -r (stops on a signature mismatch, never uninstalls), grants, deviceidle, keys over adb stdin, screencaps at 1.0 and 1.5 font scale
+
+0.8.3 needs Uvin's hands:
+- [ ] Rotate the three keys that leaked into the transcript on 2026-12-20 (lessons.md): BotFather /revoke for the bot token, regenerate the Android Maps key and the Gemini key. Save each in the same Keychain item (aqua-one-bot, aqua-one-google, aqua-one-gemini). Then the player needs the new bot token and Google key too (System › setup)
+- [ ] Cloud Console: Maps key Android restriction += com.iamuvin.copilot.link with SHA-1 E4:56:AA:B6:FA:FA:11:88:72:0B:3E:65:D5:19:23:86:43:10:F2:AF; enable the Maps Static API
+- [ ] Pixel on USB: `bash tools/qa/pixel_setup.sh` (install -r over the release build already there, grants, new keys over stdin, set / not set lines only, screencaps); compare with canvas boards 4–9; verify the SetupActivity taskAffinity fix (Settings tab returns to the app)
+- [ ] Pair the Pixel with the car (QR); check snap, places, Map tab, Car tab dots, a parked lim step, and a refusal while moving
+- [ ] Player: System › Check for update → 0.8.3 (the updater asks before installing). Rollback = 0.8.4 with a higher versionCode, never a downgrade
+- [ ] Power targets on the Pixel: 1-hour drive ≤ 5 %, parked overnight ≤ 1 %
+- [ ] Decide: hold the trip end 2 min after ACC off (one report and one GPX per flight) or keep two reports
+- [ ] Decide: Live Update ETA (needs new snap fields); promote the chip on every drive or only with a destination
+- [ ] Optional: the real plate and home coordinate are in already-pushed files (CLAUDE.md, link_e2e.sh, live_e2e.sh, hq_e2e.sh, fake_pixel.py, docs/design/Main.dc.html); scrubbing them means a history rewrite
+
+0.8.3 car start and stop (car side, emulator-verified 2026-12-20; nothing on the player or Pixel yet):
+- [x] Start log: t0 = SCREEN_ON or process start (elapsedRealtime); cockpit, wifi, gateway, link, pixel, fix, online, telegram, phone, tts, voice, greeting, logo; last 20 in filesDir/starts.log, System › Diagnostics; one "Start: …" line to HQ › System (missing items left out); "last stop: sent in N s / didn't finish"
+- [x] Wake: PixelLink resume (kick + wake), Wi-Fi onAvailable/onLinkPropertiesChanged wake it, backoff 0.5/1/2/4 s (60 s holds kept only for a wrong or refusing Pixel), sealed bye + pause at SCREEN_OFF, socket bound to the Wi-Fi network; writer thread quit on stop
+- [x] Cockpit from cache at once (parked spot, weather, today, 0 km/h for 10 s); tiles = Link, GPS, Internet, Phone lights + voice dot; logo 1.2 s, long wakes only, tap skips; start-up greeting no longer under the full-screen announcement
+- [x] Voice model after the greeting or at 8 s on a background-priority thread; GPS wedge: never spoken while Pixel fixes flow, HQ note weekly
+- [x] Stop: PARTIAL_WAKE_LOCK ≤ 10 s, released in finally; commit() before the network work; WAKE_LOCK permission; the restored parked spot is never re-posted as a new one
+- [x] Flap < 2 min: same flight, trip resumed, no logo, greeting or "is on"; a resumed trip's GPX gets a -2 suffix instead of overwriting the first part
+- [x] Clock before BUILD_TIME: trips and snapshots wait; a GNSS fix time stands in until network time
+- Results (emulator-5600, fake_pixel): `tools/qa/wake_e2e.sh` 15/15 (3 × 180 s off, 2 × 30 s off). Long wakes: link 0.0 s after Wi-Fi (the emulator doesn't suspend), greeting 43–49 s = 3 s + up to 20 s phone wait + the briefing's own length (the mark is at the end of speech; nothing waits on it). Cold boot (adb reboot): cockpit 0.4 s, link 0.5 s, fix 0.5 s, wifi 3.6 s, voice 8.6 s. Clock set to 2020: trip and snap stamps came from the fake Pixel's fix time
+- [ ] On the player: 10 cycles (KEYCODE_SLEEP, 3 min, KEYCODE_WAKEUP) from starts.log; then in the car: 5 key cycles with the Pixel (each shows its Start line in HQ), 1 cycle with 30 s off
+- [ ] Known: a flap after a trip end sends the trip report at ACC off, and a second, whole-trip report when the resumed trip ends (decision above)
+
 0.8.x Pixel 8a "Aqua One Link" (com.iamuvin.copilot.link): hotspot-only bind, foreground service, socket 7014, v3 handshake (HMAC + AES-GCM, docs/LINK.md), QR pairing with car code, Pixel fix as the speed source, Geocoder place names, battery, secrets by adb extra, Keystore-wrapped.
 0.9 airline layer: flight phases (fp in the snapshot), original chime, offline announcement templates, Gemini on the Pixel (free tier, no billing; prompts carry a place name at most; no Maps grounding), Ask Captain Aqua.
 

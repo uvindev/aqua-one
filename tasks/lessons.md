@@ -62,3 +62,16 @@ Dependency security check (no versions bumped; each bump is Uvin's call):
 - **Rule:** never replace a key automatically. Generate only when nothing is sealed yet (no `<name>_w` in prefs). Any other failure costs one write and reads as absent. A key that is really dead is fixed by System › Hard reset (clearApplicationUserData), and Diagnostics › Secure store shows "can't read it". Main thread: cached reads only, lock-free; every put runs on a worker.
 - **QA flake (pre-existing):** hq_e2e "right code erases the app" sometimes misses its fixed 16 s window when a Telegram long poll to the fake server times out first. The erase still happens. A rerun passes.
 - **Second slip, same day:** a re-check `secret(c) != secret` dropped every Pixel handshake. Kotlin `==`/`!=` on ByteArray compares identity, not contents, and `secret()` decodes a new array each call. Use `contentEquals` for arrays. link_e2e caught it (6/16); run it before sending a fix to review.
+
+## 2026-12-20 Keys exposed through the Pixel's logcat
+
+- **What happened:** after sending the three keys to the Pixel with `adb shell am start --es <key> "$(security ...)"`, a diagnostic `logcat | grep copilot.link` printed adbd's own lines, which carry the full command, so all three key values landed in the session transcript.
+- **Root cause:** on Android 17, `adbd` logs `service requested 'shell,v2,raw:<command>'` with the whole command line. Any secret passed as an adb shell argument ends up in logcat, readable over adb by anyone and by every later diagnostic grep. The documented method was unsafe, and I grepped an unfiltered log after a key operation.
+- **Rule:** secrets go to a device over adb's stdin, never as arguments (a probe proved it: the argument form logged the value, stdin didn't). After any key operation, clear the device's log buffers (`logcat -b all -c`) before reading logs, and filter on the app's own tag only. Exposed keys get rotated.
+
+## 2026-12-20 Bracket guard counts text, not just structure
+
+- **What went wrong:** 0.8.3 cleaned brackets out of place names but not out of the snap. A road name, `nav` turn text or `/go` label holding more than ~27 `[`/`{` would push the line past the 32-bracket guard, and the Pixel would drop every snap silently. The evaluator caught it.
+- **Root cause:** both `PixelLink.parse` and `Wire.shallow` count brackets anywhere in the line, inside strings too. Cleaning one message type treated the symptom; every car → Pixel line can carry outside text.
+- **Rule:** clean at the single choke point (`PixelLink.send` → `unbracket`, strings only), not per message. Size and bracket tests use worst-case text (brackets, 4-byte scripts), not filler. Open: the Pixel → car direction (Gemini `answer`) is not cleaned yet.
+- **Also:** a resumed trip reused its GPX filename and overwrote the first part. Any file named from a start time needs a collision suffix once a record can be reopened.
