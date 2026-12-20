@@ -17,7 +17,7 @@ UTF-8, newline-delimited JSON: one object per line, at most 4 KB, field `t` = ty
 - **Car code:** the first 6 hex digits of SHA-256(secret), upper case. Both screens show it, so a link planted by a web page or another app shows a different code.
 - **The Pixel:** its camera opens the link in the Link app, which shows the car code, says pairing replaces the current car, and stores the secret only when Uvin taps Pair.
 - **Re-pairing:** a new QR replaces the secret on both sides and closes any live connection.
-- **Storage:** the Pixel keeps the secret wrapped with an Android Keystore AES-256-GCM key, StrongBox-backed (TEE if StrongBox is missing; the log says which). The car stores it in private prefs until 0.8.2, which wraps it the same way. The secret is never logged.
+- **Storage:** the Pixel keeps the secret wrapped with an Android Keystore AES-256-GCM key, StrongBox-backed (TEE if StrongBox is missing; the log says which). The car wraps it too, with an Android Keystore AES-256-GCM key (TEE), in its private prefs (`Vault.kt`); a plain value from an older version is wrapped at start and deleted. The secret is never logged.
 
 **Handshake (v3), on every connection.** Plain JSON lines, each at most 4 KB (longer drops the connection), the whole handshake within 5 s in total (not per read). A line with more than 32 `[` or `{` is refused unparsed: `org.json` recurses, and deep nesting could overflow the stack.
 - `nCar` and `nPixel` are 16 fresh random bytes, sent as 32 lowercase hex characters.
@@ -90,7 +90,7 @@ X→P {"t":"ok","v":3,"device":"Pixel 8a"}                        or {"t":"bad"}
 
 ## Secrets on the Pixel
 
-The Gemini key and the bot token arrive through the Link app's setup screen. Each is one adb intent extra, or typed. They're kept in the app's private prefs and never logged. This is the same pattern as the bot token on the player.
+The Gemini key and the bot token arrive only as adb intent extras to the Link app's setup screen, one extra each; there is no field to type them into. They're wrapped with the Vault's Keystore key (StrongBox, TEE fallback) before they reach private prefs, and never shown or logged. The player does the same with its bot token.
 
 ```bash
 adb -s <pixel> shell am start -n com.iamuvin.copilot.link/.SetupActivity --es gemini_key "$(security find-generic-password -s aqua-one-gemini -w)"

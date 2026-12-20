@@ -93,7 +93,7 @@ object Roads {
     /** (duration s, static duration s, distance m) to [to], or null. The distance comes back with its own answer, never shared. */
     fun routeDelay(c: Context, la: Double, lo: Double, to: String): Triple<Int, Int, Int>? {
         val p = MainActivity.prefs(c)
-        val k = p.getString("google_key", null)?.takeIf { it.isNotBlank() } ?: return null
+        val k = Vault.get(c, "google_key")?.takeIf { it.isNotBlank() } ?: return null
         // Stays free: at most 140 calls a day, counted here, under the 150/day quota set in Google Cloud.
         val day = java.text.SimpleDateFormat("yyyy-MM-dd", Locale.US).format(java.util.Date())
         val used = if (p.getString("gr_day", null) == day) p.getInt("gr_n", 0) else 0
@@ -142,11 +142,11 @@ object Roads {
     private const val GOOGLE_DAILY_MAX = 140
     private const val RELEASE_SHA1 = "E456AAB6FAFA1188720B3E65D51923864310F2AF"
 
-    private fun key(c: Context) = MainActivity.prefs(c).getString("tomtom_key", null)?.takeIf { it.isNotBlank() }
+    private fun key(c: Context) = Vault.get(c, "tomtom_key")?.takeIf { it.isNotBlank() }
 
     /** Live traffic while driving and online: flow every 60 s, incidents ahead (by [bearing]) every 5 minutes. */
     fun traffic(c: Context, la: Double, lo: Double, bearing: Int, online: Boolean, onUpdate: () -> Unit) {
-        val k = key(c) ?: return
+        if (!Vault.has(c, "tomtom_key")) return // the key is read on the thread below: the main thread only sees cached values
         val now = SystemClock.elapsedRealtime()
         val flowDue = now - flowAt >= 60_000
         val incDue = now - incidentsAt >= 300_000
@@ -156,6 +156,7 @@ object Roads {
         if (incDue) incidentsAt = now
         Thread {
             try {
+                val k = key(c) ?: return@Thread // unreadable right now: tried again next round (finally clears tBusy)
                 // No flow segment here (all of Sri Lanka, 1 Dec 2026: TomTom has no live flow there): back off 15 min.
                 if (flowDue) try { tomtom(la, lo, k)?.let { traffic = it } } catch (e: java.io.IOException) { flowAt = SystemClock.elapsedRealtime() + 14 * 60_000L }
                 if (incDue) incident = incidents(la, lo, bearing, k)

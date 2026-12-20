@@ -35,7 +35,7 @@ object Telegram {
     private var offlineGap = 0L
     private var menuAt = 0L
 
-    fun token(c: Context): String? = MainActivity.prefs(c).getString("tg_token", null)
+    fun token(c: Context): String? = Vault.get(c, "tg_token")
     fun chat(c: Context): Long = MainActivity.prefs(c).getLong("tg_chat", 0L)
     fun linked(c: Context) = token(c) != null && chat(c) != 0L
 
@@ -71,9 +71,9 @@ object Telegram {
     fun begin(c: Context, token: String): Pair<String, String>? {
         val me = call(token, "getMe") as? JSONObject ?: return null
         val code = String.format(java.util.Locale.US, "%06d", java.security.SecureRandom().nextInt(1_000_000))
-        unlink(c) // a new link starts clean: no old chat, group, card, live location or queued messages
+        if (!Vault.put(c, "tg_token", token)) return null // Keystore failed: the old link and token stay as they were
+        clearLink(c) // a new link starts clean: no old chat, group, card, live location or queued messages
         MainActivity.prefs(c).edit()
-            .putString("tg_token", token)
             .putLong("tg_chat", 0L)
             .remove("tg_user").remove("tg_user_name")
             .putString("tg_code", code)
@@ -85,11 +85,18 @@ object Telegram {
 
     fun linkedName(c: Context): String? = MainActivity.prefs(c).getString("tg_user_name", null)
 
-    fun unlink(c: Context) = MainActivity.prefs(c).edit()
-        .remove("tg_token").remove("tg_chat").remove("tg_user").remove("tg_user_name").remove("tg_code")
-        .remove("tg_offset").remove("tg_out").remove("tg_link_until")
-        .remove("hq_chat").remove("hq_topics").remove("hq_card").remove("hq_card_text").remove("hq_live").remove("hq_live_at")
-        .remove("live_ch").remove("live_k").apply() // new live channel and key at the next link: old Mini App links go dark
+    fun unlink(c: Context) {
+        Vault.remove(c, "tg_token")
+        clearLink(c)
+    }
+
+    private fun clearLink(c: Context) {
+        MainActivity.prefs(c).edit()
+            .remove("tg_chat").remove("tg_user").remove("tg_user_name").remove("tg_code")
+            .remove("tg_offset").remove("tg_out").remove("tg_link_until")
+            .remove("hq_chat").remove("hq_topics").remove("hq_card").remove("hq_card_text").remove("hq_live").remove("hq_live_at")
+            .remove("live_ch").remove("live_k").apply() // new live channel and key at the next link: old Mini App links go dark
+    }
 
     // Guards only the prefs outbox, never a network call, so send() from the main thread never waits.
     private val outLock = Any()
@@ -99,7 +106,7 @@ object Telegram {
      * Kept across restarts, newest 20 only.
      */
     fun send(c: Context, text: String, topic: String? = null, markup: String? = null) {
-        if (token(c) == null) return
+        if (!Vault.has(c, "tg_token")) return // stored counts: an unreadable moment still queues, never drops
         synchronized(outLock) {
             val p = MainActivity.prefs(c)
             val out = JSONArray(p.getString("tg_out", "[]"))
@@ -127,6 +134,7 @@ object Telegram {
         if (force) offlineSince = 0L
         for (i in 0 until res.length()) {
             val u = res.getJSONObject(i)
+            if (token(c) != t) return -1 // relinked mid-round: update ids are per bot, so the old bot's must not land
             p.edit().putLong("tg_offset", u.getLong("update_id")).apply()
             val q = u.optJSONObject("callback_query")
             if (q != null) {
@@ -211,7 +219,7 @@ object Telegram {
 
     /** Queues a file (a trip's GPX) for a topic; it uploads with sendDocument when online, like any message. */
     fun sendFile(c: Context, f: java.io.File, caption: String, topic: String) {
-        if (token(c) == null) return
+        if (!Vault.has(c, "tg_token")) return // stored counts: an unreadable moment still queues, never drops
         synchronized(outLock) {
             val p = MainActivity.prefs(c)
             val out = JSONArray(p.getString("tg_out", "[]"))

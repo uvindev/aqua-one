@@ -241,6 +241,7 @@ class MainActivity : Activity() {
         signature()
         recordCrashes()
         prefs = prefs(this)
+        Thread { Vault.migrate(applicationContext) }.start() // wraps plain secrets (first 0.8.2 start, QA seeds) off the main thread
         if (BuildConfig.DEBUG) prefs.getString("tg_api", null)?.let { Telegram.api = it }
         audio = getSystemService(AudioManager::class.java)
 
@@ -817,6 +818,7 @@ class MainActivity : Activity() {
         if (!satFix(l)) { seen("${l.provider}-rejected", null); return } // diagnostics: silent and rejected differ
         val prev = lastLoc
         // The iPhone's GPS beats Wi-Fi positioning: while its points arrive, fused fixes are only counted, never shown.
+        @Suppress("DEPRECATION") // isMock() is API 31; the player is API 30
         if (l.isFromMockProvider) return // our own Pixel fixes, fed back to Android for Google Maps: already counted
         // A Pixel fix under 3 s old beats every other position (docs/LINK.md); the rest are only counted meanwhile.
         if (l.provider != PIXEL && SystemClock.elapsedRealtime() - pixelAt < 3000) return
@@ -980,7 +982,7 @@ class MainActivity : Activity() {
     private fun whatRoad() {
         val l = lastLoc
         val osm = Roads.road?.takeIf { System.currentTimeMillis() - it.at < 120_000 && (it.name != null || it.ref != null) }
-        if (osm != null || l == null || !online || !prefs.contains("tomtom_key")) { handle("__osm_road"); return }
+        if (osm != null || l == null || !online || !Vault.has(this, "tomtom_key")) { handle("__osm_road"); return }
         Thread {
             val r = try { Roads.reverse(this, l.latitude, l.longitude) } catch (e: Exception) { null }
             runOnUiThread {
@@ -1448,7 +1450,7 @@ class MainActivity : Activity() {
         val now = SystemClock.elapsedRealtime()
         if (CarListener.turn != null) routeMaps = true
         if (!routeMaps && now - routeSetAt > 180_000) { routeTo = null; return } // Maps never started this route
-        if (kmh < MOVING_KMH || !online || routeBusy || now - routeAt < 5 * 60_000 || !prefs.contains("google_key")) return
+        if (kmh < MOVING_KMH || !online || routeBusy || now - routeAt < 5 * 60_000 || !Vault.has(this, "google_key")) return
         val arrived = FloatArray(1).also { to.split(',').let { p -> Location.distanceBetween(l.latitude, l.longitude, p[0].toDouble(), p[1].toDouble(), it) } }[0] < 300
         if (arrived) { routeTo = null; return }
         routeAt = now
@@ -1826,7 +1828,7 @@ class MainActivity : Activity() {
             b.isSelected = sel
         }
         val l = lastLoc ?: return
-        if (!online || !prefs.contains("google_key")) return
+        if (!online || !Vault.has(this, "google_key")) return
         Thread {
             val r = try { Roads.routeDelay(this, l.latitude, l.longitude, at) } catch (e: Exception) { null }
             runOnUiThread {
@@ -1870,7 +1872,7 @@ class MainActivity : Activity() {
         val now = SystemClock.elapsedRealtime()
         val moved = mapLa?.let { distanceM(it, mapLo, l.latitude, l.longitude) } ?: Float.MAX_VALUE
         if (mapBusy || !online || (!force && (now - mapAt < 60_000 || (moved < 200 && now - mapAt < 30 * 60_000)))) return
-        val key = prefs.getString("google_key", null) ?: run { setText(mapNote, "Map needs the Google key (System › keys)"); return }
+        if (!Vault.has(this, "google_key")) { setText(mapNote, "Map needs the Google key (System › keys)"); return }
         val day = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
         val used = if (prefs.getString("map_day", null) == day) prefs.getInt("map_n", 0) else 0
         if (used >= 100) return
@@ -1879,6 +1881,8 @@ class MainActivity : Activity() {
         val w = mapImg.width.coerceIn(100, 640); val h = mapImg.height.coerceIn(100, 640)
         Thread {
             val (bmp, note) = try {
+                // Read here, off the main thread; unreadable for now: no image this round, tried again on the next.
+                val key = Vault.get(this, "google_key") ?: throw IllegalStateException("google_key unreadable")
                 val style = listOf("element:geometry|color:0x0d1a38", "element:labels.text.fill|color:0x8fa3cc", "element:labels.text.stroke|color:0x0d1a38",
                     "feature:road|element:geometry|color:0x22355f", "feature:road.arterial|element:geometry|color:0x2e4a85",
                     "feature:road.highway|element:geometry|color:0x3b5486", "feature:water|element:geometry|color:0x0a1430",
@@ -1990,9 +1994,11 @@ class MainActivity : Activity() {
             }
             // Setup convenience only: taken when the car has no bot token yet, never replacing one (an authenticated
             // session still can't re-point an existing Telegram link).
-            "token" -> j.optString("bot").takeIf { Regex("^[0-9]{8,10}:[A-Za-z0-9_-]{35}$").matches(it) && Telegram.token(this) == null }?.let {
-                prefs.edit().putString("tg_token", it).apply()
-                Log.i(TAG, "link: bot token received from the Pixel") // never the token
+            "token" -> j.optString("bot").takeIf { Regex("^[0-9]{8,10}:[A-Za-z0-9_-]{35}$").matches(it) && !Vault.has(this, "tg_token") }?.let {
+                Thread { // Keystore work stays off the main thread
+                    if (Vault.put(this, "tg_token", it)) Log.i(TAG, "link: bot token received from the Pixel") // never the token
+                    else Log.w(TAG, "link: bot token from the Pixel not stored")
+                }.start()
             }
         }
     }
@@ -2237,7 +2243,7 @@ class MainActivity : Activity() {
     private var pendingLabel = ""
 
     private fun pollTelegram() {
-        if (polling || Telegram.token(this) == null) return
+        if (polling || !Vault.has(this, "tg_token")) return // the poll thread reads (and retries) the token off the main thread
         polling = true
         Thread {
             val t0 = SystemClock.elapsedRealtime()
@@ -3034,7 +3040,7 @@ class MainActivity : Activity() {
                 val link = Telegram.begin(a, token)
                 a.runOnUiThread {
                     after()
-                    if (link == null) { Toast.makeText(a, "That token didn't work, or there's no internet.", Toast.LENGTH_LONG).show(); return@runOnUiThread }
+                    if (link == null) { Toast.makeText(a, "That token didn't work, there's no internet, or it couldn't be stored (Diagnostics › Secure store).", Toast.LENGTH_LONG).show(); return@runOnUiThread }
                     if (a.isFinishing || a.isDestroyed) return@runOnUiThread // left the screen during getMe; the code is saved
                     // t.me/<bot>?start=<code> makes Telegram send "/start <code>" itself, so nothing is typed.
                     val url = "https://t.me/${link.first}?start=${link.second}"

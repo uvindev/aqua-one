@@ -92,7 +92,7 @@ class SystemActivity : Activity() {
         pixelButton = action(pixelLabel()) { pixelAction() }
         left.addView(pixelButton)
         telegramButton.setOnLongClickListener {
-            if (Telegram.token(this) != null) { Telegram.unlink(this); telegramButton.text = telegramLabel(); toast("Telegram unlinked.") }
+            if (Vault.has(this, "tg_token")) { Telegram.unlink(this); telegramButton.text = telegramLabel(); toast("Telegram unlinked.") }
             true
         }
         left.addView(action("Allow location and microphone") {
@@ -192,23 +192,28 @@ class SystemActivity : Activity() {
         takeBotToken()
     }
 
+    /** Keystore work off the main thread; the toast comes back to it. */
+    private fun store(name: String, value: String, saved: String) = Thread {
+        val ok = Vault.put(this, name, value)
+        runOnUiThread { toast(if (ok) saved else "Couldn't save the key. Diagnostics › Secure store says why.") }
+    }.start()
+
     private fun takeBotToken() {
         // `--es tomtom_key <key>`: the optional live-traffic key, provisioned like the bot token, never in the APK.
         intent.getStringExtra("tomtom_key")?.trim()?.let { k ->
             intent.removeExtra("tomtom_key")
-            if (Regex("[A-Za-z0-9]{20,64}").matches(k)) { MainActivity.prefs(this).edit().putString("tomtom_key", k).apply(); toast("Live traffic key saved.") }
+            if (Regex("[A-Za-z0-9]{20,64}").matches(k)) store("tomtom_key", k, "Live traffic key saved.")
             else toast("That isn't a TomTom key.")
         }
         // `--es google_key <key>`: Google Routes (traffic in Sri Lanka), restricted in Google Cloud to this app's package + SHA-1.
         intent.getStringExtra("google_key")?.trim()?.let { k ->
             intent.removeExtra("google_key")
-            if (Regex("AIza[0-9A-Za-z_-]{35}").matches(k)) { MainActivity.prefs(this).edit().putString("google_key", k).apply(); toast("Google traffic key saved.") }
+            if (Regex("AIza[0-9A-Za-z_-]{35}").matches(k)) store("google_key", k, "Google traffic key saved.")
             else toast("That isn't a Google API key.")
         }
         val token = intent.getStringExtra("bot_token")?.trim() ?: return
         intent.removeExtra("bot_token")
         if (!MainActivity.TOKEN.matches(token)) { toast("That isn't a bot token."); return }
-        MainActivity.prefs(this).edit().putString("tg_token", token).apply()
         MainActivity.linkTelegram(this, token) { telegramButton.text = telegramLabel() }
     }
 
@@ -239,16 +244,26 @@ class SystemActivity : Activity() {
             else -> "Pixel: scan the QR with the Pixel's camera"
         }
     }
+    private var pairing = false
+
     /** A QR of a fresh 256-bit link secret (docs/LINK.md): the Pixel's camera opens it in Aqua One Link. Parked only. */
     private fun pixelAction() {
         if (MainActivity.kmh >= MainActivity.MOVING_KMH) { toast("Available when the car is stopped."); return }
-        val link = PixelLink.newPairing(this)
+        if (pairing) return // one pairing at a time: a second tap mid-way would show a QR for a secret already replaced
+        pairing = true
+        Thread { // Keystore work off the main thread
+            val k = PixelLink.newPairing(this)
+            runOnUiThread { pairing = false; if (!isFinishing && !isDestroyed) showPairing(k?.let(PixelLink::deepLink), k?.let { PixelLink.fingerprint(java.util.Base64.getUrlDecoder().decode(it)) }.orEmpty()) }
+        }.start()
+    }
+
+    private fun showPairing(link: String?, code: String) {
         pixelButton.text = pixelLabel()
+        if (link == null) { toast("Couldn't make a pairing key. The old pairing is removed. Diagnostics › Secure store says why."); return }
         val img = android.widget.ImageView(this).apply {
             setImageBitmap(MainActivity.qrBitmap(link, 360)); setPadding(24, 24, 24, 24); setBackgroundColor(0xFFFFFFFF.toInt())
             contentDescription = "Pairing QR code for Aqua One Link"
         }
-        val code = PixelLink.secret(this)?.let(PixelLink::fingerprint).orEmpty()
         AlertDialog.Builder(this, R.style.AquaDialog).setTitle("Pair the Pixel")
             .setMessage("Join the car to the Pixel's hotspot, then point the Pixel's camera at this code and confirm in Aqua One Link. Car code $code: the Pixel shows the same code. Show it only in the car: the QR is the key.")
             .setView(img).setPositiveButton("Done") { _, _ -> pixelButton.text = pixelLabel() }.create().apply {
@@ -474,6 +489,9 @@ class SystemActivity : Activity() {
         }
     }
 
+    /** Stored but not readable (not loaded yet after a start, or the Keystore refused) shows as such, not passed off as on. */
+    private fun key(name: String) = when { !Vault.has(this, name) -> "off (no key)"; Vault.get(this, name) == null -> "off (can't read it)"; else -> "on" }
+
     private fun summaryText(): String {
         val lm = getSystemService(LocationManager::class.java)
         fun on(p: String) = try { if (lm.isProviderEnabled(p)) "on" else "off" } catch (e: Exception) { "absent" }
@@ -497,9 +515,9 @@ class SystemActivity : Activity() {
                 ?.let { "reached ${(System.currentTimeMillis() - it) / 1000} s ago" } ?: "not reached yet"),
             "Live Mini App (Supabase, encrypted): ${Live.state}",
             "Pixel link: ${PixelLink.state}",
+            "Secure store: " + Vault.NAMES.joinToString { "$it ${key(it)}" } + " (can't read it for minutes on end: System › Hard reset (hold) clears the store and every setting)",
             "Road: " + (Roads.road?.let { r -> listOfNotNull(r.name, r.ref, r.limit?.let { "limit $it" }).joinToString(" · ").ifEmpty { "no named road" } } ?: "not looked up yet") +
-                (if (MainActivity.prefs(this).contains("tomtom_key")) ", TomTom on" else ", TomTom off") +
-                (if (MainActivity.prefs(this).contains("google_key")) ", Google traffic on" else ", Google traffic off (no key)"),
+                ", TomTom " + key("tomtom_key") + ", Google traffic " + key("google_key"),
             "Offline voice (Vosk): ${Ears.state}",
             "Microphone ${if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) "granted" else "missing"}",
             "Headlights ${MainActivity.LIGHTS_KEY}: ${lights ?: "(missing)"}${when (lights) { "1" -> " (on)"; "0" -> " (off)"; else -> "" }}",

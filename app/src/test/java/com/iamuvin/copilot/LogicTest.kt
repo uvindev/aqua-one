@@ -136,4 +136,19 @@ class LogicTest {
         assertTrue(fails { PixelLink.open(k, PixelLink.FROM_PIXEL, 7, java.util.Base64.getEncoder().encodeToString(bad)) })
         assertTrue(fails { PixelLink.readLine(java.io.ByteArrayInputStream(ByteArray(5000) { 'a'.code.toByte() })) }) // 4 KB cap
     }
+
+    // Vault's wrapped form with a software AES key standing in for the Keystore one: IV + ciphertext + tag, name as AAD.
+    @Test fun vaultWrap() {
+        val k = javax.crypto.spec.SecretKeySpec(ByteArray(32) { 7 }, "AES")
+        val a = Vault.seal(k, "tg_token", "123456789:secret")
+        val b = Vault.seal(k, "tg_token", "123456789:secret")
+        assertTrue(a != b)                                                   // a fresh IV per value
+        assertEquals(12 + 16 + 16, java.util.Base64.getDecoder().decode(a).size) // 12-byte IV, 16-byte value, 16-byte tag
+        assertEquals("123456789:secret", Vault.open(k, "tg_token", a))
+        fun fails(f: () -> Unit) = try { f(); false } catch (e: Exception) { true }
+        assertTrue(fails { Vault.open(k, "google_key", a) })                 // moved to another name
+        val bad = java.util.Base64.getDecoder().decode(a).also { it[14] = (it[14].toInt() xor 1).toByte() }
+        assertTrue(fails { Vault.open(k, "tg_token", java.util.Base64.getEncoder().encodeToString(bad)) })
+        assertTrue(fails { Vault.open(k, "tg_token", "AAAA") })              // too short to hold IV and tag
+    }
 }

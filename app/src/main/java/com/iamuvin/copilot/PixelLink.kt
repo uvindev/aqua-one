@@ -65,7 +65,7 @@ class PixelLink(private val c: Context, private val onMessage: (JSONObject) -> U
         val s = session ?: return false
         writer.post {
             try { synchronized(s) { s.sent++; s.out.write((seal(s.key, TO_PIXEL, s.sent, j.toString()) + "\n").toByteArray()); s.out.flush() } }
-            catch (e: Exception) { kick() }
+            catch (e: Exception) { try { s.out.close() } catch (x: Exception) { } } // this session's socket only, never a newer one
         }
         return true
     }
@@ -75,14 +75,15 @@ class PixelLink(private val c: Context, private val onMessage: (JSONObject) -> U
             val secret = secret(c)
             val gw = gateway()
             if (secret == null || gw == null) { state = if (secret == null) "not paired" else "no Wi-Fi gateway"; nap(10_000); continue }
+            var cut: Runnable? = null
             try {
                 Socket().use { s ->
                     socket = s
                     if (!running) return
                     s.connect(InetSocketAddress(gw, PORT), 3000)
                     s.soTimeout = 5_000
-                    val cut = Runnable { if (session == null) kick() } // the whole handshake has 5 s, not 5 s per read
-                    writer.postDelayed(cut, 5_000)
+                    // The whole handshake has 5 s, not 5 s per read. It closes only its own socket, never a later one.
+                    cut = Runnable { if (session == null) try { s.close() } catch (e: Exception) { } }.also { writer.postDelayed(it, 5_000) }
                     val inp = s.getInputStream().buffered()
                     val out = s.getOutputStream()
                     fun plain(j: JSONObject) { out.write((j.toString() + "\n").toByteArray()); out.flush() }
@@ -98,9 +99,9 @@ class PixelLink(private val c: Context, private val onMessage: (JSONObject) -> U
                     val ok = parse(readLine(inp) ?: return@use) ?: JSONObject()
                     if (ok.optString("t") != "ok") { state = "the Pixel refused: pair again"; nap(60_000); return@use }
                     s.soTimeout = 30_000 // the Pixel answers every ping (10 s): 30 s of silence means it's gone
+                    if (!secret(c).contentEquals(secret)) return@use // re-paired during the handshake: the old secret proves nothing now
                     val sess = Session(out, sessionKey(secret, nCar, nPixel))
                     session = sess
-                    writer.removeCallbacks(cut)
                     device = ok.optString("device", "Pixel").take(40)
                     connected = true; state = "connected to $device"
                     MainActivity.prefs(c).edit().putBoolean("link_paired", true).apply()
@@ -120,6 +121,7 @@ class PixelLink(private val c: Context, private val onMessage: (JSONObject) -> U
             } catch (e: Exception) {
                 state = "no Pixel (${e.javaClass.simpleName})"
             } finally {
+                cut?.let(writer::removeCallbacks)
                 session = null; socket = null
                 if (connected) { connected = false; main.post { onState(false) } }
             }
@@ -132,6 +134,7 @@ class PixelLink(private val c: Context, private val onMessage: (JSONObject) -> U
         // QA on the emulator: debug builds may point at tools/qa/fake_pixel.py on the Mac (10.0.2.2). Release never does.
         if (BuildConfig.DEBUG) MainActivity.prefs(c).getString("link_host", null)?.let { return try { InetAddress.getByName(it) } catch (e: Exception) { null } }
         val cm = c.getSystemService(ConnectivityManager::class.java) ?: return null
+        @Suppress("DEPRECATION") // the callback replacement needs a listener; one lookup per connect is enough
         val net = cm.allNetworks.firstOrNull { cm.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true } ?: return null
         return cm.getLinkProperties(net)?.routes?.firstOrNull { it.isDefaultRoute && it.gateway is java.net.Inet4Address }?.gateway
     }
@@ -146,17 +149,23 @@ class PixelLink(private val c: Context, private val onMessage: (JSONObject) -> U
         @Volatile var state = "not started" // System › Diagnostics
         @Volatile private var instance: PixelLink? = null
 
-        /** The paired link secret (32 bytes), or null. Stored base64url; 0.8.2 wraps it with the Android Keystore. */
-        fun secret(c: Context): ByteArray? = MainActivity.prefs(c).getString("link_secret", null)
+        /** The paired link secret (32 bytes), or null. Stored base64url, wrapped with the Android Keystore (Vault). */
+        fun secret(c: Context): ByteArray? = Vault.get(c, "link_secret")
             ?.let { try { Base64.getUrlDecoder().decode(it).takeIf { b -> b.size == 32 } } catch (e: Exception) { null } }
 
-        /** A new secret, shown as a QR of the deep link; the old secret goes, and so does any live session. */
-        fun newPairing(c: Context): String {
+        /**
+         * A new secret (base64url, as stored), for the QR of [deepLink] and the car code; the old secret goes, and so does
+         * any live session. Null if the Keystore couldn't store it: the old secret is still revoked, and there is no QR to show.
+         */
+        fun newPairing(c: Context): String? {
             val k = Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(32).also(SecureRandom()::nextBytes))
-            MainActivity.prefs(c).edit().putString("link_secret", k).putBoolean("link_paired", false).apply()
+            val stored = Vault.put(c, "link_secret", k)
+            if (!stored) Vault.remove(c, "link_secret")
+            MainActivity.prefs(c).edit().putBoolean("link_paired", false).apply()
             instance?.kick()
+            if (!stored) { Log.w(MainActivity.TAG, "link: pairing secret not stored, old one revoked"); return null }
             Log.i(MainActivity.TAG, "link: new pairing secret made") // never the secret
-            return deepLink(k)
+            return k
         }
 
         fun deepLink(k: String) = "aquaone-link://pair?k=$k"
