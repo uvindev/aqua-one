@@ -117,6 +117,31 @@ pip install rembg pillow && rembg p frames/ cut/          # remove the backgroun
 # then crop to a shared bounding box, scale to 1280 px wide, export WebP (quality 80)
 ```
 
+## Phone look (day)
+
+The Pixel's Link app (`link/`) is a day look for a phone in the hand. The car screen keeps the blue cockpit above. Source of truth: `docs/design/LinkHome.dc.html`, `LinkMap`, `LinkCar`, `LinkSetup` and `LinkPair` (412×915 dp). Built from plain Views in `link/.../Ui.kt`.
+
+| Token | Value | Use |
+|---|---|---|
+| ground | `#F6F7F9` → `#E9ECF0`, top to bottom (`#EDEFF2` behind) | every screen |
+| card | white, radius 22 dp, soft shadow (`0 10 26 rgba(24,30,44,.07)`, drawn as elevation 6 dp with a `#181E2C` shadow colour) | content blocks |
+| text | `#111418`, `#5B6472`, `#6B7480`; icons idle `#8A93A1` | primary, secondary, tertiary |
+| pill | `#111418` with white text | the main action (Pair) |
+| round button | `#F7F8FA`, 1 dp `#E2E5EA` border, raised (elevation 3 dp) | quick actions 64 dp, others 48 dp |
+| green | `#34C46A`; on light `#D5F5E2` / `#1C7A45` | done, linked, ok |
+| alert | `#F2542D` | needs a look |
+| amber | `#E0A33A`; pill `#FFF3DC` / `#8A5A00` | waiting for the car |
+
+- **Type:** Exo 2 400 to 700, the same TTFs as the car (`link/app/src/main/res/font/`). Titles 17 sp 700, card titles 15 sp 600, labels 11 to 13 sp. Every changing number uses `tnum`.
+- **Tabs:** Home, Map, Car, Settings in a white bar with a 1 dp top border. The active icon is `#111418` and the others `#8A93A1`. Pair is a screen of its own, opened by the car's QR.
+- **Touch:** 48 dp at least (the brief overrides the canvas's 44); tab cells 52 dp, settings rows 52 dp, quick actions 64 dp.
+- **Edge to edge:** the pages pad by the status bar and the tab bar pads by the gesture bar. System bar icons are dark.
+- **The car picture:** one frame (`car_000`) with the plate blanked out, so no plate ships in the APK (rule 8). The name, initials and plate come only from the car's snap at runtime.
+- **Greyed controls:** 35% opacity and disabled while `snap.s` is `driving`, there's no link, or no snap has arrived yet.
+- **No sample values:** a value with no source shows "—" or stays out. Battery, temperature and GPS come from the Pixel; everything else comes from the car's snap.
+- **Footer** on Settings: `Designed and built by IAMUVIN · iamuvin.com`.
+- **Live Update** (`docs/design/LinkLive.dc.html`): in flight the notification is promoted; the system draws the chip and card, so the only colour is the `#4C6FFF` accent (colorized notifications can't be promoted). The chip is the plane icon until the car sends an ETA. No flight number from the plate.
+
 ## Motion
 
 - **Start-up:** "IAMUVIN" fades in as its letter-spacing tightens, an orange line grows from the centre, then the cockpit shows.

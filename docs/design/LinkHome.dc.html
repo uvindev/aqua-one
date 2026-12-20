@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Aqua One Link · Home</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Exo+2:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#EDEFF2}
+a{color:#111418}
+button{font-family:inherit;cursor:pointer;color:inherit}
+.c{background:#FFFFFF;border-radius:22px;box-shadow:0 10px 26px rgba(24,30,44,.07);box-sizing:border-box}
+.rb{width:44px;height:44px;flex:none;border-radius:22px;border:1px solid #E2E5EA;background:#F7F8FA;display:flex;align-items:center;justify-content:center;padding:0;box-shadow:-3px -3px 8px #FFFFFF,3px 3px 8px rgba(150,160,178,.28)}
+.qa{width:64px;height:64px;border-radius:32px;border:1px solid #E2E5EA;background:#F7F8FA;display:flex;align-items:center;justify-content:center;padding:0;box-shadow:-4px -4px 10px #FFFFFF,4px 4px 12px rgba(150,160,178,.32)}
+.tn{font-variant-numeric:tabular-nums}
+.tab{height:52px;border:0;background:transparent;display:flex;align-items:center;justify-content:center;padding:0}
+</style>
+</helmet>
+<div style="position: relative; width: 412px; height: 915px; box-sizing: border-box; padding: 52px 20px 0; background: linear-gradient(180deg, #F6F7F9 0%, #E9ECF0 100%); font-family: 'Exo 2', sans-serif; color: #111418; display: flex; flex-direction: column; gap: 14px; overflow: hidden">
+
+<header style="height: 48px; display: flex; align-items: center; justify-content: space-between; gap: 10px">
+<button class="rb" aria-label="Menu"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#111418" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+<div style="display: flex; flex-direction: column; align-items: center; gap: 1px">
+<h1 style="margin: 0; font-size: 17px; line-height: 22px; font-weight: 700">Aqua One</h1>
+<span style="font-size: 12px; color: #5B6472">{{status}}</span>
+</div>
+<div style="display: flex; align-items: center; gap: 6px">
+<button aria-label="Alerts, 1 new" style="position: relative; width: 44px; height: 44px; border: 0; background: transparent; padding: 0; display: flex; align-items: center; justify-content: center"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#111418" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0112 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10 20a2 2 0 004 0"/></svg><span style="position: absolute; top: 9px; right: 10px; width: 8px; height: 8px; border-radius: 4px; background: #F7931A"></span></button>
+<span aria-label="Uvin" style="width: 40px; height: 40px; border-radius: 20px; background: linear-gradient(140deg, #F7B44A, #F7931A); display: flex; align-items: center; justify-content: center; font-size: 14px; font-weight: 700; color: #1A1206">UV</span>
+</div>
+</header>
+
+<div style="height: 196px; display: flex; align-items: center; justify-content: center">
+<img src="/_blob/603e896ff6ac841ddd29a6b6f5ea1079" alt="White Toyota Aqua, plate ABC 1234" style="width: 372px; height: 196px; object-fit: contain; filter: drop-shadow(0 18px 14px rgba(30,35,45,.16))">
+</div>
+
+<div style="display: grid; grid-template-columns: 1.35fr 1fr; gap: 12px; height: 150px">
+<section class="c" style="padding: 16px; display: flex; flex-direction: column">
+<div style="display: flex; justify-content: space-between; align-items: center"><span style="font-size: 15px; font-weight: 600">Pixel battery</span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#8A93A1" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 3L5 14h6l-1 7 8-11h-6l1-7z"/></svg></div>
+<span style="font-size: 11px; color: #6B7480; margin-top: 2px">Charging · limit 80%</span>
+<div role="img" aria-label="78 percent" style="height: 8px; border-radius: 4px; background: #EEF0F3; margin-top: 12px"><div style="width: 78%; height: 8px; border-radius: 4px; background: #34C46A"></div></div>
+<div style="display: flex; justify-content: space-between; align-items: flex-end; margin-top: auto">
+<span class="tn" style="font-size: 30px; line-height: 34px; font-weight: 700">78%</span>
+<div style="display: flex; flex-direction: column; align-items: flex-end"><span class="tn" style="font-size: 15px; font-weight: 600">{{temp}}</span><span style="font-size: 11px; color: #6B7480">{{tempNote}}</span></div>
+</div>
+</section>
+<section class="c" style="position: relative; padding: 16px; display: flex; flex-direction: column; gap: 6px">
+<span style="font-size: 15px; font-weight: 600">Car link</span>
+<span style="align-self: flex-start; font-size: 11px; font-weight: 600; padding: 3px 9px; border-radius: 10px; background: {{linkPillBg}}; color: {{linkPillFg}}">{{linkPill}}</span>
+<svg width="74" height="44" viewBox="0 0 74 44" fill="none" stroke="#9AA2AE" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="margin-top: auto"><rect x="2" y="8" width="18" height="32" rx="4"/><path d="M9 35h4"/><path d="M24 24c6-6 12-6 18 0" stroke-dasharray="2 4"/><path d="M44 30v-8l4-8h18l4 8v8"/><path d="M42 30h30"/><circle cx="50" cy="31" r="3"/><circle cx="64" cy="31" r="3"/></svg>
+<span style="position: absolute; right: 14px; bottom: 14px; width: 24px; height: 24px; border-radius: 12px; background: {{linkDot}}; display: flex; align-items: center; justify-content: center"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 12.5l4 4L18 8"/></svg></span>
+</section>
+</div>
+
+<div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; padding: 2px 0; opacity: {{qaOp}}">
+<div style="display: flex; flex-direction: column; align-items: center; gap: 6px"><button class="qa" aria-label="Take me home"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#111418" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/></svg></button><span style="font-size: 11px; color: #5B6472">Home</span></div>
+<div style="display: flex; flex-direction: column; align-items: center; gap: 6px"><button class="qa" aria-label="Ask Captain Aqua"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#111418" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/></svg></button><span style="font-size: 11px; color: #5B6472">Captain</span></div>
+<div style="display: flex; flex-direction: column; align-items: center; gap: 6px"><button class="qa" aria-label="Read the briefing"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#111418" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 10v4h4l5 4V6L8 10z"/><path d="M16.5 9a4 4 0 010 6"/></svg></button><span style="font-size: 11px; color: #5B6472">Briefing</span></div>
+<div style="display: flex; flex-direction: column; align-items: center; gap: 6px"><button class="qa" aria-label="Spin the car"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#111418" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 11-2.6-5.9"/><path d="M20 4v5h-5"/></svg></button><span style="font-size: 11px; color: #5B6472">Spin</span></div>
+</div>
+
+<div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px; height: 150px">
+<section class="c" style="padding: 16px; display: flex; flex-direction: column; gap: 4px">
+<span style="font-size: 15px; font-weight: 600">Location</span>
+<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#8A93A1" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="margin-top: 6px"><path d="M12 21s7-6.2 7-12a7 7 0 10-14 0c0 5.8 7 12 7 12z"/><circle cx="12" cy="9" r="2.5"/></svg>
+<span style="font-size: 13px; line-height: 17px; margin-top: auto">Main Street</span>
+<span class="tn" style="font-size: 11px; color: #6B7480">Parked 2 h 10 min</span>
+</section>
+<section class="c" style="padding: 16px; display: flex; gap: 8px">
+<div style="flex: 1; display: flex; flex-direction: column">
+<span style="font-size: 15px; font-weight: 600">Speed alert</span>
+<div style="margin-top: auto; display: flex; align-items: baseline; gap: 4px"><span class="tn" style="font-size: 34px; line-height: 38px; font-weight: 700">60</span><span style="font-size: 13px; color: #5B6472">km/h</span></div>
+<span style="font-size: 11px; color: #6B7480">Road limit</span>
+</div>
+<div style="display: flex; flex-direction: column; justify-content: center; gap: 6px">
+<button aria-label="Raise the alert" style="width: 44px; height: 44px; border-radius: 14px; border: 1px solid #E2E5EA; background: #F7F8FA; padding: 0; display: flex; align-items: center; justify-content: center"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#111418" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg></button>
+<button aria-label="Lower the alert" style="width: 44px; height: 44px; border-radius: 14px; border: 1px solid #E2E5EA; background: #F7F8FA; padding: 0; display: flex; align-items: center; justify-content: center"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#111418" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+</div>
+</section>
+</div>
+
+<nav aria-label="Screens" style="position: absolute; left: 0; right: 0; bottom: 0; height: 84px; box-sizing: border-box; padding: 8px 24px 24px; background: #FFFFFF; border-top: 1px solid #E6E8EC; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr))">
+<button class="tab" aria-label="Home" aria-current="page"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#111418" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/></svg></button>
+<button class="tab" aria-label="Map"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#8A93A1" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4L3 6v14l6-2 6 2 6-2V4l-6 2z"/><path d="M9 4v14M15 6v14"/></svg></button>
+<button class="tab" aria-label="Car"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#8A93A1" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 16V12l2-5h10l2 5v4"/><path d="M4 16h16"/><circle cx="8" cy="17" r="1.6"/><circle cx="16" cy="17" r="1.6"/></svg></button>
+<button class="tab" aria-label="Settings"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#8A93A1" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg></button>
+</nav>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"driving":{"editor":"boolean","default":false},"hot":{"editor":"boolean","default":false},"waiting":{"editor":"boolean","default":false},"$preview":{"width":412,"height":915}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const driving = this.props.driving ?? false;
+    const hot = this.props.hot ?? false;
+    const waiting = this.props.waiting ?? false;
+    return {
+      status: waiting ? 'Waiting for the car' : driving ? 'In flight · 48 km/h' : 'Parked · Main Street',
+      temp: hot ? '44°C' : '36°C',
+      tempNote: hot ? 'Hot · cooling' : 'Cool',
+      linkPill: waiting ? 'Waiting' : 'Excellent',
+      linkPillBg: waiting ? '#FFF3DC' : '#E3F7EC',
+      linkPillFg: waiting ? '#8A5A00' : '#1C7A45',
+      linkDot: waiting ? '#E0A33A' : '#34C46A',
+      qaOp: driving ? 0.35 : 1
+    };
+  }
+}
+</script>
+</body>
+</html>

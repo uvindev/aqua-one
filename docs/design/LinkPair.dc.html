@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Aqua One Link · pair</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Exo+2:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#EDEFF2}
+button{font-family:inherit;cursor:pointer;color:inherit}
+.c{background:#FFFFFF;border-radius:22px;box-shadow:0 10px 26px rgba(24,30,44,.07);box-sizing:border-box}
+.rb{width:44px;height:44px;flex:none;border-radius:22px;border:1px solid #E2E5EA;background:#F7F8FA;display:flex;align-items:center;justify-content:center;padding:0;box-shadow:-3px -3px 8px #FFFFFF,3px 3px 8px rgba(150,160,178,.28)}
+.tn{font-variant-numeric:tabular-nums}
+</style>
+</helmet>
+<div style="width: 412px; height: 915px; box-sizing: border-box; padding: 52px 20px 32px; background: linear-gradient(180deg, #F6F7F9 0%, #E9ECF0 100%); font-family: 'Exo 2', sans-serif; color: #111418; display: flex; flex-direction: column; gap: 16px">
+
+<header style="display: flex; align-items: center; gap: 12px">
+<button class="rb" aria-label="Back"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#111418" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button>
+<h1 style="margin: 0; font-size: 24px; line-height: 30px; font-weight: 700">Pair with this car?</h1>
+</header>
+
+<section class="c" style="padding: 18px 20px 20px; display: flex; flex-direction: column; align-items: center; gap: 6px">
+<img src="/_blob/addfc3c416d194c3f63cca1a4400c1b8" alt="White Toyota Aqua" style="width: 330px; height: 160px; object-fit: contain; filter: drop-shadow(0 16px 12px rgba(30,35,45,.16))">
+<span style="font-size: 19px; font-weight: 600">Aqua One · ABC 1234</span>
+<span style="font-size: 13px; color: #5B6472">Nakamichi player in the Toyota Aqua</span>
+</section>
+
+<section class="c" style="padding: 18px 20px; display: flex; flex-direction: column; gap: 6px">
+<span style="font-size: 12px; font-weight: 600; letter-spacing: .14em; color: #6B7480">CHECK THE CODE</span>
+<span class="tn" style="font-size: 44px; line-height: 52px; font-weight: 700; letter-spacing: .08em">A5 3F 9C</span>
+<p style="margin: 0; font-size: 14px; line-height: 20px; color: #5B6472">The car shows the same code under its QR. If it doesn't match, cancel.</p>
+</section>
+
+<div style="display: flex; align-items: flex-start; gap: 10px; padding: 0 4px">
+<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#B26A00" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: none; margin-top: 1px"><path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6l8-3z"/><path d="M12 8v5"/><path d="M12 16.5v.5"/></svg>
+<p style="margin: 0; font-size: 13px; line-height: 19px; color: #5B6472">Pair only inside your car. Anyone who photographs the QR can pair, so pair again if it's ever exposed.</p>
+</div>
+
+<div style="flex: 1"></div>
+
+<div style="display: flex; flex-direction: column; gap: 10px">
+<button style="height: 56px; border-radius: 28px; border: 0; background: #111418; color: #FFFFFF; font-size: 17px; font-weight: 700">Pair</button>
+<button style="height: 52px; border-radius: 26px; border: 1px solid #E2E5EA; background: #FFFFFF; font-size: 15px; font-weight: 600">Cancel</button>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":412,"height":915}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+</script>
+</body>
+</html>

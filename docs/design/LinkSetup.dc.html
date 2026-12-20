@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Aqua One Link · Settings</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Exo+2:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#EDEFF2}
+a{color:#111418}
+button{font-family:inherit;cursor:pointer;color:inherit}
+.c{background:#FFFFFF;border-radius:22px;box-shadow:0 10px 26px rgba(24,30,44,.07);box-sizing:border-box}
+.rb{width:44px;height:44px;flex:none;border-radius:22px;border:1px solid #E2E5EA;background:#F7F8FA;display:flex;align-items:center;justify-content:center;padding:0;box-shadow:-3px -3px 8px #FFFFFF,3px 3px 8px rgba(150,160,178,.28)}
+.row{width:100%;height:52px;display:flex;align-items:center;gap:12px;padding:0;border:0;border-top:1px solid #EEF0F3;background:transparent;text-align:left}
+.ic{width:32px;height:32px;flex:none;border-radius:16px;background:#F1F3F6;display:flex;align-items:center;justify-content:center}
+.tx{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
+.t{font-size:14px;font-weight:600}
+.s{font-size:12px;color:#6B7480}
+.open{font-size:13px;font-weight:600;color:#111418}
+.tab{height:52px;border:0;background:transparent;display:flex;align-items:center;justify-content:center;padding:0}
+.tn{font-variant-numeric:tabular-nums}
+</style>
+</helmet>
+<div style="position: relative; width: 412px; height: 915px; box-sizing: border-box; padding: 52px 20px 0; background: linear-gradient(180deg, #F6F7F9 0%, #E9ECF0 100%); font-family: 'Exo 2', sans-serif; color: #111418; display: flex; flex-direction: column; gap: 14px; overflow: hidden">
+
+<header style="height: 48px; display: flex; align-items: center; justify-content: space-between; gap: 10px">
+<button class="rb" aria-label="Menu"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#111418" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+<h1 style="margin: 0; font-size: 17px; line-height: 22px; font-weight: 700">Settings</h1>
+<span style="width: 44px"></span>
+</header>
+
+<section class="c" style="padding: 16px 16px 4px">
+<div style="display: flex; justify-content: space-between; align-items: baseline"><h2 style="margin: 0; font-size: 15px; font-weight: 600">Setup checklist</h2><span class="tn" style="font-size: 13px; color: #5B6472">4 of 7</span></div>
+<div role="img" aria-label="4 of 7 done" style="height: 6px; border-radius: 3px; background: #EEF0F3; margin: 10px 0 8px"><div style="width: 57%; height: 6px; border-radius: 3px; background: #34C46A"></div></div>
+<button class="row"><span class="ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#111418" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s7-6.2 7-12a7 7 0 10-14 0c0 5.8 7 12 7 12z"/><circle cx="12" cy="9" r="2.5"/></svg></span><span class="tx"><span class="t">Permissions</span><span class="s">Location, local network, notifications</span></span><span style="width: 24px; height: 24px; border-radius: 12px; background: #34C46A; display: flex; align-items: center; justify-content: center"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Done"><path d="M6 12.5l4 4L18 8"/></svg></span></button>
+<button class="row"><span class="ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#111418" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="7" width="16" height="10" rx="2"/><path d="M22 11v2"/></svg></span><span class="tx"><span class="t">Battery: Unrestricted</span><span class="s">Keeps the link alive, screen off</span></span><span class="open">Open ›</span></button>
+<button class="row"><span class="ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#111418" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5a10 10 0 0114 0"/><path d="M8.5 16a5 5 0 017 0"/><circle cx="12" cy="19.5" r="1"/></svg></span><span class="tx"><span class="t">Hotspot always on</span><span class="s">Turn off automatically: off</span></span><span class="open">Open ›</span></button>
+<button class="row"><span class="ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#111418" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 3L5 14h6l-1 7 8-11h-6l1-7z"/></svg></span><span class="tx"><span class="t">Charging limit 80%</span><span class="s">Kinder to the battery in heat</span></span><span class="open">Open ›</span></button>
+<button class="row"><span class="ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#111418" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/></svg></span><span class="tx"><span class="t">Microphone</span><span class="s">Optional: ask from the Pixel</span></span><span style="font-size: 12px; color: #6B7480">Optional</span></button>
+</section>
+
+<section class="c" style="padding: 16px 16px 4px">
+<h2 style="margin: 0 0 8px; font-size: 15px; font-weight: 600">Car and keys</h2>
+<button class="row"><span class="ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#111418" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 16V12l2-5h10l2 5v4"/><path d="M4 16h16"/><circle cx="8" cy="17" r="1.6"/><circle cx="16" cy="17" r="1.6"/></svg></span><span class="tx"><span class="t">Paired car</span><span class="s">Aqua One · ABC 1234</span></span><span class="open">Pair again ›</span></button>
+<button class="row"><span class="ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#111418" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3M14 9l2 2"/></svg></span><span class="tx"><span class="t">Captain Aqua key</span><span class="s">Saved in the Keystore</span></span><span style="width: 24px; height: 24px; border-radius: 12px; background: #34C46A; display: flex; align-items: center; justify-content: center"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Done"><path d="M6 12.5l4 4L18 8"/></svg></span></button>
+<button class="row"><span class="ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#111418" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 4L3 11l6 2 2 7z"/><path d="M9 13l5-4"/></svg></span><span class="tx"><span class="t">Telegram bot token</span><span class="s">Sent to the car</span></span><span style="width: 24px; height: 24px; border-radius: 12px; background: #34C46A; display: flex; align-items: center; justify-content: center"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Done"><path d="M6 12.5l4 4L18 8"/></svg></span></button>
+</section>
+
+<section class="c" style="padding: 16px; display: flex; justify-content: space-between; align-items: center">
+<div style="display: flex; flex-direction: column; gap: 2px"><span class="t">Aqua One Link 0.8.2</span><span class="s">Pixel 8a · Android 17</span></div>
+<span style="font-size: 11px; color: #6B7480; text-align: right">Designed and built by IAMUVIN<br><a href="https://iamuvin.com">iamuvin.com</a></span>
+</section>
+
+<nav aria-label="Screens" style="position: absolute; left: 0; right: 0; bottom: 0; height: 84px; box-sizing: border-box; padding: 8px 24px 24px; background: #FFFFFF; border-top: 1px solid #E6E8EC; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr))">
+<button class="tab" aria-label="Home"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#8A93A1" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/></svg></button>
+<button class="tab" aria-label="Map"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#8A93A1" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4L3 6v14l6-2 6 2 6-2V4l-6 2z"/><path d="M9 4v14M15 6v14"/></svg></button>
+<button class="tab" aria-label="Car"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#8A93A1" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 16V12l2-5h10l2 5v4"/><path d="M4 16h16"/><circle cx="8" cy="17" r="1.6"/><circle cx="16" cy="17" r="1.6"/></svg></button>
+<button class="tab" aria-label="Settings" aria-current="page"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#111418" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg></button>
+</nav>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":412,"height":915}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+</script>
+</body>
+</html>
