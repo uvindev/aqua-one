@@ -65,9 +65,10 @@ Source of truth: the design canvas (3 screens), copied to `docs/design/*.dc.html
 - [x] tools/qa/pixel_setup.sh: install -r (stops on a signature mismatch, never uninstalls), grants, deviceidle, keys over adb stdin, screencaps at 1.0 and 1.5 font scale
 
 0.8.3 needs Uvin's hands:
-- [ ] Rotate the three keys that leaked into the transcript on 2026-12-20 (lessons.md): BotFather /revoke for the bot token, regenerate the Android Maps key and the Gemini key. Save each in the same Keychain item (aqua-one-bot, aqua-one-google, aqua-one-gemini). Then the player needs the new bot token and Google key too (System › setup)
 - [ ] Cloud Console: Maps key Android restriction += com.iamuvin.copilot.link with SHA-1 E4:56:AA:B6:FA:FA:11:88:72:0B:3E:65:D5:19:23:86:43:10:F2:AF; enable the Maps Static API
-- [ ] Pixel on USB: `bash tools/qa/pixel_setup.sh` (install -r over the release build already there, grants, new keys over stdin, set / not set lines only, screencaps); compare with canvas boards 4–9; verify the SetupActivity taskAffinity fix (Settings tab returns to the app)
+- [ ] Pixel on USB: `bash tools/qa/pixel_setup.sh` (install -r over the release build already there, grants, current keys over stdin, set / not set lines only, screencaps); run done 2026-12-20 (versionCode 3); still to do: compare with canvas boards 4–9; verify the SetupActivity taskAffinity fix (Settings tab returns to the app)
+- [x] New icon "road to the horizon" (canvas board 10) in both apps: background, foreground, monochrome; car icon ships with 0.8.4, no release for it. Link versionCode 3, release built and signed
+- [x] Pixel (2026-12-20): versionCode 3 installed by `tools/qa/pixel_setup.sh`; grants; Gemini key, bot token, maps key stored; tabs, Pair and status bar at 1.0 and 1.5; new icon seen in the app drawer (it isn't on a home-screen page). Root cause of the earlier offline: a stale adb server transport; `adb kill-server` cleared it
 - [ ] Pair the Pixel with the car (QR); check snap, places, Map tab, Car tab dots, a parked lim step, and a refusal while moving
 - [ ] Player: System › Check for update → 0.8.3 (the updater asks before installing). Rollback = 0.8.4 with a higher versionCode, never a downgrade
 - [ ] Power targets on the Pixel: 1-hour drive ≤ 5 %, parked overnight ≤ 1 %

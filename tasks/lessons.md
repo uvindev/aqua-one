@@ -75,3 +75,10 @@ Dependency security check (no versions bumped; each bump is Uvin's call):
 - **Root cause:** both `PixelLink.parse` and `Wire.shallow` count brackets anywhere in the line, inside strings too. Cleaning one message type treated the symptom; every car → Pixel line can carry outside text.
 - **Rule:** clean at the single choke point (`PixelLink.send` → `unbracket`, strings only), not per message. Size and bracket tests use worst-case text (brackets, 4-byte scripts), not filler. Open: the Pixel → car direction (Gemini `answer`) is not cleaned yet.
 - **Also:** a resumed trip reused its GPX filename and overwrote the first part. Any file named from a start time needs a collision suffix once a record can be reopened.
+
+## 2026-12-20 pixel_setup.sh would have installed the old Link APK
+
+- **What went wrong:** the script took `app/build/release/aqua-one-link.apk` (the last release's copy) whenever it existed, so a fresh `assembleRelease` with a bumped versionCode would have been skipped and the 0.8.3 APK reinstalled without any error.
+- **Root cause:** "release copy first" assumed every Pixel install follows `tools/release.sh`. A between-release build (new icon, versionCode 3) breaks that.
+- **Rule:** pick the newer of the two files (`-nt`) and print the path being installed.
+- **Stall:** the Pixel showed as `offline` on USB; `adb reconnect offline` dropped it from the list entirely. The phone was on the USB bus all along (`system_profiler` showed 18d1:4ee7); the adb server held a stale transport. `adb kill-server` fixed it (the emulator reattaches; any `adb forward` for e2e runs has to be set up again). Then the run needs the phone unlocked: on a secure keyguard the tab screenshots are skipped, not failed.
