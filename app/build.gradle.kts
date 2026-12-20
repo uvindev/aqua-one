@@ -42,6 +42,11 @@ android {
     }
     buildFeatures { buildConfig = true }
     androidResources { noCompress += "webp" }
+    // Security release gate (0.8.2): these lint checks fail the build instead of warning.
+    lint {
+        error += setOf("ExportedService", "SetJavaScriptEnabled", "TrustAllX509TrustManager",
+            "BadHostnameVerifier", "HardcodedDebugMode", "UnsafeProtectedBroadcastReceiver")
+    }
 }
 
 dependencies {

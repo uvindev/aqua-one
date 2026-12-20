@@ -14,6 +14,9 @@ studio_jdk="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
 ./gradlew -q assembleRelease
 apk=app/build/outputs/apk/release/app-release.apk
 [[ -f "$apk" ]] || { echo "no signed APK: check the AQUA_* signing properties"; exit 1; }
+# The security gate (gitleaks on the APK, MobSF against the triage file) passes on this exact APK before it goes public.
+bash .claude/verify.sh
+[ "$(cat app/build/mobsf/sha 2>/dev/null)" = "$(shasum -a 256 "$apk" | cut -d' ' -f1)" ] || { echo "MobSF hasn't scanned this APK: start OrbStack and rerun"; exit 1; }
 code=$(sed -nE 's/.*versionCode = ([0-9]+).*/\1/p' app/build.gradle.kts)
 name=$(sed -nE 's/.*versionName = "([^"]+)".*/\1/p' app/build.gradle.kts)
 gh release view "v$name" >/dev/null 2>&1 && { echo "v$name already released: bump the version"; exit 1; }

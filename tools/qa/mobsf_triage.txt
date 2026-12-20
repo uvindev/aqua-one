@@ -1,0 +1,4 @@
+# Accepted MobSF high findings for the release APK. verify.sh fails on any high not listed here.
+# One per line: <finding id, exactly as verify.sh prints it> | <reason>. Full triage: tasks/lessons.md, 2026-12-20.
+lib/armeabi-v7a/libvosk.so: stack_canary | Prebuilt by vosk-android 0.3.75 (no __stack_chk_fail import, confirmed with llvm-nm); fixing means rebuilding Vosk from source. Input is local microphone audio only. Recheck on each vosk-android bump.
+lib/armeabi-v7a/libjnidispatch.so: stack_canary | Prebuilt by JNA 5.18.1 (via vosk-android; no __stack_chk_fail import, confirmed with llvm-nm); fixing means rebuilding JNA. Reached only from Vosk's binding, no external input. Recheck on each vosk-android bump.

@@ -1,0 +1,12 @@
+# gitleaks config for verify.sh and ship-gate: the default rules plus one narrow exception.
+[extend]
+useDefault = true
+
+[[allowlists]]
+# MobSF's report (tools/qa/mobsf.sh, gitignored build output) lists strings from libvosk.so side by side,
+# and generic-api-key reads two adjacent Kaldi strings as "key-scale" = <value> (checked 2026-12-20).
+# Only that rule is muted, only on this one file: every other rule (GitHub, Google, Slack, ...) still runs
+# on it (verify.sh also scans the native libraries' strings inside each APK, where they appear one per line).
+description = "MobSF report: generic-api-key false positives from libvosk.so strings"
+targetRules = ["generic-api-key"]
+paths = ['''^app/build/mobsf/report\.json$''']

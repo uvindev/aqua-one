@@ -7,10 +7,12 @@ cd "$(dirname "$0")/.."
 studio_jdk="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
 [ -z "${JAVA_HOME:-}" ] && [ -d "$studio_jdk" ] && export JAVA_HOME="$studio_jdk"
 out=$(./gradlew assembleDebug lintDebug testDebugUnitTest --console=plain 2>&1) || { echo "$out" | tail -40; exit 1; }
+# The Pixel's Link app is its own build (link/, AGP 9); its output joins the warning check below.
+out+=$'\n'$(cd link && ./gradlew assembleDebug lintDebug testDebugUnitTest --console=plain 2>&1) || { echo "$out" | tail -40; exit 1; }
 # CLAUDE.md: no compiler warnings introduced.
 if echo "$out" | grep -E '^w: ' ; then echo "verify: Kotlin warnings above"; exit 1; fi
 # No secrets: a Telegram bot token or a Google API key in any repo file (tracked or new, not ignored),
-# and no bot token in any built APK. The restricted Maps key inside the APK is expected (ARCHITECTURE.md › Map).
+# and no bot token in any built APK.
 tok='[0-9]{8,10}:[A-Za-z0-9_-]{35}'
 if git grep -I -n -E --untracked -e "$tok" -e 'AIza[0-9A-Za-z_-]{35}' -- . ; then echo "verify: secret pattern in the repo (above)"; exit 1; fi
 # Dex strings are UTF-8; the binary manifest and resources.arsc may be UTF-16, so search both encodings.
@@ -26,6 +28,52 @@ for apk in sys.argv[2:]:
         if any(pat.search(v) for v in views): print(f"{apk}: {n}"); bad = True
 sys.exit(1 if bad else 0)
 PY
+# gitleaks (default rules, per-line gitleaks:allow honoured) on the working tree, the history (public repo)
+# and every built APK. gitleaks skips binary files, so each APK's dex and native-library strings and its
+# binary manifest (UTF-16 strings) are written out as text and scanned too.
+gl=$(command -v gitleaks || echo /opt/homebrew/bin/gitleaks)
+if [ -x "$gl" ]; then
+  "$gl" dir . --redact --no-banner -l warn || { echo "verify: gitleaks finding in the working tree"; exit 1; }
+  "$gl" git . --redact --no-banner -l warn || { echo "verify: gitleaks finding in the git history"; exit 1; }
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/verify-apk.XXXXXX"); trap 'rm -rf "$tmp"' EXIT
+  for apk in app/build/outputs/apk/*/*.apk link/app/build/outputs/apk/*/*.apk; do
+    [ -f "$apk" ] || continue
+    rm -rf "$tmp/x"; unzip -qo "$apk" -d "$tmp/x"
+    for dex in "$tmp"/x/*.dex; do strings -a -n 8 "$dex" > "$dex.txt"; done
+    for so in "$tmp"/x/lib/*/*.so; do [ -f "$so" ] || continue; strings -a -n 8 "$so" > "$so.txt"; done
+    python3 -c 'import sys; b=open(sys.argv[1],"rb").read(); open(sys.argv[1]+".txt","w").write(b.decode("utf-16-le","ignore"))' "$tmp/x/AndroidManifest.xml"
+    "$gl" dir "$tmp/x" --redact --no-banner -l warn || { echo "verify: gitleaks finding in $apk"; exit 1; }
+  done
+else echo "verify: gitleaks not installed, secret scan skipped"; fi
+# MobSF on the release APK (tools/release.sh builds it). The scan takes minutes, so it reruns only when
+# the APK's sha256 changes; the cached report is checked on every run against tools/qa/mobsf_triage.txt.
+apk=app/build/outputs/apk/release/app-release.apk mob=app/build/mobsf
+docker=$(command -v docker || echo /usr/local/bin/docker)
+if [ ! -f "$apk" ]; then echo "verify: no release APK, MobSF skipped"
+else
+  sha=$(shasum -a 256 "$apk" | cut -d' ' -f1)
+  if [ "$sha" != "$(cat "$mob/sha" 2>/dev/null)" ]; then
+    if [ -x "$docker" ] && "$docker" info >/dev/null 2>&1; then
+      tools/qa/mobsf.sh "$apk" "$mob" || { echo "verify: MobSF scan failed"; exit 1; }
+      echo "$sha" > "$mob/sha"
+    else echo "verify: docker unavailable, MobSF report is stale or missing for $apk"; fi
+  fi
+  if [ "$sha" = "$(cat "$mob/sha" 2>/dev/null)" ]; then
+    python3 - "$mob/report.json" tools/qa/mobsf_triage.txt <<'PY' || { echo "verify: untriaged MobSF high finding"; exit 1; }
+import json, sys
+r = json.load(open(sys.argv[1])); card = r["appsec"]
+ok = {l.split("|")[0].strip() for l in open(sys.argv[2]) if l.strip() and not l.startswith("#")}
+# The scorecard leaves out native-library checks, so those highs are added as "<lib>: <check>".
+native = lambda sev: [f"{b['name']}: {k}" for b in r["binary_analysis"] for k, v in b.items()
+                     if isinstance(v, dict) and v["severity"] == sev]  # fails closed if MobSF changes the shape
+high = [f["title"] for f in card["high"]] + native("high")
+new = [t for t in high if t not in ok]
+for t in new: print("MobSF high, not in triage:", t)
+print(f"verify: MobSF score {card.get('security_score')}, high {len(high)} ({len(high) - len(new)} triaged), warning {len(card['warning']) + len(native('warning'))}")
+sys.exit(1 if new else 0)
+PY
+  fi
+fi
 # The Mini App ships with the car: every snapshot field must be rendered on gh-pages.
 python3 tools/qa/snapshot_keys.py
 echo "verify: ok"
