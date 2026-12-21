@@ -58,6 +58,41 @@ object Logbook {
     /** A harsh brake or acceleration in the current trip (rate-limited by the caller). */
     fun onHarsh(c: Context, brake: Boolean) = bumpTrip(c, if (brake) "hb" else "ha", 1.0)
 
+    /** A Smooth Landing score from the Pixel (stop {score}): the trip report says their average. */
+    fun onLanding(c: Context, score: Int) { bumpTrip(c, "ls", score.toDouble()); bumpTrip(c, "ln", 1.0) }
+
+    /** A pothole hit in the current trip (a bump at a spot not relabelled as a speed bump). */
+    fun onPothole(c: Context) = bumpTrip(c, "ph", 1.0)
+
+    /** Seconds driven while the last weather reading had precipitation. */
+    fun addRain(c: Context, seconds: Float) = bumpTrip(c, "rs", seconds.toDouble())
+
+    /** Pothole Memory hits (RoadMemory.kt), kept in prefs: [{t, la, lo, d, b}]. */
+    fun potholes(c: Context): List<Potholes.Hit> {
+        val a = arr(c, "potholes")
+        return (0 until a.length()).mapNotNull { i -> a.optJSONObject(i)?.let {
+            Potholes.Hit(it.optLong("t"), it.optDouble("la"), it.optDouble("lo"), it.optInt("d"), it.optBoolean("b"))
+        } }
+    }
+
+    fun savePotholes(c: Context, hits: List<Potholes.Hit>) {
+        val a = org.json.JSONArray()
+        for (h in hits) a.put(JSONObject().put("t", h.t).put("la", h.la).put("lo", h.lo).put("d", h.day).put("b", h.bump))
+        p(c).edit().putString("potholes", a.toString()).apply()
+    }
+
+    /** Monsoon Mode flood spots: [[la, lo]]. */
+    fun floods(c: Context): List<Pair<Double, Double>> {
+        val a = arr(c, "floods")
+        return (0 until a.length()).mapNotNull { i -> a.optJSONArray(i)?.let { it.optDouble(0) to it.optDouble(1) } }
+    }
+
+    fun saveFloods(c: Context, spots: List<Pair<Double, Double>>) {
+        val a = org.json.JSONArray()
+        for ((la, lo) in spots) a.put(org.json.JSONArray().put(la).put(lo))
+        p(c).edit().putString("floods", a.toString()).apply()
+    }
+
     /** (top km/h, rounded minutes over the limit) for the current trip, else the last one. */
     fun tripStats(c: Context): Pair<Int, Int>? {
         val t = (p(c).getString("trip", null) ?: p(c).getString("last_trip", null))?.let { JSONObject(it) } ?: return null
@@ -96,6 +131,15 @@ object Logbook {
             "$ha harsh acceleration${if (ha == 1) "" else "s"}"
     }
 
+    /** The 0.9 additions to the report: Smooth Landing average, potholes hit and minutes of rain (hard brakes are in details). */
+    private fun flight(t: JSONObject): String {
+        val n = t.optDouble("ln", 0.0).toInt()
+        val ph = t.optDouble("ph", 0.0).toInt()
+        val rain = (t.optDouble("rs", 0.0) / 60).roundToInt()
+        val landing = if (n > 0) "Smooth Landing ${(t.optDouble("ls", 0.0) / n).roundToInt()} over $n stop${if (n == 1) "" else "s"}" else "no Smooth Landing score"
+        return " $landing, $ph pothole${if (ph == 1) "" else "s"} hit, $rain min of rain."
+    }
+
     /** Ends the current trip. Returns the landing report, or null for no trip or a hop under 200 m. */
     fun endTrip(c: Context): String? {
         val trip = p(c).getString("trip", null)?.let { JSONObject(it) } ?: return null
@@ -109,7 +153,7 @@ object Logbook {
         val cost = costPerKm(c)?.let { " Fuel about Rs ${nf((m / 1000 * it).roundToInt())}." }.orEmpty()
         val route = if (trip.has("la0") && trip.has("la1"))
             "\nFrom ${link(trip.optDouble("la0"), trip.optDouble("lo0"))}\nTo ${link(trip.optDouble("la1"), trip.optDouble("lo1"))}" else ""
-        return "Trip: ${km1(m)} km in ${hm(secs)}, top ${trip.optInt("max")} km/h, ${details(trip, secs)}.$cost$route"
+        return "Trip: ${km1(m)} km in ${hm(secs)}, top ${trip.optInt("max")} km/h, ${details(trip, secs)}.${flight(trip)}$cost$route"
     }
 
     fun lastTripLine(c: Context): String? {

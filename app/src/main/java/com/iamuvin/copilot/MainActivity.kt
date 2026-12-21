@@ -110,6 +110,10 @@ class MainActivity : Activity() {
     // 0.8.0 IAMUVIN Airlines cockpit (docs/design): looked up once, on first use after setContentView.
     private fun <T : View> lazyView(id: Int) = lazy(LazyThreadSafetyMode.NONE) { findViewById<T>(id) }
     private val boarding by lazyView<View>(R.id.boarding)
+    private val crash by lazyView<View>(R.id.crash)
+    private val crashCount by lazyView<TextView>(R.id.crashCount)
+    private val crashText by lazyView<TextView>(R.id.crashText)
+    private val crashCancel by lazyView<TextView>(R.id.crashCancel)
     private val flight by lazyView<View>(R.id.flight)
     private val gaugeBig by lazyView<SpeedGauge>(R.id.gaugeBig)
     private val speedBig by lazyView<TextView>(R.id.speedBig)
@@ -327,6 +331,7 @@ class MainActivity : Activity() {
             if (speaking?.id in setOf(GREET, ASK, FLIGHT)) tts.stop()
         }
         findViewById<View>(R.id.annGo).setOnClickListener { hideAnnounce(); flightTo?.let { navigate(it) } }
+        crashCancel.setOnClickListener { cancelCrash(fromPixel = false) }
         nightBtn.setOnClickListener { nightOverride = true; applyNight() }
         dayBtn.setOnClickListener { nightOverride = false; applyNight() }
         findViewById<View>(R.id.mapOpen).setOnClickListener { lastLoc?.let { openMapsAt(it) } ?: info("Live location", "No position yet.") }
@@ -882,6 +887,8 @@ class MainActivity : Activity() {
         }
         if (mps != null && SystemClock.elapsedRealtime() - carSpeedAt > 2000) { speedSource = when (l.provider) { FUSED -> "fused"; IPHONE -> "iPhone"; PIXEL -> "Pixel"; else -> "GPS" }; onSpeed(v) } // the car's own speed wins while fresh
         watchHazards(l, v)
+        watchPotholes(l, v)
+        watchFloods(l)
         Roads.check(this, l.latitude, l.longitude, kmh >= MOVING_KMH, online) { runOnUiThread { if (!isDestroyed) onRoad() } }
         if (kmh >= MOVING_KMH) Roads.traffic(this, l.latitude, l.longitude, bearing, online) { runOnUiThread { if (!isDestroyed) onRoad() } }
         routeCheck(l)
@@ -1094,6 +1101,7 @@ class MainActivity : Activity() {
         if (speedSource != "fused" && kmh > limit()) Logbook.addOver(this, dt) // any real source, not only 1 Hz GPS
         todayMetres += m
         todaySeconds += 1
+        if (Monsoon.raining(rainRate())) Logbook.addRain(this, dt)
         val pos = lastLoc?.takeIf { satFix(it) && now - fixAt < 10_000 }
         if (clockOk()) Logbook.onMove(this, m, kmh, pos?.latitude, pos?.longitude) // a wall clock before the build: wait for fix or network time
     }
@@ -1159,7 +1167,7 @@ class MainActivity : Activity() {
                 // Rounded to ~100 m: the weather service never sees the exact position.
                 val url = URL(String.format(Locale.US,
                     "https://api.open-meteo.com/v1/forecast?latitude=%.3f&longitude=%.3f" +
-                        "&current=temperature_2m,weather_code,wind_speed_10m,relative_humidity_2m,uv_index,is_day&hourly=precipitation_probability&forecast_hours=4" +
+                        "&current=temperature_2m,weather_code,wind_speed_10m,relative_humidity_2m,uv_index,is_day,precipitation&hourly=precipitation_probability&forecast_hours=4" +
                         "&minutely_15=precipitation&forecast_minutely_15=4&timezone=auto",
                     l.latitude, l.longitude))
                 val c = url.openConnection() as HttpURLConnection
@@ -1173,12 +1181,15 @@ class MainActivity : Activity() {
                 val rain = (0 until probs.length()).maxOfOrNull { probs.optInt(it) } ?: 0
                 val mm = j.optJSONObject("minutely_15")?.optJSONArray("precipitation")
                 val rainHour = mm != null && (0 until mm.length()).any { mm.optDouble(it, 0.0) >= 0.1 }
+                // Monsoon Mode: current precipitation is mm over the last `interval` s (900), so a rate needs the interval.
+                val mmh = Monsoon.mmPerHour(cur.optDouble("precipitation", 0.0), cur.optInt("interval", 900))
                 runOnUiThread {
                     val line = "Outside it's $t degrees and $sky." + if (rain >= 60) " Rain is likely in the next few hours." else ""
                     prefs.edit().putString("wx_text", "$t° · $sky").putString("wx_line", line).putLong("wx_at", System.currentTimeMillis())
                         .putString("wx_sky", sky).putInt("wx_code", cur.optInt("weather_code")).putInt("wx_day", cur.optInt("is_day", 1))
                         .putInt("wx_wind", cur.optDouble("wind_speed_10m", -1.0).roundToInt()).putInt("wx_hum", cur.optInt("relative_humidity_2m", -1))
-                        .putInt("wx_uv", cur.optDouble("uv_index", -1.0).roundToInt()).apply()
+                        .putInt("wx_uv", cur.optDouble("uv_index", -1.0).roundToInt())
+                        .putFloat("wx_mmh", mmh.toFloat()).putLong("wx_mmh_at", System.currentTimeMillis()).apply()
                     restoreWeather()
                     rainCheck(rainHour)
                 }
@@ -1289,6 +1300,7 @@ class MainActivity : Activity() {
             if (notesRead > 0) { Logbook.clearNotes(this, notesRead); notesRead = 0 } // voice notes count as read only now
         }
         if (completed && l.id == ASK && !listening && kmh < MOVING_KMH) listen(destination = true)
+        if (l.id == CRASH && crashLeft > 0) ui.post(crashListenNext) // after the line: Vosk must not hear "cancel" in it
         if (completed && l.id == GREET && askWhenReady && Ears.ready) voiceLoaded()
         // Whatever line ended (a turn or safety line can cut the announcement), the overlay goes once none is left to say.
         if (announce.visibility == View.VISIBLE && lines.none { it.id == GREET || it.id == ASK || it.id == FLIGHT })
@@ -1366,6 +1378,7 @@ class MainActivity : Activity() {
 
     private fun stopListening() {
         listening = false
+        if (crashLeft > 0) { ui.removeCallbacks(crashListenNext); ui.postDelayed(crashListenNext, 300) } // the mic back to "cancel"
         if (awaitingDest) ui.postDelayed({ awaitingDest = false }, 500) // let the result read it first
         setDot(Dot.IDLE)
         refreshIdentity()
@@ -1388,6 +1401,7 @@ class MainActivity : Activity() {
     private fun handle(said: String) {
         val t = said.lowercase(Locale.UK).trim().trimEnd('.', '?', '!')
         if (BuildConfig.DEBUG) Log.d(TAG, "heard: $t")
+        if (t == "cancel" && crashLeft > 0) { cancelCrash(fromPixel = false); return } // Crash Call, from any listen
         if (awaitingDest) { // answer to "Where to?"
             awaitingDest = false
             if (t in NOT_NOW) { speak("Okay. I'm here when you need me."); return }
@@ -1416,6 +1430,8 @@ class MainActivity : Activity() {
             "open settings" -> openSystem()
             "show me the car" -> stage.spin()
             "mark hazard" -> markHazard()
+            "that's a bump", "that is a bump" -> relabelBump()
+            "flood here" -> markFlood()
             "what road is this", "which road" -> whatRoad()
             "__osm_road" -> speak(Roads.road?.let { r ->
                 listOfNotNull(r.name?.let { "This is $it" } ?: r.ref?.let { "This is the $it" } ?: "This road has no name on the map",
@@ -1957,7 +1973,7 @@ class MainActivity : Activity() {
 
     // ---- Aqua One Link: the Pixel 8a (docs/LINK.md) ----------------------------------------------
 
-    private val link by lazy(LazyThreadSafetyMode.NONE) { PixelLink(this, ::onPixel) { up -> Log.i(TAG, "link ${if (up) "up" else "down"}"); if (up) { syncKey = null; syncPlaces = null; startMark("link") } else pixelDown(); cockpit() } }
+    private val link by lazy(LazyThreadSafetyMode.NONE) { PixelLink(this, ::onPixel) { up -> Log.i(TAG, "link ${if (up) "up" else "down"}"); if (up) { syncKey = null; syncPlaces = null; startMark("link"); chatSent = null; if (crashCancelOwed) cancelCrash(fromPixel = false) } else pixelDown(); cockpit() } }
     @Volatile private var pixelAt = 0L
     private var pixelBat: Int? = null
     private var pixelChg = false
@@ -1985,6 +2001,7 @@ class MainActivity : Activity() {
      */
     private fun pixelSync(el: Long) {
         if (!link.connected || !clockOk()) return
+        syncChat()
         val home = prefs.getString("home", null)
         val pk = home + "|" + prefs.getString("places", null)
         if (pk != syncPlaces) {
@@ -2028,6 +2045,7 @@ class MainActivity : Activity() {
                 "brake" -> if (kmh >= MOVING_KMH) { harshAt = now; Logbook.onHarsh(this, brake = true) }
                 "bump" -> if (kmh >= MOVING_KMH) {
                     harshAt = now // the cabin reads Turbulence for a minute
+                    potholeHit()
                     if (!turbulenceSaid && prefs.getBoolean("turbulence", true) && announceOn()) {
                         turbulenceSaid = true
                         speak("We're passing through some turbulence. Please keep your seat belt fastened.", id = CABIN)
@@ -2052,6 +2070,9 @@ class MainActivity : Activity() {
                 }
             }
             "heard" -> onPixelHeard(if (j.isNull("text")) null else j.optString("text").take(200))
+            "stop" -> j.optInt("score", -1).takeIf { it in 0..100 }?.let { Logbook.onLanding(this, it) } // Smooth Landing
+            "crash" -> showCrash(j.optLong("ms", 60_000L))
+            "crash_cancel" -> cancelCrash(fromPixel = true)
             // A control on the Pixel: the Mini App's handler, confirmed (the session is mutually authenticated), refused
             // outright while moving by the car's own speed. Exactly one acted per act; q is never logged.
             "act" -> {
@@ -2579,6 +2600,7 @@ class MainActivity : Activity() {
         Logbook.takeGpx()?.let { Telegram.sendFile(this, it, "Route of this trip (GPX)", "Trips") } // after the report, never before
         speedAlerted = false
         warnedHazards.clear()
+        warnedPotholes.clear(); warnedFloods.clear() // each pothole and flood spot once a trip
         Hq.driving = false
     }
 
@@ -2605,6 +2627,161 @@ class MainActivity : Activity() {
             speak("Hazard ahead.", safety = true)
             Telegram.send(this, "Hazard warning: a marked hazard is within 300 m. ${mapLink(l)}", "Alerts")
         }
+    }
+
+    // ---- Pothole Memory and Monsoon Mode (RoadMemory.kt) ----
+
+    private var potholeCache: List<Potholes.Hit>? = null
+    private fun potholes() = potholeCache ?: Logbook.potholes(this).also { potholeCache = it }
+    private fun savePotholes(h: List<Potholes.Hit>) { potholeCache = h; Logbook.savePotholes(this, h) }
+    private val warnedPotholes = mutableSetOf<Long>()
+    private val warnedFloods = mutableSetOf<String>()
+    private var floodCache: List<Pair<Double, Double>>? = null
+    private fun floods() = floodCache ?: Logbook.floods(this).also { floodCache = it }
+
+    /** A satellite fix under 3 s old: a bump or a voice mark lands where the car is, not where it was. */
+    private fun freshPos() = lastLoc?.takeIf { satFix(it) && SystemClock.elapsedRealtime() - fixAt < 3000 }
+
+    /** A Pixel bump while moving: stored with the place and the day (2 on different days confirm a pothole). */
+    private fun potholeHit() {
+        val l = freshPos() ?: return
+        if (!clockOk()) return // the day decides confirmation: not before the clock is right
+        val hits = potholes()
+        if (!Potholes.bumpNear(hits, l.latitude, l.longitude)) Logbook.onPothole(this) // a relabelled speed bump isn't a pothole hit
+        savePotholes(Potholes.add(hits, Potholes.Hit(wallNow(), l.latitude, l.longitude, java.time.Instant.ofEpochMilli(wallNow()).atZone(java.time.ZoneId.systemDefault()).toLocalDate().toEpochDay().toInt())))
+    }
+
+    /** "Pothole ahead." once per pothole a trip, 150–250 m ahead within 30°, at 25 km/h or more. */
+    private fun watchPotholes(l: Location, v: Float) {
+        val i = Potholes.ahead(potholes(), l.latitude, l.longitude, bearing.toDouble(), v, warnedPotholes) ?: return
+        warnedPotholes += Potholes.cluster(potholes(), i, 2 * Potholes.SAME_M) // GPS scatter can spread one pothole past 15 m
+        speak("Pothole ahead.", safety = true)
+    }
+
+    /** "That's a bump": the nearest point within 50 m behind is a speed bump and never warns again. */
+    private fun relabelBump() {
+        val l = freshPos() ?: run { speak("I don't have a GPS fix yet."); return }
+        val h = Potholes.relabel(potholes(), l.latitude, l.longitude, bearing.toDouble())
+        if (h == null) { speak("I don't have a bump near here."); return }
+        savePotholes(h)
+        speak("Got it, a speed bump. I won't warn you there.")
+    }
+
+    /** "Flood here": a spot warned about in heavy rain. */
+    private fun markFlood() {
+        val l = freshPos() ?: run { speak("I don't have a GPS fix yet."); return }
+        val before = floods()
+        val after = Monsoon.addSpot(before, l.latitude, l.longitude)
+        if (after !== before) { floodCache = after; Logbook.saveFloods(this, after) }
+        // Not warned about the spot just marked, or the saved one within 30 m it matched.
+        val on = Monsoon.ahead(after, l.latitude, l.longitude, -1.0, emptySet())
+        warnedFloods += if (on != null) Monsoon.key(after[on].first, after[on].second) else Monsoon.key(l.latitude, l.longitude)
+        speak("Flood spot saved. I'll warn you here in heavy rain.")
+    }
+
+    /** The last precipitation rate in mm/h, or 0 when the reading is over 20 min old (offline). */
+    private fun rainRate(): Double {
+        // Wall time, as wx_at: elapsedRealtime restarts at a reboot and would make an old reading look fresh.
+        val age = System.currentTimeMillis() - prefs.getLong("wx_mmh_at", 0L)
+        if (age !in 0..20 * 60_000L) return 0.0
+        return prefs.getFloat("wx_mmh", 0f).toDouble()
+    }
+
+    /** In heavy rain (7.6 mm/h or more): a saved flood spot within 500 m ahead, once a spot a trip. */
+    private fun watchFloods(l: Location) {
+        if (kmh < MOVING_KMH || !Monsoon.heavy(rainRate())) return
+        val spots = floods()
+        val i = Monsoon.ahead(spots, l.latitude, l.longitude, bearing.toDouble(), warnedFloods) ?: return
+        warnedFloods += Monsoon.key(spots[i].first, spots[i].second)
+        speak("Flooding reported ahead.", safety = true)
+    }
+
+    /** The owner's Telegram chat (0 once unlinked) to the Pixel at each link up and on any change (LINK.md › tg). */
+    private var chatSent: Long? = null
+    private fun syncChat() {
+        val chat = Telegram.chat(this)
+        if (chat != chatSent && link.send(JSONObject().put("t", "tg").put("chat", chat))) chatSent = chat
+    }
+
+    // ---- Crash Call: the cockpit countdown (LINK.md › 0.9). The Pixel runs the real one and sends the message. ----
+
+    private var crashEnd = 0L // elapsedRealtime the Pixel's countdown ends; 0 = none
+    private var crashLeft = -1 // seconds left on screen; 0 = the Pixel is sending (Close only); -1 = none
+    private var crashCancelOwed = false // tapped or said while the link was down: sent at the next link up
+    private val crashListenNext = Runnable { crashListen() }
+
+    /** Once a second while a countdown or its Close screen is up: the number from the Pixel's end time, never a drifting count. */
+    private val crashTick = object : Runnable {
+        override fun run() {
+            if (crashLeft < 0) return
+            val moving = kmh >= MOVING_KMH
+            // Driver first (CLAUDE.md 5): never full screen while moving. The spoken line already said what to do.
+            crash.visibility = if (moving) View.GONE else View.VISIBLE
+            if (crashLeft == 0) { if (moving) cancelCrash(fromPixel = false) else ui.postDelayed(this, 1000); return } // Close: gone once moving
+            crashLeft = ((crashEnd - SystemClock.elapsedRealtime() + 999) / 1000).toInt().coerceAtLeast(0)
+            crashCount.text = crashLeft.toString()
+            if (crashLeft == 0) {
+                if (listening) { Ears.stop(); stopListening() }
+                crashText.text = "The Pixel is sending the message to your Telegram. Call 1990 if you need help."
+                crashCancel.text = "Close"
+            }
+            ui.postDelayed(this, 1000)
+        }
+    }
+
+    private fun showCrash(ms: Long) {
+        if (crashLeft > 0) return
+        crashEnd = SystemClock.elapsedRealtime() + ms.coerceIn(1_000L, 60_000L)
+        crashLeft = 60
+        crashCancelOwed = false
+        crashText.text = "Your Telegram gets a message from the Pixel at 0."
+        crashCancel.text = "Cancel"
+        hideAnnounce()
+        // Over everything: Google Maps or phone link is usually in front while driving.
+        startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+        ui.removeCallbacks(crashTick)
+        crashTick.run()
+        speak("Possible crash. If you're all right, say cancel or tap Cancel. If not, the Pixel messages your Telegram in 60 seconds.", id = CRASH, safety = true)
+        ui.removeCallbacks(crashListenNext)
+        ui.postDelayed(crashListenNext, 15_000) // the line never got said (no voice yet): listen anyway
+        Log.i(TAG, "crash: countdown from the Pixel")
+    }
+
+    /**
+     * Offline "cancel" until the countdown ends; stopListening re-arms it, so any other listen hands the mic back.
+     * Never while the crash line is queued or playing (Vosk would hear its "cancel"), and not while moving.
+     */
+    private fun crashListen() {
+        if (crashLeft <= 0 || listening || !Ears.ready || kmh >= MOVING_KMH ||
+            speaking?.id == CRASH || lines.any { it.id == CRASH } ||
+            checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return
+        val ok = Ears.listen(listOf("cancel"), 7000) { text ->
+            stopListening()
+            if (text == "cancel") cancelCrash(fromPixel = false)
+        }
+        if (ok) { listening = true; setDot(Dot.LISTENING) }
+    }
+
+    /** Tap, voice or the Pixel. While counting, the Pixel must hear of it; after 0, Close only hides the screen. */
+    private fun cancelCrash(fromPixel: Boolean) {
+        if (crashLeft < 0) return
+        val counting = crashLeft > 0
+        if (counting && !fromPixel && !link.send(JSONObject().put("t", "crash_cancel"))) {
+            crashCancelOwed = true // still counting on the Pixel: say so, keep the screen, send at the next link up
+            speak("I can't reach the Pixel. Cancel it on the Pixel's screen.", safety = true)
+            return
+        }
+        crashLeft = -1
+        crashEnd = 0L
+        crashCancelOwed = false
+        ui.removeCallbacks(crashTick); ui.removeCallbacks(crashListenNext)
+        crash.visibility = View.GONE
+        lines.removeAll { it.id == CRASH }
+        if (speaking?.id == CRASH) tts.stop()
+        if (listening) { Ears.stop(); stopListening() }
+        if (!counting) return
+        speak(if (fromPixel) "Crash call cancelled on the Pixel." else "Cancelled. Glad you're all right.")
+        Log.i(TAG, "crash: cancelled ${if (fromPixel) "on the Pixel" else "in the car"}")
     }
 
     private fun markHazard() {
@@ -3037,6 +3214,7 @@ class MainActivity : Activity() {
         private const val ASK = "ask"
         private const val FLIGHT = "flight" // the captain's flight announcement (boarding pass)
         private const val CABIN = "cabin" // turbulence, cruising altitude, arrival
+        private const val CRASH = "crash" // the Crash Call countdown line: listening for "cancel" starts after it
         private val DIGITS = listOf("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine")
 
         /** An airport-style code from a place name: first letter, then the next two consonants (Dehiwala → DHW). */
@@ -3059,11 +3237,11 @@ class MainActivity : Activity() {
         /** Fixed phrases the offline voice listens for (saved places are added per listen). */
         private val COMMANDS = listOf("take me home", "go home", "save this as home", "open car play", "phone link", "play", "pause",
             "next", "previous", "what time is it", "how fast", "weather", "status", "good morning", "who are you", "open settings",
-            "show me the car", "mark hazard", "what road is this", "which road", "limit fifty", "limit seventy", "limit one twenty", "limit one hundred twenty", "limit hundred twenty",
+            "show me the car", "mark hazard", "that's a bump", "that is a bump", "flood here", "what road is this", "which road", "limit fifty", "limit seventy", "limit one twenty", "limit one hundred twenty", "limit hundred twenty",
             "limit one fifty", "limit one hundred fifty", "limit hundred fifty", "say hello",
             "not now", "no", "cancel", "no thanks", "nothing", "not yet")
         private const val WEATHER_EVERY = 30 * 60_000L
-        private const val WEATHER_DRIVING = 15 * 60_000L
+        private const val WEATHER_DRIVING = 10 * 60_000L // Monsoon Mode reads the rain every 10 min while driving
         private const val FASTER = "faster route"
         /** Uvin's limit chips (car, voice and Mini App). */
         val LIMITS = listOf(50, 70, 120, 150)

@@ -148,6 +148,11 @@ class SystemActivity : Activity() {
             textSize = 13f
             setPadding(0, dp(28), 0, 0)
         })
+        left.addView(TextView(this).apply { // Open-Meteo's non-commercial terms ask for this credit (SPEC.md › 0.9)
+            text = "Weather data by Open-Meteo.com"
+            setTextColor(getColor(R.color.text3))
+            textSize = 13f
+        })
 
         val right = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         right.addView(label("Diagnostics"))

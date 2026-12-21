@@ -1120,4 +1120,62 @@
             android:layout_marginTop="18dp"
             android:background="@color/signal" />
     </LinearLayout>
+
+    <!-- Crash Call countdown (docs/LINK.md › 0.9): on top of everything; no animation, only the number changes -->
+    <LinearLayout
+        android:id="@+id/crash"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#F00B1530"
+        android:clickable="true"
+        android:gravity="center"
+        android:orientation="vertical"
+        android:visibility="gone">
+        <TextView
+            android:id="@+id/crashHead"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:fontFamily="@font/exo2_700"
+            android:text="Possible crash"
+            android:textColor="@color/alert"
+            android:textSize="40sp" />
+        <TextView
+            android:id="@+id/crashCount"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:fontFamily="@font/exo2_700"
+            android:fontFeatureSettings="tnum"
+            android:includeFontPadding="false"
+            android:text="60"
+            android:textColor="@color/text"
+            android:textSize="180sp" />
+        <TextView
+            android:id="@+id/crashText"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:fontFamily="@font/exo2_500"
+            android:gravity="center"
+            android:text="Your Telegram gets a message from the Pixel at 0."
+            android:textColor="@color/text2"
+            android:textSize="24sp" />
+        <TextView
+            android:id="@+id/crashCancel"
+            android:layout_width="360dp"
+            android:layout_height="96dp"
+            android:layout_marginTop="28dp"
+            android:background="@drawable/bg_btn_go"
+            android:fontFamily="@font/exo2_700"
+            android:gravity="center"
+            android:text="Cancel"
+            android:textColor="@color/text"
+            android:textSize="32sp" />
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:fontFamily="@font/exo2_600"
+            android:text="Call 1990 from the Pixel"
+            android:textColor="@color/amber"
+            android:textSize="28sp" />
+    </LinearLayout>
 </FrameLayout>
