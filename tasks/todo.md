@@ -45,7 +45,7 @@ Needs Uvin (raised 2026-12-21):
 - [x] Player on 0.9.2 (31) over adb (release APK, sha checked, 11:57): link up 1.8 s after start, greeting played, mock location allowed
 - [x] Released v0.9.3 (car 32, sha256 20e111ce…; Link 7, sha256 dd116c91…): "Please fasten your seat belt." in every start-up briefing. Player and Pixel on 0.9.3 over adb (12:07); greeting 287 chars heard with sound on, link up 1.8 s after start
 - [x] Player Wi-Fi: Galaxy S22+, SLT FIBER and both iPhone hotspots forgotten (Uvin's go-ahead, 12:06); "Uvin's Pixel 8a" is the only saved network
-- [ ] Uvin: turn off Auto-connect for every saved network except the Pixel hotspot; restore the Supabase project
+- [ ] Uvin: restore the Supabase project (Mini App live view)
 - In-car session: the car in READY (not ACC), CarPlay off; Pixel on USB to the Mac, player over adb Wi-Fi on the Pixel hotspot
 
 0.9 in-car checks (Uvin, with the Mac):
