@@ -155,11 +155,18 @@ Then it listens: a place navigates there, "home" goes home, "not now" ends it. I
 | Priority | Lines |
 |---|---|
 | 4 Turn | Google Maps turn instructions, "You've arrived" |
-| 3 Safety | "Speed." with the chime (limit+10, once a minute), "Hazard ahead." |
+| 3 Safety | "Speed." with the chime (limit+10, once a minute), "Hazard ahead.", "Pothole ahead.", "Flooding reported ahead.", the Crash Call countdown line |
 | 2 Greeting | The start-up briefing and "Where to?" (an interrupted briefing is said again in full) |
 | 1 Updates | Heavy traffic on the route (Google, 10+ min: delay, arrival time, faster-route card), traffic cleared, incidents ahead (TomTom), rain within the hour, the 2-hour break reminder, GPS warning, Telegram messages and destinations, replies to voice commands |
 
 **Driving (0.7.0).** Speed colours against the limit (the road's mapped limit when known, else the chip) with a soft chime and "Speed." at limit+10, once a minute. Break reminder after 2 h without a 10-minute stop (spoken, Alerts). Rain warning when online and driving (Open-Meteo minutely_15, once an hour). Slow-traffic and closure callouts when a TomTom key is provisioned. Trip report: distance, time, top, average, minutes over the limit, harsh brakes and accelerations, and the GPX route in Trips.
+
+**Road memory and Crash Call (0.9).** The Pixel side is in `docs/LINK.md` › 0.9 features; the car side:
+- **Pothole Memory.** Every Pixel `imu bump` while moving is stored with a fresh satellite position (under 3 s) and the local day (prefs `potholes`, at most 400; the oldest unconfirmed go first). A pothole is confirmed by 2 hits within 15 m on different days. "Pothole ahead." once per pothole a trip, when it is 150–250 m ahead, within 30° of the heading, at 25 km/h or more. "That's a bump" relabels the nearest hit within 50 m behind as a speed bump: no hit within 15 m of it ever warns again. Pure rules: `RoadMemory.kt` › `Potholes`.
+- **Monsoon Mode.** The weather call adds Open-Meteo `current.precipitation` (mm over the last `interval` s, 900, so mm/h = mm × 3600 / interval), every 10 min while driving. Heavy rain = 7.6 mm/h or more. "Flood here" saves a spot (prefs `floods`, the newest 50, one per 30 m). In heavy rain, "Flooding reported ahead." once per spot a trip when it is within 500 m ahead (within 30° of the heading, or under 30 m away). Weather data by Open-Meteo.com, non-commercial terms: selling Aqua One needs Open-Meteo's paid plan.
+- **Crash Call.** On the Pixel's `crash` the cockpit shows a 60 s countdown over everything (the number, a 96 dp Cancel, "Call 1990 from the Pixel"), says one line, then listens offline for "cancel" until 0. Tap or voice sends `crash_cancel`; the Pixel's `crash_cancel` closes it. At 0 the screen says the Pixel is sending and Cancel becomes Close (it no longer cancels anything).
+- **Trip report.** Adds "Smooth Landing N over S stops" (the average of the Pixel's `stop` scores), potholes hit (bumps not at a relabelled speed bump) and minutes driven with any precipitation. Harsh brakes were already in it.
+- **Voice phrases** (offline grammar): "that's a bump", "that is a bump", "flood here", and "cancel" during a countdown.
 
 **Engines.**
 - **Text to speech:** Speech Services by Google, with an offline en-GB voice. It also has a Sinhala voice.

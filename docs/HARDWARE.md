@@ -16,6 +16,20 @@
 | Apps seen | Google Maps, Play Store (so Google Play services), YouTube, Themes, USBTvOut |
 | CarPlay app | [UNVERIFIED] Check every app page for ZLINK, CarbitLink, Phone Link, TLink, AutoKit or CarPlay |
 
+## Pixel 8a (the Link app's phone, read over adb -d, 21 Dec 2026)
+
+Android 17 (SDK 37). Sensors from `dumpsys sensorservice`:
+
+| Sensor | Part | Rate | Used for |
+|---|---|---|---|
+| Accelerometer | STMicro LSM6DSV | 1.87–479.85 Hz | not read directly |
+| Linear acceleration | Google (fused) | 5–50 Hz | `imu` events, Smooth Landing (forward jerk), the black box and the crash rule (0.9) |
+| Gravity | Google (fused) | | the "up" reference for `Imu` |
+| Pressure | InvenSense ICP20100 | 1 Hz requested | `baro` |
+
+- **Crash rule input [UNVERIFIED].** Linear acceleration is a fused sensor capped at 50 Hz. A crash pulse lasts tens of milliseconds, so the 50 Hz stream may read below the true peak, and the 4 g threshold may need the raw accelerometer (480 Hz, minus gravity) instead. The range of either sensor isn't in `dumpsys`; check `Sensor.getMaximumRange()` before tuning. Tune only from a real hard stop on the black box file, never from a guess.
+- **Black box:** `filesDir/blackbox/<ts>.csv` on the Pixel (`run-as` only on a debug build; the release build keeps it private), the newest 10.
+
 ## Car
 
 - **Model:** Toyota Aqua NHP10, 1NZ-FXE hybrid, 2014–2017.

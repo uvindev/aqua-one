@@ -2,6 +2,58 @@
 
 Work top to bottom. Each milestone ends with its Verify box.
 
+## Now: 0.9 → 0.11, eight new features (brief 2026-12-21)
+
+Rules: no hardware, no OBD, free services only (Gemini free tier, Routes and Maps Static in the free calls, Open-Meteo non-commercial, Telegram, on-device ML). New libraries only in the Link app (CameraX 1.7.0, ML Kit face 16.1.7, object 17.0.2, text 16.0.1, MediaPipe tasks-audio 1.5.0 + bundled yamnet.tflite); the car app stays platform-only. LINK.md first, then pure rule objects with JVM tests, then wiring. One release per version through tools/release.sh after verify.sh and MobSF. APK sizes before: Link 261,635 B, car 51,142,033 B.
+
+Design decisions (from the code map, 2026-12-21):
+- Pure rule objects take primitives only (org.json is a stub in JVM tests): car `Hazards.kt`-style objects next to Logbook, Pixel objects next to Imu/Rules.
+- Storage stays prefs JSON (there is no SQLite): pothole hits capped (oldest unconfirmed dropped first), confirmed potholes and flood spots kept.
+- New voice phrases go into `COMMANDS` (Vosk grammar, else they reach Gemini): "that's a bump", "flood here", "cancel", "what does that sign say". Check each with `Ears.unknownWords`.
+- Crash: the countdown and the Telegram send run on the Pixel with their own wake lock and never depend on the link (the player may die in the crash). `crash_cancel` goes both ways. The cockpit countdown opens a Vosk "cancel" listener by itself.
+- Leave-by runs while the car is off: its own alarm schedule and a one-shot location, not `calendarTick`.
+- Full Power calls startForeground again from the visible app with camera|microphone added; manifest gets CAMERA + FOREGROUND_SERVICE_CAMERA. CameraX binds to a LifecycleRegistry owner in the service.
+- The siren classifier and the Pixel SpeechRecognizer never share the mic: the classifier pauses for `listen`.
+- Rain: `fetchWeather` adds `precipitation` to `current`; Open-Meteo's value is mm over `interval` s (900), so mm/h = mm × 3600 / interval; heavy = 7.6 mm/h. Driving cadence 10 min.
+- Sign limit "until the road changes": `Roads.osm` keeps the way id, and the sign limit clears when the id changes.
+- Guardian Eye test build: debug Link app with applicationIdSuffix ".debug" installs beside the release (no uninstall, no lost keys); the speed override exists in the debug source set only.
+- Privacy in LINK.md: leave-by puts the event title in Telegram and a notification; "ask the road" sends one rear-camera frame to the Gemini free tier; `ask` gets `lang`.
+
+Needs Uvin (raised 2026-12-21):
+- [ ] Cloud Console: the Maps key's Android restriction += com.iamuvin.copilot.link + SHA-1 (already on the hands list), and enable the Routes API for it; until then Leave-by's Routes call gets 403
+- [ ] One Pixel session per release, phone unlocked: face in front of the front camera (Guardian Eye), a siren sound, the Camera check "Road visible" tick, 20-min thermal run on the charger
+- [ ] Player over adb Wi-Fi once before 0.11: `tts.isLanguageAvailable(si-LK)` result
+
+0.9 data we already have:
+- [x] LINK.md: alert, stop, crash (Pixel → car); look, crash_cancel, tg (car → Pixel); crash_cancel also Pixel → car; alert rate rule
+- [x] Pothole Memory (car): hits, 2 hits within 15 m on different days, "Pothole ahead" 150–250 m, ±30°, ≥ 25 km/h, once per pothole per trip; "that's a bump" relabels the nearest point within 50 m behind
+- [x] Smooth Landing (Pixel): stop = 15+ km/h down to < 2; peak forward jerk over the last 3 s; score = 100 − 8 × jerk, clamped; send stop {score}; trip score = average
+- [x] Black Box + Crash Call (Pixel + cockpit): 60 s ring at 10 Hz; crash = ≥ 4 g at ≥ 15 km/h, then ≤ 3 km/h within 5 s, then still 10 s; 60 s countdown both sides; cancel by tap or "cancel"; no cancel → Pixel Telegram to the owner chat + buffer file; never calls
+- [x] Monsoon Mode (car): precipitation every 10 min driving; "flood here" saves a spot; heavy rain → warn once per spot within 500 m ahead
+- [x] Flight report: landing score, potholes hit, hard brakes, minutes of rain
+- [x] Unit tests: pothole confirm/ahead/relabel, landing score, crash machine, rain threshold, alert rate limit
+- [x] Emulator: link 41/41 (12 new: tg, pothole ahead once and not at a speed bump, bump stored + counted, "that's a bump", "flood here", stop scores, crash countdown shows, Cancel tells the Pixel, Pixel cancel, report), live 10/10, wake 15/15, hq 44/45 → rerun after the version bump (the suite reads 0.9.0 from gradle, the APK under test was 0.8.3)
+- Unit: car 28 (RoadMemoryTest 12), Link 50 (LandingTest 10, CrashTest 13). Two review rounds (spec, 3 lenses) fixed: Pixel heard the car's "cancel" line and cancelled itself; black box copied at the rule, not after the countdown; car cancel with no link now kept and resent; countdown synced by `ms`; cockpit brought to the front; never full screen while moving; Pixel forgets a dropped chat; day from the corrected clock; bump labels survive the cap; NaN guards
+- Open for Uvin: a countdown that starts while the car is moving (a false positive) only hides on the car; should moving off cancel it on both sides? The crash rule reads the fused 50 Hz linear acceleration [UNVERIFIED for short impacts, HARDWARE.md]
+- [ ] Release 0.9 (car vc 29, Link vc 4); the new icon ships here; Pixel install -r; in-car checks list
+
+0.10 Pixel full power:
+- [ ] Full Power (charging, thermal < SEVERE, from the foreground); step down at MODERATE (Vision off) and SEVERE (camera and sound AI off); crash never steps down
+- [ ] Guardian Eye: front camera 640×480 ~5 fps, ML Kit face FAST + classification; yaw baseline = median of the first 30 s; fatigue 2 / fatigue 1 / distract at ≥ 20 km/h; no face 30 s = silent; no frame stored or sent
+- [ ] Siren Alert: YAMNet AUDIO_STREAM, siren classes, ≥ 0.5 in 2 windows in a row at ≥ 10 km/h, 60 s cooldown; car ducks the music; paused while Captain listens
+- [ ] Pixel Vision: parked Camera check, "Road visible"; FCW by box-height time to contact; speed signs twice in 3 s; "what does that sign say" → look → Gemini → spoken; camera time-sharing when no concurrent pair
+- [ ] AI switches in Link Settings (all on, Vision off until the camera check)
+- [ ] Unit tests: fatigue counters, siren gate, time to contact, sign accept, thermal step-down
+- [ ] Real Pixel: install, Full Power start, camera check preview, siren test, Guardian Eye with the debug speed override, thermal log 20 min
+- [ ] Release 0.10; in-car checks list
+
+0.11 Captain, proactive:
+- [ ] Leave-by: calendar events in 3 h with a location; Routes at 60 and 20 min before; leave-by = start − drive − 5 min; Telegram from the Pixel + notification
+- [ ] Sinhala voice: Settings › Captain language; fall back with "Sinhala voice not installed on the player"; Sinhala fixed lines listed in docs for Uvin; Gemini answers in the chosen language
+- [ ] Offline answers: Gemini > 3 s → speed, time to destination, where parked, today's cost from local data; else "No signal, ask again later."
+- [ ] Unit tests: leave-by time
+- [ ] Release 0.11; in-car checks list
+
 ## Progress (2026-12-01)
 
 Code for M0 + M1 and the 8-angle car stage is written, builds clean (`assembleDebug`, no Kotlin warnings, lint 0 errors), and runs on an Android 11 emulator at 1280×720 (160 and 240 dpi): cold start 648 ms, 64 MB PSS with 12 frames, no crashes. Nothing below is ticked until it passes on the real player, per CLAUDE.md › done.

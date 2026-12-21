@@ -73,6 +73,10 @@ X→P {"t":"ok","v":3,"device":"Pixel 8a"}                        or {"t":"bad"}
 | `token` | `bot` | once after the first `ok`, if Uvin entered a bot token on the Pixel and it hasn't been sent yet |
 | `act` | `a`, `q` (string, may be empty) | a control on the Pixel: `a` is one of the Mini App actions `go`, `home`, `say`, `spin`, `status`, `brief`, `fuel`, `done`, `lim`, `sp` (below) |
 | `pong` | | the reply to `ping` |
+| `alert` | `k`: `fatigue` \| `distract` \| `siren` \| `fcw` \| `sign`; `v` (int, optional): the fatigue level (1 or 2) for `fatigue`, the limit in km/h for `sign` | a Pixel AI warning (0.10). The car only speaks, sounds or colours a tile; it never acts on one. The same `k` at least 10 s apart: the Pixel doesn't send it sooner, and the car drops a repeat inside 10 s |
+| `stop` | `score` (0–100) | Smooth Landing (0.9): one per stop, after the Pixel's speed falls from 15 km/h or more to under 2 |
+| `crash` | `g` (peak, in g), `kmh` (speed before the impact), `ms` (time left, 60000) | Crash Call (0.9): the Pixel's crash rule fired and its 60 s countdown started; the car counts to the same end (`ms` after it arrived), not a count of its own that drifts |
+| `crash_cancel` | | the countdown was cancelled on the Pixel |
 
 **Player → Pixel**
 
@@ -85,6 +89,9 @@ X→P {"t":"ok","v":3,"device":"Pixel 8a"}                        or {"t":"bad"}
 | `places` | `p`: `[{"n","la","lo"}]`, Home first as `"home"`, then the saved places by name, at most 18; in `n`, `[` `{` become `(` and `]` `}` become `)`, then the name is cut to 40 characters (code points) | on connect and when a place or Home changes |
 | `acted` | `a`, `ok` (bool), `why` (string or null) | the answer to every `act`: `why` is `"moving"` when refused for movement, else the car's reply line (at most 200 characters) |
 | `bye` | | the screen goes off (ACC off): the player pauses its link until the screen comes back |
+| `tg` | `chat` (int) | the owner's Telegram chat id, at every link up and whenever it changes; `0` when the car has no Telegram link (unlinked, wiped), and the Pixel then forgets it. The Pixel keeps it for Crash Call and Leave-by, and forgets it when it is paired to another car |
+| `crash_cancel` | | the countdown was cancelled on the car (tap or "cancel") |
+| `look` | `id` | "What does that sign say" (0.10): the Pixel sends its latest rear-camera frame to Gemini once and replies `answer` with the same `id` |
 
 **Car sync (0.8.3).**
 - **Allowlist:** the car accepts only `go`, `home`, `say`, `spin`, `status`, `brief`, `fuel`, `done`, `lim` and `sp` from the Pixel. Any other `a`, or none, gets `ok: false` and changes nothing (`MainActivity.fromApp`, its `else`).
@@ -101,6 +108,24 @@ X→P {"t":"ok","v":3,"device":"Pixel 8a"}                        or {"t":"bad"}
 - **The player** sends `bye` when its screen goes off, then pauses its link. At screen-on it drops the old socket at once (dead after the sleep) and reconnects with a 0.5, 1, 2, 4 s backoff, capped at 4 s while the screen is on.
 - **The Pixel** counts the car as off only when the socket has been gone for 60 s, not on one blip. A reconnect within 10 min continues the same flight. It starts GNSS on the player's `hello`, before the handshake finishes, so the first `fix` is ready sooner. At car off, location, GNSS, sensors and its wake lock stop. Sensor rates while linked: linear acceleration 50 Hz, gravity about 15 Hz, pressure 1 Hz (`baro` still every 5 s).
 - **Live Update (Pixel only):** in flight (linked or inside the 60 s, and `s` is `driving` or there's no `pt`), the Link notification is promoted to a Live Update: a plane-icon chip in the status bar, titled "Flight to `d`" or "In flight", with the traffic words from `tf`. Parked, it's a plain notification. It posts only when what it shows changes, never shows `n` or `p`, and isn't promoted again in a flight the user swiped it away. The ETA countdown waits for the car to send one.
+
+## 0.9 features
+
+**Smooth Landing (Pixel).** Forward acceleration (`Imu` forward axis) is averaged into 100 ms steps; jerk is the change between steps ÷ 0.1 s. A stop is the Pixel's fix speed falling from 15 km/h or more to under 2. Score = 100 − 8 × the peak |jerk| (m/s³) in the 3 s before the stop, clamped to 0–100, rounded. `Landing.JERK_K = 8` is the knob to tune on a smooth road. The car averages a trip's scores into the trip report.
+
+**Black Box and Crash Call (Pixel).**
+- A 60 s ring at 10 Hz of `ts`, speed (km/h), `lat`, `lon` and |linear acceleration| (g). It runs while sensors run (car on).
+- Crash = a peak |linear acceleration| of 4 g or more while the speed before it was 15 km/h or more, then 3 km/h or less within 5 s, then still (3 km/h or less) for 10 s. The speed before is the highest fix speed in the 3 s up to the impact; the peak is the highest |a| in the 1 s from it. A pothole slam that doesn't end in a stop within 5 s resets it, and so does moving off before the 10 s are up. Speed alone decides "still": a phone knocked loose or picked up after a real crash would otherwise keep restarting the 10 s.
+- Then a 60 s countdown on the Pixel: a high-importance notification with **Cancel** and **Call 1990** (`ACTION_DIAL tel:1990`: it opens the dialer, never places the call). The Pixel sends `crash` to the car if linked, and holds its own wake lock for the countdown and the send, so neither depends on the link or the car.
+- Cancel by tap or by voice on either side; each side sends `crash_cancel` to the other. A car cancel that can't be sent (no link) keeps the car's screen up, says "Cancel it on the Pixel's screen", and goes at the next link up if the countdown is still running.
+- **Voice on the Pixel:** the on-device recogniser, the word "cancel" on its own only. While linked it starts 15 s after the countdown, after the car's line (which contains "cancel"); the car's own recogniser starts only once that line has ended. A listen for the car takes the Pixel's microphone first and hands it back.
+- **Late cancel:** at 0 the Pixel's notification becomes "Sending the crash message" with no Cancel, and the car's Cancel becomes Close. A cancel that still reaches the Pixel stops the retries; if the message already went in the last 10 min, a second one says "Crash call cancelled: the driver says they're all right."
+- **Moving:** while the car moves the cockpit never shows the countdown full screen (CLAUDE.md rule 5) and doesn't listen; it shows again once stopped. Close disappears once the car moves.
+- **Black box:** the ring is copied when the rule fires, so the saved file holds the impact and the 60 s before it, not the parked minute after the countdown.
+- No cancel: the Pixel sends a Telegram message to the owner chat (`tg`) with its own bot token over its own SIM, for example `Possible crash 08:14 at https://maps.google.com/?q=6.90120,79.86040. 46 km/h before, peak 5.2 g`, retrying every 20 s for 10 min, and saves the ring as `filesDir/blackbox/<ts>.csv` (the newest 10 kept). It never calls anyone.
+- **The cockpit:** a full-screen countdown (the number, a Cancel button at least 64 dp, "Call 1990 from the Pixel"). It speaks one line and listens for "cancel" with the offline recogniser. It isn't animated: the car has stopped.
+
+**Telegram on the Pixel.** Crash Call (and Leave-by in 0.11) use `sendMessage` to the chat from `tg`, with the bot token from `SetupActivity`. Without a token or chat the Pixel shows the failure in its notification. 3 s connect and 10 s read timeouts.
 
 ## Captain Aqua (Gemini, free tier)
 
