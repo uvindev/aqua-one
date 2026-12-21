@@ -1942,12 +1942,9 @@ class MainActivity : Activity() {
             val (bmp, note) = try {
                 // Read here, off the main thread; unreadable for now: no image this round, tried again on the next.
                 val key = Vault.get(this, "google_key") ?: throw IllegalStateException("google_key unreadable")
-                val style = listOf("element:geometry|color:0x0d1a38", "element:labels.text.fill|color:0x8fa3cc", "element:labels.text.stroke|color:0x0d1a38",
-                    "feature:road|element:geometry|color:0x22355f", "feature:road.arterial|element:geometry|color:0x2e4a85",
-                    "feature:road.highway|element:geometry|color:0x3b5486", "feature:water|element:geometry|color:0x0a1430",
-                    "feature:poi|visibility:off", "feature:transit|visibility:off").joinToString("") { "&style=" + Uri.encode(it) }
-                val url = String.format(Locale.US, "https://maps.googleapis.com/maps/api/staticmap?center=%.5f,%.5f&zoom=15&size=%dx%d&scale=1%s&markers=%s&key=%s",
-                    l.latitude, l.longitude, w, h, style, Uri.encode(String.format(Locale.US, "color:0xffffff|%.5f,%.5f", l.latitude, l.longitude)), Uri.encode(key))
+                // Satellite with road names (Uvin, 2026-12-21); JPEG keeps the image small on the Pixel's data.
+                val url = String.format(Locale.US, "https://maps.googleapis.com/maps/api/staticmap?center=%.5f,%.5f&zoom=17&size=%dx%d&scale=1&maptype=hybrid&format=jpg&style=feature:poi%%7Cvisibility:off&style=feature:transit%%7Cvisibility:off&markers=%s&key=%s",
+                    l.latitude, l.longitude, w, h, Uri.encode(String.format(Locale.US, "color:0xffffff|%.5f,%.5f", l.latitude, l.longitude)), Uri.encode(key))
                 val c = URL(url).openConnection() as HttpURLConnection
                 c.connectTimeout = 3000; c.readTimeout = 3000
                 c.setRequestProperty("X-Android-Package", packageName)

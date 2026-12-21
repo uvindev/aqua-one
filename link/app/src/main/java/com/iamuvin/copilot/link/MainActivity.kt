@@ -475,7 +475,7 @@ class MainActivity : Activity() {
         val h = (mapImg.height / resources.displayMetrics.density).toInt().coerceIn(100, 640)
         val url = mapUrl(if (car) la else null, lo, w, h)
         // The cached file is reused after a restart when the rounded spot and the places still match (prefs hold a hash, no coordinates).
-        val sig = sha(String.format(Locale.US, "%.3f,%.3f|%s|%dx%d", la, lo, pl, w, h))
+        val sig = sha(String.format(Locale.US, "%.3f,%.3f|%s|%dx%d|hybrid", la, lo, pl, w, h)) // the map type too: no stale street map
         val file = File(cacheDir, "map.png")
         val gen = ++mapGen
         if (mapBmp == null && file.exists() && LinkService.prefs(this).getString("map_sig", null) == sig) {
@@ -546,13 +546,10 @@ class MainActivity : Activity() {
 
     /** Day style; the car as a black marker, each place a white marker with its first letter (Static Maps labels are one A-Z or 0-9). */
     private fun mapUrl(la: Double?, lo: Double, w: Int, h: Int): String {
-        val b = StringBuilder("https://maps.googleapis.com/maps/api/staticmap?scale=2&format=png&size=${w}x$h")
-        if (la != null) b.append(String.format(Locale.US, "&center=%.5f,%.5f&zoom=14", la, lo))
-        listOf("element:geometry|color:0xe9ecef", "feature:water|element:geometry|color:0xcfe2f1",
-            "feature:poi.park|element:geometry|color:0xd6edd8", "feature:road|element:geometry|color:0xffffff",
-            "feature:road|element:geometry.stroke|color:0xdde1e6", "element:labels.text.fill|color:0x7a8391",
-            "element:labels.text.stroke|color:0xffffff", "feature:poi|element:labels|visibility:off",
-            "feature:transit|visibility:off").forEach { b.append("&style=").append(enc(it)) }
+        // Satellite with road names (Uvin, 2026-12-21). JPEG: a satellite PNG is several times the bytes, on mobile data.
+        val b = StringBuilder("https://maps.googleapis.com/maps/api/staticmap?scale=2&format=jpg&maptype=hybrid&size=${w}x$h")
+        if (la != null) b.append(String.format(Locale.US, "&center=%.5f,%.5f&zoom=16", la, lo))
+        listOf("feature:poi|visibility:off", "feature:transit|visibility:off").forEach { b.append("&style=").append(enc(it)) } // roads, not shops
         LinkService.places?.let { arr ->
             for (i in 0 until minOf(arr.length(), 20)) {
                 val o = arr.optJSONObject(i) ?: continue
