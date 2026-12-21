@@ -590,6 +590,7 @@ class MainActivity : Activity() {
             ?.let { w -> if (lines.none { it == w }) lines += w }
         if (todayMetres >= 500) (todayMetres / 1000f).roundToInt().coerceAtLeast(1).let { k -> lines += "Today: $k kilometre${if (k == 1) "" else "s"} so far." }
         Logbook.nextReminder(this, withinDays = 14, withinKm = 500)?.let { r -> if (lines.none { it.contains(r) }) lines += "Reminder: $r." }
+        lines += "Please fasten your seat belt." // every start, as on a flight (Uvin, 2026-12-21); the boarding pass says it again
         lines += if (ask) "All systems go. Where to?" else "All systems go."
         return lines.joinToString(" ")
     }

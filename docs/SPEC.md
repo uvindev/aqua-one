@@ -146,7 +146,7 @@ Then it listens: a place navigates there, "home" goes home, "not now" ends it. I
 | 0 to 2.3 s | IAMUVIN mark; the car spins in. |
 | 3 s | TTS is ready (it retries every 3 s if not). The greeting waits for the owner's iPhone, up to 20 s (it reconnects 5 to 20 s after ACC on). |
 | 3.5 s | The offline voice model loads (first run unpacks it once). |
-| 3 to 23 s | **Pilot briefing:** "Good morning, Uvin. It's 7:41 AM. Aqua One systems check: GPS locked, voice control online, Telegram connected, your iPhone is connected." Then any real problem, Telegram voice notes, the weather (only if under 2 h old), today's distance and the next reminder. "All systems go. Where to?" asks only while stopped and only when the voice model is ready; otherwise it is asked once the model loads, after the briefing has finished. |
+| 3 to 23 s | **Pilot briefing:** "Good morning, Uvin. It's 7:41 AM. Aqua One systems check: GPS locked, voice control online, Telegram connected, your iPhone is connected." Then any real problem, Telegram voice notes, the weather (only if under 2 h old), today's distance and the next reminder, then "Please fasten your seat belt." (0.9.3). "All systems go. Where to?" asks only while stopped and only when the voice model is ready; otherwise it is asked once the model loads, after the briefing has finished. |
 | 10 s, then every 10 s | Telegram poll; a round that brings messages is followed 1.5 s later by one that sends the replies. Back online: the card, the menu button and the keyboard refresh at once. |
 | 2 min without any speed | "The GPS signal is very weak…" or "No GPS fix yet…", once. |
 
