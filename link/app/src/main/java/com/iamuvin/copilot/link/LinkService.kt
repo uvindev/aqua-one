@@ -27,6 +27,7 @@ import android.location.LocationManager
 import android.location.LocationRequest
 import android.graphics.drawable.Icon
 import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
@@ -266,7 +267,11 @@ class LinkService : Service(), LocationListener, SensorEventListener {
     private fun hotspotAddress(): Inet4Address? {
         val cm = getSystemService(ConnectivityManager::class.java)
         @Suppress("DEPRECATION") // allNetworks: the callback API can't give every network synchronously
-        val own = cm.allNetworks.flatMap { cm.getLinkProperties(it)?.linkAddresses.orEmpty() }.map { it.address }
+        // Android 16+ registers the tethered hotspot itself as a LOCAL_NETWORK (seen on the 8a, Android 17: wlan1): it is
+        // not one of the Pixel's own uplinks, so it must not count as "own", or the hotspot is never found.
+        val own = cm.allNetworks.filter { n ->
+            Build.VERSION.SDK_INT < 35 || cm.getNetworkCapabilities(n)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_LOCAL_NETWORK) != true
+        }.flatMap { cm.getLinkProperties(it)?.linkAddresses.orEmpty() }.map { it.address }
         val nics = try { NetworkInterface.getNetworkInterfaces()?.toList().orEmpty() } catch (e: SocketException) { emptyList() }
         // ponytail: the first match wins; if USB or Bluetooth tethering is also on, it may pick that one instead.
         for (nic in nics) {
