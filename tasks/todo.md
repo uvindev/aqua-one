@@ -20,7 +20,6 @@ Design decisions (from the code map, 2026-12-21):
 - Privacy in LINK.md: leave-by puts the event title in Telegram and a notification; "ask the road" sends one rear-camera frame to the Gemini free tier; `ask` gets `lang`.
 
 Needs Uvin (raised 2026-12-21):
-- [ ] Cloud Console: the Maps key's Android restriction += com.iamuvin.copilot.link + SHA-1 (already on the hands list), and enable the Routes API for it; until then Leave-by's Routes call gets 403
 - [ ] One Pixel session per release, phone unlocked: face in front of the front camera (Guardian Eye), a siren sound, the Camera check "Road visible" tick, 20-min thermal run on the charger
 - [ ] Player over adb Wi-Fi once before 0.11: `tts.isLanguageAvailable(si-LK)` result
 
@@ -32,10 +31,12 @@ Needs Uvin (raised 2026-12-21):
 - [x] Monsoon Mode (car): precipitation every 10 min driving; "flood here" saves a spot; heavy rain → warn once per spot within 500 m ahead
 - [x] Flight report: landing score, potholes hit, hard brakes, minutes of rain
 - [x] Unit tests: pothole confirm/ahead/relabel, landing score, crash machine, rain threshold, alert rate limit
-- [x] Emulator: link 41/41 (12 new: tg, pothole ahead once and not at a speed bump, bump stored + counted, "that's a bump", "flood here", stop scores, crash countdown shows, Cancel tells the Pixel, Pixel cancel, report), live 10/10, wake 15/15, hq 44/45 → rerun after the version bump (the suite reads 0.9.0 from gradle, the APK under test was 0.8.3)
+- [x] Emulator: link 41/41 (12 new: tg, pothole ahead once and not at a speed bump, bump stored + counted, "that's a bump", "flood here", stop scores, crash countdown shows, Cancel tells the Pixel, Pixel cancel, report), live 10/10, wake 15/15, hq 45/45 (rerun on the 0.9.0 build; the first run read 0.9.0 from gradle against a 0.8.3 APK)
 - Unit: car 28 (RoadMemoryTest 12), Link 50 (LandingTest 10, CrashTest 13). Two review rounds (spec, 3 lenses) fixed: Pixel heard the car's "cancel" line and cancelled itself; black box copied at the rule, not after the countdown; car cancel with no link now kept and resent; countdown synced by `ms`; cockpit brought to the front; never full screen while moving; Pixel forgets a dropped chat; day from the corrected clock; bump labels survive the cap; NaN guards
 - Open for Uvin: a countdown that starts while the car is moving (a false positive) only hides on the car; should moving off cancel it on both sides? The crash rule reads the fused 50 Hz linear acceleration [UNVERIFIED for short impacts, HARDWARE.md]
 - [ ] Release 0.9 (car vc 29, Link vc 4); the new icon ships here; Pixel install -r; in-car checks list
+- Maps key done by Uvin (2026-12-21): com.iamuvin.copilot.link + release SHA-1 on the "Aqua One Routes" key, Maps Static API enabled
+- In-car session: the car in READY (not ACC), CarPlay off; Pixel on USB to the Mac, player over adb Wi-Fi on the Pixel hotspot
 
 0.10 Pixel full power:
 - [ ] Full Power (charging, thermal < SEVERE, from the foreground); step down at MODERATE (Vision off) and SEVERE (camera and sound AI off); crash never steps down
@@ -117,7 +118,6 @@ Source of truth: the design canvas (3 screens), copied to `docs/design/*.dc.html
 - [x] tools/qa/pixel_setup.sh: install -r (stops on a signature mismatch, never uninstalls), grants, deviceidle, keys over adb stdin, screencaps at 1.0 and 1.5 font scale
 
 0.8.3 needs Uvin's hands:
-- [ ] Cloud Console: Maps key Android restriction += com.iamuvin.copilot.link with SHA-1 E4:56:AA:B6:FA:FA:11:88:72:0B:3E:65:D5:19:23:86:43:10:F2:AF; enable the Maps Static API
 - [ ] Pixel on USB: `bash tools/qa/pixel_setup.sh` (install -r over the release build already there, grants, current keys over stdin, set / not set lines only, screencaps); run done 2026-12-20 (versionCode 3); still to do: compare with canvas boards 4–9; verify the SetupActivity taskAffinity fix (Settings tab returns to the app)
 - [x] New icon "road to the horizon" (canvas board 10) in both apps: background, foreground, monochrome; car icon ships with 0.8.4, no release for it. Link versionCode 3, release built and signed
 - [x] Pixel (2026-12-20): versionCode 3 installed by `tools/qa/pixel_setup.sh`; grants; Gemini key, bot token, maps key stored; tabs, Pair and status bar at 1.0 and 1.5; new icon seen in the app drawer (it isn't on a home-screen page). Root cause of the earlier offline: a stale adb server transport; `adb kill-server` cleared it
