@@ -26,11 +26,7 @@ object Imu {
         val out = ArrayList<Pair<String, Double>>(1)
         val vert = dot(lin, up)
         if (abs(vert) >= BUMP_G * G) out += "bump" to g(vert)
-        // z flattened onto the road plane: z - (z·up)·up, with z = (0,0,1).
-        val zh = floatArrayOf(-up[2] * up[0], -up[2] * up[1], 1 - up[2] * up[2])
-        val zn = norm(zh)
-        if (zn < 0.3f) return out // screen within ~17° of flat: forward is unknown
-        val fwd = floatArrayOf(-zh[0] / zn, -zh[1] / zn, -zh[2] / zn)
+        val fwd = fwdOf(up) ?: return out
         val lat = floatArrayOf(
             up[1] * fwd[2] - up[2] * fwd[1],
             up[2] * fwd[0] - up[0] * fwd[2],
@@ -41,6 +37,22 @@ object Imu {
         val side = dot(lin, lat)
         if (abs(side) >= CORNER_G * G) out += "corner" to g(side)
         return out
+    }
+
+    /** Forward acceleration in m/s² (braking is negative), or null with no gravity yet or the phone near flat. */
+    fun forward(lin: FloatArray, grav: FloatArray): Float? {
+        val gn = norm(grav)
+        if (gn < 1f) return null
+        return fwdOf(floatArrayOf(grav[0] / gn, grav[1] / gn, grav[2] / gn))?.let { dot(lin, it) }
+    }
+
+    /** The unit forward axis from the unit [up]: the device z flattened onto the road plane, reversed. */
+    private fun fwdOf(up: FloatArray): FloatArray? {
+        // z flattened onto the road plane: z - (z·up)·up, with z = (0,0,1).
+        val zh = floatArrayOf(-up[2] * up[0], -up[2] * up[1], 1 - up[2] * up[2])
+        val zn = norm(zh)
+        if (zn < 0.3f) return null // screen within ~17° of flat: forward is unknown
+        return floatArrayOf(-zh[0] / zn, -zh[1] / zn, -zh[2] / zn)
     }
 
     private fun g(ms2: Float) = round(abs(ms2) / G * 100.0) / 100.0
