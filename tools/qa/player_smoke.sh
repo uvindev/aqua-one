@@ -67,7 +67,8 @@ shot apps; adbp shell input keyevent BACK; sleep 2
 
 # Speed sources: never run `dumpsys location` here. On this player it calls IGnssDebug::getDebugData, which the GNSS
 # HAL doesn't implement: the HAL aborts and restarts, and GPS loses its fix (tasks/lessons.md, 2026-12-02).
-check "speed log line" "adbp logcat -d -s AquaOne | grep -q 'speed —'"
+# Unknown ("speed —") with no source, or a known speed with its source ("speed 0 from Pixel") once the Pixel is linked.
+check "speed log line" "adbp logcat -d -s AquaOne | grep -qE 'speed (—|[0-9]+ from )'"
 
 # Health.
 pid=$(adbp shell pidof com.iamuvin.copilot | tr -d '\r')

@@ -89,3 +89,9 @@ Dependency security check (no versions bumped; each bump is Uvin's call):
 - **Root cause:** `hotspotAddress()` excluded the addresses of every ConnectivityManager network as "the phone's own". From Android 16 the tethered hotspot is itself one of those networks (`wlan1`, capability `LOCAL_NETWORK`), so the one interface it looked for was always excluded. The comment had it as [UNVERIFIED on the 8a] since 0.8.0 and the Pixel was never linked to the player to verify it.
 - **Rule:** an [UNVERIFIED] hardware assumption on a path the whole feature depends on gets checked on the device before the release that ships it (here: `netstat -ltn | grep 7014` on the Pixel with the hotspot on). Fixed in 0.9.1 by not counting LOCAL_NETWORK networks as own; checked on the Pixel: "listening on wlan1", LISTEN on the hotspot address only.
 
+## 2026-12-21 `dumpsys location` on the player again
+
+- **What happened:** in the in-car session I ran `adb shell dumpsys location` on the player twice to see whether the Pixel's fixes reached its GPS provider (they did: `gps provider [mock]`).
+- **Root cause:** the rule (lessons 2026-12-02, and the header of tools/qa/player_smoke.sh) says never to: it calls IGnssDebug::getDebugData, which this GNSS HAL doesn't implement, so the HAL aborts and restarts. I wrote an ad-hoc diagnostic without reading the script header first. No lasting harm this time (the player's own GPS had no satellites; the Pixel is the source), but on a drive it would drop the player's fix.
+- **Rule:** on the player, read the mock provider from the app's own log line ("link: Pixel fixes go to Android's GPS provider") or `appops get com.iamuvin.copilot android:mock_location`, never `dumpsys location`. Before any ad-hoc adb diagnostic on the player, grep lessons.md for the command.
+
