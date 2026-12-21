@@ -379,6 +379,7 @@ class MainActivity : Activity() {
         if (missing.isNotEmpty()) requestPermissions(missing.toTypedArray(), 1)
 
         Telegram.snapshotUrl = { snapUrl }
+        soundCheck() // before the start-up lines: in silent mode they'd play to nobody
         if (!started) { started = true; openStart(Process.getStartElapsedRealtime(), "cold boot"); runStartup() } // t0 = process start
         else if (replaced != null && SystemClock.elapsedRealtime() < greetBy) {
             // The player swapped in a second cockpit (boot or wake) before the greeting was heard: this one says it.
@@ -683,7 +684,7 @@ class MainActivity : Activity() {
                 else if (Logbook.tripRunning(this@MainActivity) && SystemClock.elapsedRealtime() - stoppedSince >= 10 * 60_000) endTrip()
             } else stoppedSince = 0L
             if (++ticks % 10 == 0) {
-                updateHq(); pollTelegram(); saveToday()
+                updateHq(); pollTelegram(); saveToday(); soundCheck()
                 // Drive diagnosis over adb (no location): which source carries the speed, and the signal.
                 Log.i(TAG, "speed ${speed.text} from $speedSource, known $speedKnown, sats $satsUsed/$satsInView, ${cn0.toInt()} dB-Hz · $speedSeen")
             }
@@ -720,6 +721,7 @@ class MainActivity : Activity() {
         listOf(R.id.passHead, R.id.progressHead).forEach { findViewById<TextView>(it).text = "IAMUVIN AIRLINES · ${flightNo()}" }
         hint.text = when {
             listening -> "Listening…"
+            soundState.startsWith("muted") -> "Sound off: press volume up"
             Ears.ready -> "Ask Captain Aqua"
             Ears.state.startsWith("failed") -> "Voice off"
             else -> "Loading…"
@@ -1973,7 +1975,7 @@ class MainActivity : Activity() {
 
     // ---- Aqua One Link: the Pixel 8a (docs/LINK.md) ----------------------------------------------
 
-    private val link by lazy(LazyThreadSafetyMode.NONE) { PixelLink(this, ::onPixel) { up -> Log.i(TAG, "link ${if (up) "up" else "down"}"); if (up) { syncKey = null; syncPlaces = null; startMark("link"); chatSent = null; if (crashCancelOwed) cancelCrash(fromPixel = false) } else pixelDown(); cockpit() } }
+    private val link by lazy(LazyThreadSafetyMode.NONE) { PixelLink(this, ::onPixel) { up -> Log.i(TAG, "link ${if (up) "up" else "down"}"); if (up) { syncKey = null; syncPlaces = null; startMark("link"); chatSent = null; mockDenied = false; if (crashCancelOwed) cancelCrash(fromPixel = false) } else pixelDown(); cockpit() } }
     @Volatile private var pixelAt = 0L
     private var pixelBat: Int? = null
     private var pixelChg = false
@@ -2784,6 +2786,19 @@ class MainActivity : Activity() {
         Log.i(TAG, "crash: cancelled ${if (fromPixel) "on the Pixel" else "in the car"}")
     }
 
+    /**
+     * This head unit's silent ringer mode mutes media and speech as well (found 2026-12-21: STREAM_MUSIC and STREAM_TTS
+     * in the ringer's muted streams), so every line played to nobody and nothing said why. Turning the volume right
+     * down also lands in silent mode, so silent can be the driver's own mute: never undone here, only shown (the voice
+     * pill and System › Diagnostics) until a volume key brings the sound back.
+     */
+    private fun soundCheck() {
+        val muted = audio.ringerMode != AudioManager.RINGER_MODE_NORMAL
+        val was = soundState
+        soundState = if (muted) "muted: silent mode (press volume up)" else "on"
+        if (muted != was.startsWith("muted")) { Log.i(TAG, "sound: ${if (muted) "silent mode mutes speech on this player" else "on"}"); refreshIdentity() }
+    }
+
     private fun markHazard() {
         val l = lastLoc?.takeIf { satFix(it) } ?: run { speak("I don't have a GPS fix yet."); return }
         Logbook.markHazard(this, l.latitude, l.longitude)
@@ -3323,6 +3338,7 @@ class MainActivity : Activity() {
         @Volatile var voiceState = "not started"
         /** Current GPS speed, shared with System for the no-keyboard-while-moving rule. */
         @Volatile var kmh = 0f
+        @Volatile var soundState = "unknown" // System › Diagnostics: the player's ringer mode mutes speech here
         /** Aqua One's own screens (cockpit, System, Apps) currently started; the pill stays hidden over them. */
         @Volatile var ownScreens = 0
         private var crashHook = false

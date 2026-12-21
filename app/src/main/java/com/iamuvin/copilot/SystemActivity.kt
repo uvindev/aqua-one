@@ -513,6 +513,7 @@ class SystemActivity : Activity() {
             "Speech services: $recognisers",
             "voice_recognition_service: ${Settings.Secure.getString(contentResolver, "voice_recognition_service") ?: "(not set)"}",
             "Voice: ${MainActivity.voiceState}",
+            "Sound: ${MainActivity.soundState}",
             "Speed sources: ${MainActivity.speedSources.joinToString().ifEmpty { "not started" }}",
             "Speed readings: ${MainActivity.speedSeen}",
             "Car speed: CAN/head unit ${CarSpeed.canState}; OBD ${CarSpeed.obdState}",
