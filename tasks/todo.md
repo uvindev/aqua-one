@@ -37,14 +37,15 @@ Needs Uvin (raised 2026-12-21):
 - [ ] Release 0.9 (car vc 29, Link vc 4); the new icon ships here; Pixel install -r; in-car checks list
 - Maps key done by Uvin (2026-12-21): com.iamuvin.copilot.link + release SHA-1 on the "Aqua One Routes" key, Maps Static API enabled
 - [x] Released v0.9.0 (car vc 29, sha256 c4dfc488…; Link vc 4, sha256 29cb5d4e…). APK sizes: Link 261,635 → 279,907 B, car 51,142,033 → 51,162,313 B. Pixel: install -r over 0.8.3 at home, keys stored, screens fine at 1.0 and 1.5; it shows "Paired car: Not paired"
+- [x] Released v0.9.1 (car vc 30, unchanged code; Link vc 5): the Link app never found the hotspot on Android 17 (it is a LOCAL_NETWORK there), so the car could not link (lessons.md). Pixel on 0.9.1: "listening on wlan1", LISTEN on the hotspot address only
 - In-car session: the car in READY (not ACC), CarPlay off; Pixel on USB to the Mac, player over adb Wi-Fi on the Pixel hotspot
 
 0.9 in-car checks (Uvin, with the Mac):
 - [x] Pixel hotspot always on, "Turn off hotspot automatically" off (Uvin, 2026-12-21)
 - [ ] The player joins the Pixel hotspot; the Mac joins it too
-- [ ] Player: System › Check for update → 0.9.0 (29); the new icon in the drawer; System footer shows "Weather data by Open-Meteo.com"
+- [ ] Player: System › Check for update → 0.9.1 (30); the new icon in the drawer; System footer shows "Weather data by Open-Meteo.com"
 - [ ] Pair: player System › Pixel shows the QR; the Pixel's camera opens it; the car code matches on both screens; tap Pair. Then the car's Link tile is green and the Pixel's Car tab says Player: linked
-- [ ] Telegram: /version in HQ › System answers "… 0.9.0 (29)."; /status answers; the Pixel's bot row says "Sent to the car" only if the car had no token
+- [ ] Telegram: /version in HQ › System answers "… 0.9.1 (30)."; /status answers; the Pixel's bot row says "Sent to the car" only if the car had no token
 - [ ] Drive: speed from the Pixel; a stop from 15+ km/h; a bump says the turbulence line (once a trip)
 - [ ] Right after a speed bump: "that's a bump" → "Got it, a speed bump. I won't warn you there."
 - [ ] Parked or slow, with GPS: "flood here" → "Flood spot saved. I'll warn you here in heavy rain."
