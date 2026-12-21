@@ -152,7 +152,7 @@ printf 'am start --activity-clear-task -n com.iamuvin.copilot.link/.SetupActivit
 
 ## Player side
 
-- Use a Pixel `fix` under 3 s old as the speed source `pixel`, ahead of the player's own GPS. Otherwise fall back silently.
+- Use a Pixel `fix` under 3 s old as the speed source `pixel`, ahead of the player's own GPS. Otherwise fall back silently. (0.9.2, speed review 2026-12-21) Pixel fixes are ordered by their own `ts`, never by arrival, so a burst after a Wi-Fi stall shows the newest; a fix without `spd` shows "—" (no speed made up from two positions); the head unit's own GPS speed and NMEA never outrank a fresh Pixel fix; only a fix the car accepts (±50 m) holds the other sources off. CAN and OBD wheel speed still come first.
 - Show the Pixel's battery on the boarding tile and warn once at 20%.
 - Take place names from `place`, which replaces TomTom reverse geocoding once it works.
 - Take altitude from `baro`.

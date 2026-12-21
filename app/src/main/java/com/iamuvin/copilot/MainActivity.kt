@@ -861,7 +861,10 @@ class MainActivity : Activity() {
         if (l.provider == FUSED && SystemClock.elapsedRealtime() - gpsChipAt < 3000) return // the GPS chip beats Wi-Fi too
         // The same fix from two listeners (gps + passive): compare Android's arrival clock, never the chip's timestamp,
         // which some head-unit GPS chips repeat on every fix (that dropped every fix after the first).
-        if (prev != null && prev.provider == l.provider && l.provider != IPHONE && kotlin.math.abs(l.elapsedRealtimeNanos - prev.elapsedRealtimeNanos) < 100_000_000L) return
+        // Pixel fixes can arrive in a burst after a Wi-Fi stall: by arrival time the oldest would win and the newer be
+        // dropped (speed seconds old under braking, review 2026-12-21), so they go by the Pixel's own fix time instead.
+        if (prev != null && prev.provider == l.provider && l.provider != IPHONE &&
+            (if (l.provider == PIXEL) l.time <= prev.time && prev.time - l.time < 10_000 else kotlin.math.abs(l.elapsedRealtimeNanos - prev.elapsedRealtimeNanos) < 100_000_000L)) return
         seen(l.provider ?: "?", if (l.hasSpeed()) l.speed * 3.6f else null)
         if (l.provider == LocationManager.GPS_PROVIDER) gpsChipAt = SystemClock.elapsedRealtime()
         val prevSat = prev != null && satFix(prev)
@@ -869,7 +872,9 @@ class MainActivity : Activity() {
         val mps = when {
             l.hasSpeed() -> l.speed
             // Derived only between two fixes of the same provider; iPhone speed comes only from phoneSpeed (server times).
-            prevSat && prev!!.provider == l.provider && l.provider != IPHONE && dt in 0.5f..3f -> prev.distanceTo(l) / dt
+            // Not for the Pixel either: its fixes carry GNSS speed, and one without it (Wi-Fi/cell position) over arrival
+            // times turned 10–40 m jumps into 36–144 km/h. No spd shows "—" instead.
+            prevSat && prev!!.provider == l.provider && l.provider != IPHONE && l.provider != PIXEL && dt in 0.5f..3f -> prev.distanceTo(l) / dt
             else -> null
         }
         if (mps != null && mps * 3.6f > 3f) Logbook.track(this, l, mps * 3.6f, satsUsed) // the GPX route (distance: driveSecond)
@@ -929,7 +934,7 @@ class MainActivity : Activity() {
         val k = rmcKmh(msg) ?: return@OnNmeaMessageListener
         nmeaAt = SystemClock.elapsedRealtime()
         ui.post { seen("nmea", k) }
-        if (nmeaAt - fixAt > 1500 && nmeaAt - carSpeedAt > 2000) ui.post { speedSource = "GPS"; gpsChipAt = SystemClock.elapsedRealtime(); onSpeed(if (k <= 3.6f) 0f else k) }
+        if (nmeaAt - fixAt > 1500 && nmeaAt - carSpeedAt > 2000 && nmeaAt - pixelAt > 3000) ui.post { speedSource = "GPS"; gpsChipAt = SystemClock.elapsedRealtime(); onSpeed(if (k <= 3.6f) 0f else k) }
     }
 
     /** Wi-Fi/cell position, used only after 10 s without a GPS fix. Never speed, distance or trips. */
@@ -2029,7 +2034,7 @@ class MainActivity : Activity() {
                     if (!j.isNull("brg")) bearing = j.optDouble("brg").toFloat()
                     if (!j.isNull("alt")) altitude = j.optDouble("alt")
                 }
-                pixelAt = now
+                if (satFix(l)) pixelAt = now // a rejected (±50 m+) fix mustn't hold off every other source for 3 s
                 startMark("pixel")
                 feedMock(l)
                 onFix(l)
@@ -3126,6 +3131,7 @@ class MainActivity : Activity() {
         if (run >= 5) carLive += src // five moving readings in a row, never one stray value
         if (src !in carLive) return@CarSpeed
         val now = SystemClock.elapsedRealtime()
+        if (src == "headunit" && now - pixelAt < 3000) return@CarSpeed // the head unit's own GPS ranks below a fresh Pixel fix
         sourceAt[src] = now
         // A fixed order, so two sources never alternate: CAN, then OBD, then the head unit's own GPS speed.
         if (CAR_ORDER.take(CAR_ORDER.indexOf(src).coerceAtLeast(0)).any { now - (sourceAt[it] ?: -60_000L) < 2000 }) return@CarSpeed
