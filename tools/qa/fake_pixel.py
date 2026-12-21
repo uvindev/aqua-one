@@ -58,7 +58,10 @@ def serve(conn):
         for line in f:
             o = recv(line.strip()); log(o)
             if o.get("t") == "ping": send({"t": "pong"})
-            if o.get("t") == "listen": send({"t": "heard", "text": HEARD})
+            if o.get("t") == "listen":  # <log>.heard, when present, replaces the command-line phrase (one session, many phrases)
+                try: said = open(LOG + ".heard").read().strip()
+                except OSError: said = HEARD
+                send({"t": "heard", "text": said})
             if o.get("t") == "ask":
                 send({"t": "answer", "id": o.get("id"), "text": None, "err": "429"} if ANSWER == "429" else {"t": "answer", "id": o.get("id"), "text": ANSWER, "err": None})
     finally: alive[0] = False
