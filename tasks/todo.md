@@ -40,7 +40,8 @@ Needs Uvin (raised 2026-12-21):
 - [x] Released v0.9.1 (car vc 30, unchanged code; Link vc 5): the Link app never found the hotspot on Android 17 (it is a LOCAL_NETWORK there), so the car could not link (lessons.md). Pixel on 0.9.1: "listening on wlan1", LISTEN on the hotspot address only
 - [x] In-car session 2026-12-21: player was still on 0.7.14 (no 0.8 had reached it): installed 0.9.1 over adb (release APK, sha checked). Pixel hotspot fixed and paired by QR: link up both sides, speed from the Pixel, Google Maps on the player fed by the Pixel (mock location app set). The voice was silent because the player was in silent ringer mode (it mutes media and speech on this unit): volume up fixed it; greeting and "Where to?" heard by Uvin. Supabase project paused (NXDOMAIN): Mini App live view down until Uvin restores it
 - [x] 0.9.2: "Sound off: press volume up" on the pill and in Diagnostics; mock location retried at link up; speed review (5 defects: Pixel burst kept the oldest fix, speed made up from Pixel positions, head unit GPS above the Pixel, NMEA above the Pixel, a rejected fix blanking others); satellite map with road names on the car and the Pixel. link_e2e 41/41
-- [ ] Cold start 1.54 s vs 1.5 s since the 0.8 redesign: findings in hand, change and measure on the player next week (0.10)
+- [ ] Cold start 1.54 s vs 1.5 s since the 0.8 redesign: the change list is in tasks/coldstart.md; apply one at a time and measure on the player (0.10 week)
+- [x] Released v0.9.2 (car 31, sha256 1101d18e…; Link 6, sha256 cd28fbe8…); Pixel on Link 0.9.2, listening on wlan1, the player relinked at once
 - [ ] Uvin: player System › Check for update → 0.9.2 (31); turn off Auto-connect for every saved network except the Pixel hotspot; restore the Supabase project
 - In-car session: the car in READY (not ACC), CarPlay off; Pixel on USB to the Mac, player over adb Wi-Fi on the Pixel hotspot
 
