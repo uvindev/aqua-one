@@ -38,7 +38,7 @@ X→P {"t":"ok","v":3,"device":"Pixel 8a"}                        or {"t":"bad"}
 - **Counters:** each side counts its own sends from 1. The counter isn't in the line: the receiver uses the counter it expects next. So a dropped, replayed, reordered or reflected line fails the tag, and the connection closes.
 
 **Pixel server.**
-- It binds to the hotspot interface's IPv4 address only, never `0.0.0.0`: the first up, non-loopback, non-point-to-point interface with a site-local IPv4 that belongs to none of the phone's own networks (Wi-Fi, cellular, VPN). No such interface, no server.
+- It binds to the hotspot interface's IPv4 address only, never `0.0.0.0`: the first up, non-loopback, non-point-to-point interface with a site-local IPv4 that belongs to none of the phone's own networks (Wi-Fi, cellular, VPN). No such interface, no server. Android 16 and later list the tethered hotspot itself as a network with `NET_CAPABILITY_LOCAL_NETWORK` (the 8a on Android 17: `wlan1`), so local networks don't count as the phone's own (0.9.1; before it the server never started on the 8a).
 - With no hotspot it doesn't poll: it looks again only on the tethering broadcast (`android.net.conn.TETHER_STATE_CHANGED`, [UNVERIFIED on the 8a]), at screen on, or when the app opens. Parked with no hotspot, the app wakes nothing.
 - It takes one connection at a time.
 - After 3 failed handshakes it refuses everything for 60 s, timed on `elapsedRealtime` so a clock change can't stretch it.

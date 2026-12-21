@@ -40,7 +40,8 @@ Needs Uvin (raised 2026-12-21):
 - In-car session: the car in READY (not ACC), CarPlay off; Pixel on USB to the Mac, player over adb Wi-Fi on the Pixel hotspot
 
 0.9 in-car checks (Uvin, with the Mac):
-- [ ] Pixel hotspot on and set always on; the player joins it; the Mac joins it too
+- [x] Pixel hotspot always on, "Turn off hotspot automatically" off (Uvin, 2026-12-21)
+- [ ] The player joins the Pixel hotspot; the Mac joins it too
 - [ ] Player: System › Check for update → 0.9.0 (29); the new icon in the drawer; System footer shows "Weather data by Open-Meteo.com"
 - [ ] Pair: player System › Pixel shows the QR; the Pixel's camera opens it; the car code matches on both screens; tap Pair. Then the car's Link tile is green and the Pixel's Car tab says Player: linked
 - [ ] Telegram: /version in HQ › System answers "… 0.9.0 (29)."; /status answers; the Pixel's bot row says "Sent to the car" only if the car had no token

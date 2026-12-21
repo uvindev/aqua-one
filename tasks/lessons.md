@@ -82,3 +82,10 @@ Dependency security check (no versions bumped; each bump is Uvin's call):
 - **Root cause:** "release copy first" assumed every Pixel install follows `tools/release.sh`. A between-release build (new icon, versionCode 3) breaks that.
 - **Rule:** pick the newer of the two files (`-nt`) and print the path being installed.
 - **Stall:** the Pixel showed as `offline` on USB; `adb reconnect offline` dropped it from the list entirely. The phone was on the USB bus all along (`system_profiler` showed 18d1:4ee7); the adb server held a stale transport. `adb kill-server` fixed it (the emulator reattaches; any `adb forward` for e2e runs has to be set up again). Then the run needs the phone unlocked: on a secure keyguard the tab screenshots are skipped, not failed.
+
+## 2026-12-21 The Pixel never listened for the car (0.8.x to 0.9.0)
+
+- **What went wrong:** on the Pixel 8a (Android 17) the Link app never opened port 7014: Settings read "Pixel hotspot: Off" with the hotspot on, and no "listening on" line was logged. The car could never have linked. No emulator suite could catch it: they run the car against fake_pixel.py, never the real Link app's server.
+- **Root cause:** `hotspotAddress()` excluded the addresses of every ConnectivityManager network as "the phone's own". From Android 16 the tethered hotspot is itself one of those networks (`wlan1`, capability `LOCAL_NETWORK`), so the one interface it looked for was always excluded. The comment had it as [UNVERIFIED on the 8a] since 0.8.0 and the Pixel was never linked to the player to verify it.
+- **Rule:** an [UNVERIFIED] hardware assumption on a path the whole feature depends on gets checked on the device before the release that ships it (here: `netstat -ltn | grep 7014` on the Pixel with the hotspot on). Fixed in 0.9.1 by not counting LOCAL_NETWORK networks as own; checked on the Pixel: "listening on wlan1", LISTEN on the hotspot address only.
+
