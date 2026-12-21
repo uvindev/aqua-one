@@ -11,8 +11,8 @@ android {
         applicationId = "com.iamuvin.copilot"
         minSdk = 26
         targetSdk = 34
-        versionCode = 30
-        versionName = "0.9.1"
+        versionCode = 31
+        versionName = "0.9.2"
         // The start of the build day (UTC): a wall clock before it is wrong (RTC lost), so trips wait for a fix or network time.
         buildConfigField("long", "BUILD_TIME", "${System.currentTimeMillis() / 86_400_000L * 86_400_000L}L")
     }
