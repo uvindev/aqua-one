@@ -10,8 +10,8 @@ android {
         applicationId = "com.iamuvin.copilot.link"
         minSdk = 34
         targetSdk = 37
-        versionCode = 3
-        versionName = "0.8.3"
+        versionCode = 4
+        versionName = "0.9.0"
     }
 
     // The car's release key, so the Maps key's Android restriction (package + SHA-1) holds for both apps (docs/LINK.md).
