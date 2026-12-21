@@ -42,7 +42,8 @@ Needs Uvin (raised 2026-12-21):
 - [x] 0.9.2: "Sound off: press volume up" on the pill and in Diagnostics; mock location retried at link up; speed review (5 defects: Pixel burst kept the oldest fix, speed made up from Pixel positions, head unit GPS above the Pixel, NMEA above the Pixel, a rejected fix blanking others); satellite map with road names on the car and the Pixel. link_e2e 41/41
 - [ ] Cold start 1.54 s vs 1.5 s since the 0.8 redesign: the change list is in tasks/coldstart.md; apply one at a time and measure on the player (0.10 week)
 - [x] Released v0.9.2 (car 31, sha256 1101d18e…; Link 6, sha256 cd28fbe8…); Pixel on Link 0.9.2, listening on wlan1, the player relinked at once
-- [ ] Uvin: player System › Check for update → 0.9.2 (31); turn off Auto-connect for every saved network except the Pixel hotspot; restore the Supabase project
+- [x] Player on 0.9.2 (31) over adb (release APK, sha checked, 11:57): link up 1.8 s after start, greeting played, mock location allowed
+- [ ] Uvin: the player still auto-joins Galaxy S22+, SLT FIBER and two iPhone hotspots (allowAutojoin=true, 11:58); only the Pixel hotspot should; turn off Auto-connect for every saved network except the Pixel hotspot; restore the Supabase project
 - In-car session: the car in READY (not ACC), CarPlay off; Pixel on USB to the Mac, player over adb Wi-Fi on the Pixel hotspot
 
 0.9 in-car checks (Uvin, with the Mac):
