@@ -3,6 +3,7 @@ package com.iamuvin.copilot.link
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayInputStream
@@ -75,6 +76,56 @@ class LinkTest {
         // Pinned from a standalone javax.crypto run (AAD built by hand): iv 0x00 ×12, Pixel → car, counter 1.
         assertEquals("AAAAAAAAAAAAAAAA+dN1fYtlcQyeMYeVPCrHWQAHO1aXoYVGEqLzzw==",
             Wire.seal(k, Wire.TO_CAR, 1, "{\"t\":\"ping\"}", ByteArray(12)))
+    }
+
+    // ---- live camera view (7016), LINK.md › Live camera view ----
+
+    @Test fun videoKeyHasItsOwnLabel() {
+        // Pinned from Python's hmac: HMAC-SHA256(secret, "aqua-video-v1" ‖ nCar ‖ nPixel).
+        assertEquals("5c2a5d64ace3c8de5331fe4ba871a6350de26c6c1515a4efb9786d80ffd81b0d", hex(Wire.sessionKey(secret, nCar, nPixel, Wire.VIDEO)))
+        assertEquals(hex(k), hex(Wire.sessionKey(secret, nCar, nPixel, Wire.LINK)))
+    }
+
+    private val vk = Wire.sessionKey(secret, nCar, nPixel, Wire.VIDEO)
+    private val sps = byteArrayOf(0, 0, 0, 1, 0x67)
+    private fun frames(vararg b: ByteArray) = ByteArrayInputStream(b.fold(ByteArray(0)) { a, x -> a + x })
+
+    @Test fun frameVector() {
+        // Pinned from a standalone javax.crypto run (AAD built by hand): Pixel → car, counter 1, iv 0x22 ×12, config, pts 1000 µs.
+        assertEquals("0000002a222222222222222222222222afe813a099e50232a03e905b943410afe0b55f6d159d4291e62120c7fc60",
+            hex(Wire.sealFrame(vk, Wire.TO_CAR, 1, Wire.CONFIG, 1000, sps, ByteArray(12) { 0x22 })!!))
+    }
+
+    @Test fun framesRoundTrip() {
+        val a = Wire.sealFrame(vk, Wire.TO_CAR, 1, Wire.CONFIG, 0, sps)!!
+        val b = Wire.sealFrame(vk, Wire.TO_CAR, 2, Wire.UNIT, 33_333, ByteArray(70_000) { it.toByte() })!!
+        val c = Wire.sealFrame(vk, Wire.FROM_CAR, 1, Wire.KEY_REQUEST, 0, ByteArray(0))!!
+        val inp = frames(a, b)
+        Wire.readFrame(inp, vk, Wire.TO_CAR, 1)!!.let { assertEquals(Wire.CONFIG, it.type); assertEquals(0L, it.ptsUs); assertEquals(hex(sps), hex(it.payload)) }
+        Wire.readFrame(inp, vk, Wire.TO_CAR, 2)!!.let { assertEquals(Wire.UNIT, it.type); assertEquals(33_333L, it.ptsUs); assertEquals(70_000, it.payload.size); assertEquals(0x12, it.payload[0x12].toInt()) }
+        Wire.readFrame(frames(c), vk, Wire.FROM_CAR, 1)!!.let { assertEquals(Wire.KEY_REQUEST, it.type); assertEquals(0, it.payload.size) }
+    }
+
+    @Test fun badFramesFail() {
+        val a = Wire.sealFrame(vk, Wire.TO_CAR, 1, Wire.UNIT, 5, sps)!!
+        assertNull(Wire.readFrame(frames(a), vk, Wire.TO_CAR, 2)) // wrong counter
+        assertNull(Wire.readFrame(frames(a), vk, Wire.FROM_CAR, 1)) // reflected
+        assertNull(Wire.readFrame(frames(a), k, Wire.TO_CAR, 1)) // the 7014 key
+        for (i in 4 until a.size) assertNull(Wire.readFrame(frames(a.copyOf().also { it[i] = (it[i].toInt() xor 1).toByte() }), vk, Wire.TO_CAR, 1))
+        assertThrows(IOException::class.java) { Wire.readFrame(frames(a.copyOf(a.size - 1)), vk, Wire.TO_CAR, 1) } // cut short
+        assertThrows(IOException::class.java) { Wire.readFrame(frames(ByteArray(0)), vk, Wire.TO_CAR, 1) } // end of stream
+        assertThrows(IOException::class.java) { Wire.readFrame(frames(byteArrayOf(0, 0, 0, 36) + ByteArray(36)), vk, Wire.TO_CAR, 1) } // under iv + header + tag
+    }
+
+    @Test fun frameCapIs512Kb() {
+        // Refused from the length alone: the body is never read (the stream holds none).
+        assertThrows(IOException::class.java) { Wire.readFrame(frames(java.nio.ByteBuffer.allocate(4).putInt(Wire.MAX_FRAME + 1).array()), vk, Wire.TO_CAR, 1) }
+        assertThrows(IOException::class.java) { Wire.readFrame(frames(byteArrayOf(-1, -1, -1, -1)), vk, Wire.TO_CAR, 1) } // negative
+        val most = Wire.MAX_FRAME - 12 - 9 - 16
+        val f = Wire.sealFrame(vk, Wire.TO_CAR, 1, Wire.UNIT, 0, ByteArray(most))!!
+        assertEquals(4 + Wire.MAX_FRAME, f.size)
+        assertEquals(most, Wire.readFrame(frames(f), vk, Wire.TO_CAR, 1)!!.payload.size)
+        assertNull(Wire.sealFrame(vk, Wire.TO_CAR, 1, Wire.UNIT, 0, ByteArray(most + 1))) // the Pixel never sends one over
     }
 
     @Test fun tamperedLineFails() {

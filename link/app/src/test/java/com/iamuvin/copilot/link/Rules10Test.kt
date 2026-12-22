@@ -277,8 +277,14 @@ class Rules10Test {
         assertTrue(Thermal.fullPower(true, Thermal.MODERATE))
         assertFalse(Thermal.fullPower(true, Thermal.SEVERE))
         assertFalse(Thermal.fullPower(false, Thermal.NONE))
+        // 1.0.0 final changed the rule: MODERATE keeps Vision at 10 Hz and stops the live video; SEVERE stops Vision.
         assertTrue(Thermal.vision(Thermal.LIGHT))
-        assertFalse(Thermal.vision(Thermal.MODERATE))
+        assertTrue(Thermal.vision(Thermal.MODERATE))
+        assertFalse(Thermal.vision(Thermal.SEVERE))
+        assertTrue(Thermal.video(Thermal.LIGHT))
+        assertFalse(Thermal.video(Thermal.MODERATE))
+        assertEquals(67L, Thermal.visionGapMs(Thermal.LIGHT))
+        assertEquals(100L, Thermal.visionGapMs(Thermal.MODERATE))
         assertTrue(Thermal.cameraAndSound(Thermal.MODERATE))
         assertFalse(Thermal.cameraAndSound(Thermal.SEVERE))
         assertFalse(Thermal.cameraAndSound(Thermal.SHUTDOWN))
@@ -598,5 +604,20 @@ class Rules10Test {
         assertTrue(m.on(10_000 + 15 * 60_000L - 1, false, true)); assertFalse(m.on(10_000 + 15 * 60_000L, false, true))
         assertTrue(m.start(0, false, true)); assertFalse(m.on(1, false, carOn = false))
         assertTrue(TestMode.KMH >= 30f)
+    }
+
+    // ---- Live camera view (7016), parked only ----
+
+    @Test fun liveViewParkedOnly() {
+        assertNull(LiveView.why(true, true, false, 0f, Thermal.NONE))
+        assertNull(LiveView.why(true, true, false, -1f, Thermal.LIGHT)) // no fresh fix: parked
+        assertNull(LiveView.why(true, true, false, 0.9f, Thermal.NONE))
+        assertEquals("switched off", LiveView.why(false, true, false, 0f, Thermal.NONE))
+        assertEquals("no car link", LiveView.why(true, false, false, 0f, Thermal.NONE))
+        assertEquals("driving", LiveView.why(true, true, true, 0f, Thermal.NONE))
+        assertEquals("moving", LiveView.why(true, true, false, 1f, Thermal.NONE))
+        assertEquals("moving", LiveView.why(true, true, false, Float.NaN, Thermal.NONE))
+        assertEquals("hot", LiveView.why(true, true, false, 0f, Thermal.MODERATE))
+        assertEquals("hot", LiveView.why(true, true, false, 0f, Thermal.SEVERE))
     }
 }

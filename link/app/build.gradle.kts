@@ -48,7 +48,7 @@ android {
             if (store != null) signingConfig = signingConfigs.getByName("release")
         }
     }
-    // YAMNet is memory-mapped from the APK by MediaPipe: stored, never deflated.
+    // YAMNet and EfficientDet-Lite0 are memory-mapped from the APK by MediaPipe: stored, never deflated.
     androidResources { noCompress += "tflite" }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -68,8 +68,8 @@ dependencies {
     implementation("androidx.camera:camera-lifecycle:1.7.0")
     implementation("androidx.camera:camera-view:1.7.0") // the parked Camera check's PreviewView
     implementation("com.google.mlkit:face-detection:16.1.7") // Guardian Eye, bundled model: no Play download
-    implementation("com.google.mlkit:object-detection:17.0.2") // Pixel Vision collision warning
     implementation("com.google.mlkit:text-recognition:16.0.1") // Pixel Vision speed signs
     implementation("com.google.mediapipe:tasks-audio:1.5.0") // Siren Alert with the bundled assets/yamnet.tflite
+    implementation("com.google.mediapipe:tasks-vision:1.5.0") // Pixel Vision objects: assets/efficientdet_lite0.tflite (int8)
     testImplementation("junit:junit:4.13.2") // JVM tests only; nothing ships in the APK
 }

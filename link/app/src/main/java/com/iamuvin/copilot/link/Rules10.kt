@@ -196,8 +196,9 @@ object LeaveBy {
 }
 
 /**
- * Full Power step-down (0.10) by PowerManager thermal status. Vision goes at MODERATE, the camera and sound AI at
- * SEVERE. Crash detection (accelerometer + GPS) is never gated by heat: no function here may switch it off.
+ * Full Power step-down by PowerManager thermal status (1.0.0 final). MODERATE: no live video, Vision's detection at
+ * 10 Hz instead of 15. SEVERE: Vision and every camera and sound AI off. Crash detection (accelerometer + GPS) is never
+ * gated by heat: no function here may switch it off.
  */
 object Thermal {
     // PowerManager.THERMAL_STATUS_* values.
@@ -210,8 +211,40 @@ object Thermal {
     const val SHUTDOWN = 6
 
     fun fullPower(charging: Boolean, status: Int) = charging && status < SEVERE
-    fun vision(status: Int) = status < MODERATE
+    fun vision(status: Int) = status < SEVERE
     fun cameraAndSound(status: Int) = status < SEVERE
+    /** The live camera view (port 7016) may run. */
+    fun video(status: Int) = status < MODERATE
+    /** Vision's detection gap: 67 ms (15 Hz), 100 ms (10 Hz) from MODERATE. */
+    fun visionGapMs(status: Int) = if (status >= MODERATE) 100L else 67L
+}
+
+/**
+ * Live camera view (7016), parked only: null when it may run, else why not (logged). [kmh] is LinkService.kmhNow(): -1
+ * with no fresh fix, which counts as parked; NaN counts as moving. [linked]: the 7014 link is up, so the snap is live.
+ */
+object LiveView {
+    fun why(on: Boolean, linked: Boolean, driving: Boolean, kmh: Float, heat: Int): String? = when {
+        !on -> "switched off"
+        !linked -> "no car link"
+        driving -> "driving"
+        !(kmh < 1f) -> "moving"
+        !Thermal.video(heat) -> "hot"
+        else -> null
+    }
+}
+
+/** alert {k: hot} once per SEVERE spell while Vision is wanted (switch on, Camera check ticked, car linked, on the charger). */
+class Hot {
+    private var sent = false
+
+    /** True once when a SEVERE (or hotter) [status] pauses a wanted Vision; cooler than SEVERE re-arms. */
+    fun feed(status: Int, wanted: Boolean): Boolean {
+        if (status < Thermal.SEVERE) { sent = false; return false }
+        if (!wanted || sent) return false
+        sent = true
+        return true
+    }
 }
 
 /** Camera time-sharing (0.10) when the Pixel has no concurrent front + back pair: (front, back). */

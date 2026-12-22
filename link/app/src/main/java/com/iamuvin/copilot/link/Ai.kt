@@ -7,7 +7,6 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
-import android.graphics.Matrix
 import android.hardware.camera2.CameraAccessException
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
@@ -25,6 +24,7 @@ import android.util.Log
 import android.util.Range
 import android.util.Size
 import androidx.annotation.OptIn
+import androidx.camera.camera2.interop.cameraCharacteristics
 import androidx.camera.camera2.interop.Camera2Interop
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.CameraSelector
@@ -32,27 +32,27 @@ import androidx.camera.core.ConcurrentCamera
 import androidx.camera.core.ExperimentalGetImage
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
+import androidx.camera.core.Preview
 import androidx.camera.core.UseCaseGroup
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
-import com.google.android.gms.tasks.Task
-import com.google.android.gms.tasks.Tasks
 import com.google.mediapipe.tasks.audio.audioclassifier.AudioClassifier
 import com.google.mediapipe.tasks.audio.audioclassifier.AudioClassifierResult
 import com.google.mediapipe.tasks.audio.core.RunningMode
 import com.google.mediapipe.tasks.components.containers.AudioData
+import com.google.mediapipe.framework.image.BitmapImageBuilder
 import com.google.mediapipe.tasks.core.BaseOptions
+import com.google.mediapipe.tasks.vision.objectdetector.ObjectDetector
+import com.google.mediapipe.tasks.vision.core.RunningMode as VisionMode
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.face.FaceDetection
 import com.google.mlkit.vision.face.FaceDetector
 import com.google.mlkit.vision.face.FaceDetectorOptions
-import com.google.mlkit.vision.objects.ObjectDetection
-import com.google.mlkit.vision.objects.ObjectDetector
-import com.google.mlkit.vision.objects.defaults.ObjectDetectorOptions
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.TextRecognizer
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
@@ -66,7 +66,7 @@ import java.util.concurrent.atomic.AtomicReference
  * Full Power (0.10, docs/LINK.md › 0.10): Guardian Eye (front camera), Siren Alert (microphone) and Pixel Vision (back
  * camera). It runs on the charger, below SEVERE heat, and only while the car is linked (a Pixel on the bedside charger
  * runs no camera). Owned by LinkService. [update] and the camera binding run on the main thread (LifecycleRegistry's
- * rule); each camera's analyzer and its ML Kit listeners run on that camera's own thread, the classifier on its own.
+ * rule); each camera's analyzer, its models and their listeners run on that camera's own thread, the classifier on its own.
  * No frame or sound is stored or sent, except one back frame to Gemini when the car asks `look`.
  */
 class Ai(private val svc: LinkService) : LifecycleOwner {
@@ -85,6 +85,9 @@ class Ai(private val svc: LinkService) : LifecycleOwner {
     @Volatile private var roadUse: ImageAnalysis? = null // look() reads it on the link thread
     private var pair: Boolean? = null // a concurrent front + back pair, read once; false after a concurrent bind failed
     private var sirenOn = false // this owns Mic.SIREN and the classifier runs
+    private var viewer: Preview.SurfaceProvider? = null // the live view (7016) wants the back camera's Preview
+    private var refuse: (() -> Unit)? = null // closes that connection when the Preview can't be had
+    private var previewUse: Preview? = null
 
     private val pm = svc.getSystemService(PowerManager::class.java)
     @Volatile private var heat = pm.currentThermalStatus
@@ -93,6 +96,7 @@ class Ai(private val svc: LinkService) : LifecycleOwner {
         heat = s
         update()
     }
+    private var hotLine = Hot() // main thread
     private val tick = Runnable { update() } // Cameras.plan depends on the hour and the minutes driven
 
     /** The car linked (sensors on) or gone (car off). Main thread. */
@@ -100,6 +104,7 @@ class Ai(private val svc: LinkService) : LifecycleOwner {
         if (on && !car) {
             carSince = SystemClock.elapsedRealtime()
             eyeExec.execute { fatigue = Fatigue() } // a new drive: a new yaw baseline
+            hotLine = Hot() // and a new "vision paused" line if it is still too hot
         }
         car = on
         update()
@@ -120,10 +125,22 @@ class Ai(private val svc: LinkService) : LifecycleOwner {
             !CameraCheckActivity.open // the check has the back camera while it's open
         val eye = cams && p.getBoolean(K_EYE, true)
         val vision = cams && Thermal.vision(heat) && p.getBoolean(K_VISION, false) && p.getBoolean(K_ROAD, false)
-        cameras(eye, vision)
+        // Read here, not only in the listener: a Pixel already SEVERE at link-up gives no change to hear.
+        if (hotLine.feed(heat, (car || Speed.bench()) && plugged(svc) && p.getBoolean(K_VISION, false) && p.getBoolean(K_ROAD, false))) alert("hot")
+        video = Thermal.video(heat)
+        // Live view: the camera service type, not Full Power's charger (parked, by the car's choice). Heat as Thermal.video.
+        val live = viewer != null && (fg and ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA) != 0 && granted(Manifest.permission.CAMERA) &&
+            !CameraCheckActivity.open && video
+        if (viewer != null && !live) {
+            Log.i(LinkService.TAG, "video: no back camera (camera type ${(fg and ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA) != 0}, " +
+                "check open ${CameraCheckActivity.open}, hot ${!video})")
+            drop()
+        }
+        cameras(eye, vision, live)
         siren(sound && (fg and ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) != 0 &&
             granted(Manifest.permission.RECORD_AUDIO) && p.getBoolean(K_SIREN, true))
-        val parts = listOfNotNull("Guardian Eye".takeIf { eyeUse != null }, "Pixel Vision".takeIf { roadUse != null }, "Siren Alert".takeIf { sirenOn })
+        val parts = listOfNotNull("Guardian Eye".takeIf { eyeUse != null }, "Pixel Vision".takeIf { roadUse != null }, "Siren Alert".takeIf { sirenOn },
+            "Live view".takeIf { previewUse != null })
         state = if (!on) "" else if (parts.isEmpty()) "On, nothing running" else "On: " + parts.joinToString(", ")
         if (on) main.postDelayed(tick, 60_000)
     }
@@ -136,8 +153,25 @@ class Ai(private val svc: LinkService) : LifecycleOwner {
         sh.post(::listenStop)
     }
 
+    /** The live view (Video) wants the back camera's Preview into [sp]; [no] closes it if the Preview can't be had. Main thread. */
+    fun live(sp: Preview.SurfaceProvider, no: () -> Unit) {
+        viewer = sp; refuse = no
+        previewUse?.setSurfaceProvider(sp) // a newer connection while one is bound: its own surface request, no rebind
+        update()
+    }
+
+    /** That connection is over: Preview goes at the next bind. Main thread. */
+    fun unlive(sp: Preview.SurfaceProvider) {
+        if (viewer !== sp) return // a newer connection has it now
+        viewer = null; refuse = null
+        update()
+    }
+
+    private fun drop() { val n = refuse; viewer = null; refuse = null; n?.invoke() }
+
     fun destroy() {
         car = false
+        viewer = null; refuse = null // LinkService closes the connection itself
         update() // everything off, the mic released
         destroyed = true
         main.removeCallbacks(tick)
@@ -148,7 +182,7 @@ class Ai(private val svc: LinkService) : LifecycleOwner {
         // ponytail: the two executors are never shut down: an ML Kit listener still in flight would be rejected on a Play
         // services thread. Two idle threads per service instance; the service lives as long as the process.
         eyeExec.execute { faces?.close(); faces = null }
-        roadExec.execute { objects?.close(); texts?.close(); tone?.release(); objects = null; texts = null; tone = null }
+        roadExec.execute { det?.close(); texts?.close(); tone?.release(); det = null; texts = null; tone = null }
     }
 
     private fun granted(p: String) = svc.checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
@@ -165,13 +199,18 @@ class Ai(private val svc: LinkService) : LifecycleOwner {
 
     // ---- cameras (main thread) ----
 
-    /** Binds front and back as asked; both only on a concurrent pair, else Cameras.plan time-shares them. */
-    private fun cameras(eye: Boolean, vision: Boolean) {
-        val (front, back) = if (eye && vision) Cameras.plan(concurrent(), Calendar.getInstance().get(Calendar.HOUR_OF_DAY),
+    /**
+     * Binds front and back as asked; both only on a concurrent pair, else Cameras.plan time-shares them. [live] adds a
+     * Preview on the back (the live view, parked): beside the back analysis, alone, or in the pair's back group; without a
+     * pair the front yields to it. A bind refused with the Preview is retried without it, and the live view is refused.
+     */
+    private fun cameras(eye: Boolean, vision: Boolean, live: Boolean) {
+        var (front, back) = if (eye && vision) Cameras.plan(concurrent(), Calendar.getInstance().get(Calendar.HOUR_OF_DAY),
             ((SystemClock.elapsedRealtime() - carSince) / 60_000).toInt()) else eye to vision
+        if (live && front && !concurrent()) front = false // parked: Guardian Eye says nothing below its speed floor anyway
         val pr = provider
         if (pr == null) {
-            if ((front || back) && !asked) {
+            if ((front || back || live) && !asked) {
                 asked = true
                 val f = ProcessCameraProvider.getInstance(svc)
                 f.addListener({ provider = try { f.get() } catch (e: Exception) { null }; update() }, svc.mainExecutor)
@@ -181,27 +220,40 @@ class Ai(private val svc: LinkService) : LifecycleOwner {
         // The Camera check's unbindAll takes our use cases away while it is open: forget those, so look() and Settings see it.
         if (eyeUse?.let(pr::isBound) == false) eyeUse = null
         if (roadUse?.let(pr::isBound) == false) roadUse = null
-        if (front == (eyeUse != null) && back == (roadUse != null)) return
+        if (previewUse?.let(pr::isBound) == false) previewUse = null
+        if (front == (eyeUse != null) && back == (roadUse != null) && live == (previewUse != null)) return
         // unbindAll, never unbind(UseCase): CameraX 1.7.0 throws UnsupportedOperationException on that in concurrent mode
         // and keeps the concurrent mode until unbindAll (a crash at every drive's end; the pair never back after a single bind).
         pr.unbindAll()
-        eyeUse = null; roadUse = null
-        if (!front && !back) { if (reg.currentState != Lifecycle.State.INITIALIZED) reg.currentState = Lifecycle.State.CREATED; return }
+        eyeUse = null; roadUse = null; previewUse = null
+        if (!front && !back && !live) { if (reg.currentState != Lifecycle.State.INITIALIZED) reg.currentState = Lifecycle.State.CREATED; return }
         reg.currentState = Lifecycle.State.RESUMED
-        val e = if (front) analysis(Size(640, 480), CameraCharacteristics.LENS_FACING_FRONT, 5, eyeExec, ::eye) else null
-        val r = if (back) analysis(Size(1280, 720), CameraCharacteristics.LENS_FACING_BACK, 10, roadExec, ::road) else null // 720p: a sign 50 m off needs the pixels
+        val e = if (front) analysis(Size(640, 480), CameraCharacteristics.LENS_FACING_FRONT, 5, eyeExec, false, ::eye) else null
+        // 720p: a sign 50 m off needs the pixels. 15 fps for objs at 15 Hz; upright RGBA for the object model. With the live
+        // view 30: the AE range is one for the whole capture session, so 15 would hold the video to 15 fps (Pace still paces the model).
+        val r = if (back) analysis(Size(1280, 720), CameraCharacteristics.LENS_FACING_BACK, if (live) 30 else 15, roadExec, true, ::road) else null
+        if (r != null) lens(pr) // before the bind: its first frame reads them
+        val pv = if (live) Preview.Builder().setResolutionSelector(ResolutionSelector.Builder()
+            .setAspectRatioStrategy(AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY) // CameraX defaults to 4:3 (review)
+            .setResolutionStrategy(ResolutionStrategy(Size(1280, 720), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER)).build())
+            .build().also { p -> viewer?.let(p::setSurfaceProvider) } else null
+        val backUses = listOfNotNull(r, pv)
         try {
-            if (e != null && r != null) pr.bindToLifecycle(listOf(
+            if (e != null && backUses.isNotEmpty()) pr.bindToLifecycle(listOf(
                 ConcurrentCamera.SingleCameraConfig(CameraSelector.DEFAULT_FRONT_CAMERA, UseCaseGroup.Builder().addUseCase(e).build(), this),
-                ConcurrentCamera.SingleCameraConfig(CameraSelector.DEFAULT_BACK_CAMERA, UseCaseGroup.Builder().addUseCase(r).build(), this)))
-            else pr.bindToLifecycle(this, if (e != null) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA, e ?: r)
-            eyeUse = e; roadUse = r
+                ConcurrentCamera.SingleCameraConfig(CameraSelector.DEFAULT_BACK_CAMERA, UseCaseGroup.Builder().apply { backUses.forEach(::addUseCase) }.build(), this)))
+            else if (e != null) pr.bindToLifecycle(this, CameraSelector.DEFAULT_FRONT_CAMERA, e)
+            else pr.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, *backUses.toTypedArray())
+            eyeUse = e; roadUse = r; previewUse = pv
             sized.clear()
-            Log.i(LinkService.TAG, "full power cameras: front=$front back=$back")
+            Log.i(LinkService.TAG, "full power cameras: front=$front back=$back live=$live")
         } catch (x: Exception) {
-            Log.w(LinkService.TAG, "full power cameras refused: ${x.javaClass.simpleName}")
+            Log.w(LinkService.TAG, "full power cameras refused: ${x.javaClass.simpleName} (front=$front back=$back live=$live)")
             pr.unbindAll() // as above: unbind(UseCase) throws in concurrent mode
-            if (e != null && r != null) { pair = false; cameras(eye, vision) } // the pair didn't hold: time-share instead
+            // The Preview didn't fit this binding: the same set without it, and the live view refused. Never a reason to
+            // give up the pair, which held before the Preview came.
+            if (pv != null) { drop(); cameras(eye, vision, false) }
+            else if (e != null && r != null) { pair = false; cameras(eye, vision, false) } // the pair didn't hold: time-share instead
         }
     }
 
@@ -221,11 +273,16 @@ class Ai(private val svc: LinkService) : LifecycleOwner {
     // configuration); SessionConfig.Builder has one, but the single and concurrent binds here take use cases, not a SessionConfig.
     @Suppress("DEPRECATION")
     @OptIn(markerClass = [ExperimentalCamera2Interop::class])
-    private fun analysis(size: Size, facing: Int, minFps: Int, exec: ExecutorService, f: (ImageProxy) -> Unit): ImageAnalysis {
+    private fun analysis(size: Size, facing: Int, minFps: Int, exec: ExecutorService, upright: Boolean, f: (ImageProxy) -> Unit): ImageAnalysis {
         val b = ImageAnalysis.Builder()
             .setResolutionSelector(ResolutionSelector.Builder()
+                // A 16:9 request (the back camera) asks for 16:9, matching the live-view Preview; CameraX's default is 4:3.
+                .apply { if (size.width * 9 == size.height * 16) setAspectRatioStrategy(AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY) }
                 .setResolutionStrategy(ResolutionStrategy(size, ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER)).build())
             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST) // a slow model drops frames, never queues them
+        // CameraX turns the frame upright itself (rotationDegrees then reads 0), so the boxes are in the upright frame for
+        // certain: nothing depends on which frame MediaPipe reports a rotated input's boxes in.
+        if (upright) b.setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888).setOutputImageRotationEnabled(true)
         fps(facing, minFps)?.let { Camera2Interop.Extender(b).setCaptureRequestOption(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, it) }
         return b.build().also { it.setAnalyzer(exec, f) }
     }
@@ -237,6 +294,18 @@ class Ai(private val svc: LinkService) : LifecycleOwner {
             ?.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
             ?.filter { it.upper >= min }?.minWithOrNull(compareBy<Range<Int>>({ it.upper }, { it.lower }))
     } catch (e: CameraAccessException) { null }.also { Log.i(LinkService.TAG, "cameras: facing $facing fps $it") }
+
+    /**
+     * The bound back camera's focal length and sensor width (CameraX's own pick for DEFAULT_BACK_CAMERA), for the distance
+     * rule; the first back frame turns them into focalPx. Main thread, before each back bind.
+     */
+    private fun lens(pr: ProcessCameraProvider) {
+        val c = try { CameraSelector.DEFAULT_BACK_CAMERA.filter(pr.availableCameraInfos).firstOrNull()?.cameraCharacteristics }
+            catch (e: Exception) { null } // none: focal NaN, logged at the first frame, and no objs
+        lensMm = c?.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.firstOrNull()
+        sensorMm = c?.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)?.width
+        focal = 0.0
+    }
 
     /** CameraManager's concurrent sets hold a front and a back camera together. Read once. [UNVERIFIED on the 8a]. */
     private fun concurrent(): Boolean = pair ?: run {
@@ -285,55 +354,93 @@ class Ai(private val svc: LinkService) : LifecycleOwner {
     // ---- Pixel Vision: back camera, its own thread ----
 
     private val roadExec = Executors.newSingleThreadExecutor { Thread(it, "link-road") }
-    private var objects: ObjectDetector? = null
+    private var det: ObjectDetector? = null
+    private var detFailed = false // one try per service: a missing model or R8 rule would fail every frame the same way
     private var texts: TextRecognizer? = null
+    private val pace = Pace()
+    private val tracker = Tracker()
     private val ttc = Ttc()
     private val signs = Signs()
     private var track: Int? = null
-    private var roadAt = 0L
     private var textAt = 0L
     private var tone: ToneGenerator? = null
+    @Volatile private var lensMm: Float? = null // the bound back camera's (lens()), main thread writes
+    @Volatile private var sensorMm: Float? = null
+    @Volatile private var focal = 0.0 // focalPx of the analysis frame; 0: not read since the last bind. Road thread; lens() resets it
 
     /** A car's look waiting for the next back frame. */
     private class Look(val id: Any?)
     private val look = AtomicReference<Look?>(null)
 
-    /** ~5 fps object detection (the most prominent object) for the collision warning; text at 1 fps for speed signs. */
-    @OptIn(markerClass = [ExperimentalGetImage::class])
+    /**
+     * Object detection at 15 Hz (10 Hz from MODERATE heat) at any speed: tracked, sent as objs, and the centre third's
+     * biggest box feeds the collision warning at its speed. Text at 1 fps for speed signs.
+     */
     private fun road(p: ImageProxy) {
         val t = SystemClock.elapsedRealtime()
-        val img = p.image
-        if (img == null || t - roadAt < FRAME_MS) { p.close(); return }
-        roadAt = t
+        if (!pace.due(t, Thermal.visionGapMs(heat))) { p.close(); return }
         firstFrame("back", p)
-        look.getAndSet(null)?.let { l -> jpeg(p).let { if (it != null) ask(l.id, it) else svc.answer(l.id, null, "error") } }
-        val rot = p.imageInfo.rotationDegrees
-        // ML Kit's boxes are in the upright frame: a sideways sensor swaps width and height.
-        val w = (if (rot % 180 == 0) p.width else p.height).toFloat()
-        val h = (if (rot % 180 == 0) p.height else p.width).toFloat()
-        val input = InputImage.fromMediaImage(img, rot)
+        // ponytail: a fresh 1280x720 bitmap a frame (about 3.7 MB at 15 Hz); reuse one if GC shows in the 20-min heat run.
+        val b = try { p.toBitmap() } catch (e: Exception) { null } finally { p.close() } ?: return // upright RGBA (analysis())
+        look.getAndSet(null)?.let { l -> jpeg(b).let { if (it != null) ask(l.id, it) else svc.answer(l.id, null, "error") } }
+        val w = b.width.toFloat()
+        val h = b.height.toFloat()
+        // Read once per frame (review): lens() resets it to 0 on a rebind, and a second read could feed d = 0.
+        val f = focal.takeIf { it != 0.0 } ?: Vision.focalPx(lensMm, sensorMm, b.width, b.height).also {
+            focal = it
+            Log.i(LinkService.TAG, "vision: focal ${"%.0f".format(it)} px (lens $lensMm mm, sensor $sensorMm mm, frame ${b.width}x${b.height})")
+        }
         val v = kmh()
-        val work = mutableListOf<Task<*>>()
-        // Heat: object detection only at the collision rule's speed; the look above and the signs below run at any speed.
-        if (v >= Ttc.MIN_KMH) {
-            val od = objects ?: ObjectDetection.getClient(ObjectDetectorOptions.Builder()
-                .setDetectorMode(ObjectDetectorOptions.STREAM_MODE).build()).also { objects = it }
-            work += od.process(input).addOnSuccessListener(roadExec) { list ->
-                val o = list.firstOrNull()
-                if (o == null || o.trackingId != track) { ttc.lost(); track = o?.trackingId } // a new box is a new approach
-                if (o != null && ttc.feed(t, o.boundingBox.height() / h, o.boundingBox.exactCenterX() / w, v)) { alert("fcw"); beep() }
-            }
-        } else { ttc.lost(); track = null } // an approach seen before the slow-down is over
+        val seen = detect(b, t)?.let { tracker.feed(t, it, f, w) }
+        if (seen != null) {
+            detected.incrementAndGet()
+            // No focal length read: no distances, so no objs (logged above as NaN). An empty list is sent: the road is clear.
+            if (!f.isNaN() && LinkService.prefs(svc).getBoolean(K_OBJS, true)) svc.sendObjs(Vision.objsLine(t, seen))
+            if (v >= Ttc.MIN_KMH) {
+                val o = seen.filter { it.k != "light" && it.cx / w >= Ttc.CX_FROM && it.cx / w <= Ttc.CX_TO }.maxByOrNull { it.h }
+                if (o == null || o.id != track) { ttc.lost(); track = o?.id } // a new box is a new approach
+                if (o != null && ttc.feed(t, o.h / h, o.cx / w, v)) { alert("fcw"); beep() }
+            } else { ttc.lost(); track = null } // an approach seen before the slow-down is over
+        }
         if (t - textAt >= TEXT_MS) {
             textAt = t
             val tr = texts ?: TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).also { texts = it }
-            work += tr.process(input).addOnSuccessListener(roadExec) { r ->
+            tr.process(InputImage.fromBitmap(b, 0)).addOnSuccessListener(roadExec) { r ->
                 // Each number once per frame: Signs wants two reads in 3 s, not two copies on one sign.
-                r.textBlocks.flatMap { b -> b.lines.flatMap { it.elements } }.mapNotNull { it.text.toIntOrNull() }.toSet()
+                r.textBlocks.flatMap { x -> x.lines.flatMap { it.elements } }.mapNotNull { it.text.toIntOrNull() }.toSet()
                     .forEach { n -> signs.feed(n, t)?.let { alert("sign", it) } }
             }
         }
-        Tasks.whenAllComplete(work).addOnCompleteListener(roadExec) { p.close() }
+    }
+
+    /** EfficientDet-Lite0 (int8) in VIDEO mode on this thread: the frame's boxes, or null with no detector. Road thread. */
+    private fun detect(b: Bitmap, t: Long): List<Box>? {
+        val d = det ?: if (detFailed) return null else try {
+            ObjectDetector.createFromOptions(svc, ObjectDetector.ObjectDetectorOptions.builder()
+                .setBaseOptions(BaseOptions.builder().setModelAssetPath(MODEL).build())
+                .setRunningMode(VisionMode.VIDEO)
+                .setScoreThreshold(0.4f)
+                .setCategoryAllowlist(Vision.LABELS) // the labelmap's own spelling (checked against the model's labels.txt)
+                .build()).also { det = it; Log.i(LinkService.TAG, "vision: detector $MODEL") }
+        } catch (e: Exception) { detFailed = true; Log.w(LinkService.TAG, "vision: no detector (${e.javaClass.simpleName})"); return null }
+        return try {
+            d.detectForVideo(BitmapImageBuilder(b).build(), t).detections().mapNotNull { x ->
+                val r = x.boundingBox()
+                x.categories().maxByOrNull { it.score() }?.let { Box(it.categoryName(), r.left, r.top, r.right, r.bottom) }
+            }
+        } catch (e: Exception) { Log.w(LinkService.TAG, "vision: frame dropped (${e.javaClass.simpleName})"); null }
+    }
+
+    private val detected = java.util.concurrent.atomic.AtomicInteger()
+    @Volatile private var fpsAt = SystemClock.elapsedRealtime()
+
+    /** Pixel Vision's object detections a second since the last call (stat, every 5 s), one decimal; 0 with it off. Any thread. */
+    fun fps(): Double {
+        val now = SystemClock.elapsedRealtime()
+        val n = detected.getAndSet(0)
+        val dt = now - fpsAt
+        fpsAt = now
+        return if (roadUse == null) 0.0 else Stat.fps(n, dt)
     }
 
     /** A short beep on the Pixel itself with the fcw: the car's voice can lag. Alarm stream, so a silent ringer still beeps. */
@@ -358,11 +465,9 @@ class Ai(private val svc: LinkService) : LifecycleOwner {
         svc.answer(id, text, err)
     }, "link-look").start()
 
-    /** The frame upright, JPEG 80. Only for a look; never written anywhere. */
-    private fun jpeg(p: ImageProxy): ByteArray? = try {
-        val b = p.toBitmap()
-        val up = Bitmap.createBitmap(b, 0, 0, b.width, b.height, Matrix().apply { postRotate(p.imageInfo.rotationDegrees.toFloat()) }, true)
-        ByteArrayOutputStream().also { up.compress(Bitmap.CompressFormat.JPEG, 80, it) }.toByteArray()
+    /** The upright frame, JPEG 80. Only for a look; never written anywhere. */
+    private fun jpeg(b: Bitmap): ByteArray? = try {
+        ByteArrayOutputStream().also { b.compress(Bitmap.CompressFormat.JPEG, 80, it) }.toByteArray()
     } catch (e: Exception) { Log.w(LinkService.TAG, "look: no frame (${e.javaClass.simpleName})"); null }
 
     // ---- Siren Alert: the microphone as Mic.SIREN, its own thread ----
@@ -445,9 +550,11 @@ class Ai(private val svc: LinkService) : LifecycleOwner {
         const val K_SIREN = "ai_siren"
         const val K_VISION = "ai_vision"
         const val K_ROAD = "road_ok" // the Camera check's "Road visible" tick
+        const val K_OBJS = "ai_objs" // 1.0.0 final: objs to the car while Pixel Vision runs
         val KEYS = setOf(K_EYE, K_SIREN, K_VISION, K_ROAD)
         private const val FRAME_MS = 200L // ~5 fps
         private const val TEXT_MS = 1000L
+        private const val MODEL = "efficientdet_lite0.tflite"
         private const val RATE = 16_000
         private const val WINDOW = 15_600
         private const val WINDOW_MS = 975L
@@ -456,6 +563,9 @@ class Ai(private val svc: LinkService) : LifecycleOwner {
 
         /** What Full Power runs now, for Settings; empty when it is off. */
         @Volatile var state = ""
+
+        /** The live camera view may run: false from MODERATE heat (Thermal.video). For the 7016 video socket. */
+        @Volatile var video = true
 
         /** On a charger, from the sticky battery broadcast. Plugged, not "charging": an 80% charge limit stops charging but not Full Power. */
         fun plugged(c: Context) = (c.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))

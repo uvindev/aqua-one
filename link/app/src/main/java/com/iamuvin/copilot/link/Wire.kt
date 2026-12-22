@@ -64,9 +64,13 @@ object Wire {
     fun mac(secret: ByteArray, role: String, nCar: String, nPixel: String) =
         hex(hmac(secret, "$role:$nCar:$nPixel".toByteArray()))
 
-    /** The session key, one for both ways: HMAC-SHA256(secret, "aqua-link-v3" ‖ nCar's 16 bytes ‖ nPixel's 16 bytes). */
-    fun sessionKey(secret: ByteArray, nCar: String, nPixel: String) =
-        hmac(secret, "aqua-link-v3".toByteArray() + unhex(nCar) + unhex(nPixel))
+    /** Session key labels: 7014's line link and 7016's live camera view, so the two sockets never share a key. */
+    const val LINK = "aqua-link-v3"
+    const val VIDEO = "aqua-video-v1"
+
+    /** The session key, one for both ways: HMAC-SHA256(secret, [label] ‖ nCar's 16 bytes ‖ nPixel's 16 bytes). */
+    fun sessionKey(secret: ByteArray, nCar: String, nPixel: String, label: String = LINK) =
+        hmac(secret, label.toByteArray() + unhex(nCar) + unhex(nPixel))
 
     private fun hmac(key: ByteArray, msg: ByteArray): ByteArray {
         val m = Mac.getInstance("HmacSHA256")
@@ -107,6 +111,48 @@ object Wire {
         if (b.size < 12 + 16) null
         else String(gcm(Cipher.DECRYPT_MODE, key, b.copyOf(12), dir, ctr).doFinal(b, 12, b.size - 12), Charsets.UTF_8)
     } catch (e: IllegalArgumentException) { null } catch (e: GeneralSecurityException) { null }
+
+    /** Live view (7016) frame types: codec config (SPS/PPS), an H.264 access unit, a keyframe request (car → Pixel). */
+    const val CONFIG = 1
+    const val UNIT = 2
+    const val KEY_REQUEST = 3
+    /** A frame's length field (iv ‖ ciphertext ‖ tag) above this closes the socket. */
+    const val MAX_FRAME = 512 * 1024
+    private const val MIN_FRAME = 12 + 9 + 16 // iv, type + pts, tag
+
+    class Frame(val type: Int, val ptsUs: Long, val payload: ByteArray)
+
+    /**
+     * One live-view frame: 4-byte big-endian length ‖ iv ‖ AES-256-GCM(type ‖ 8-byte big-endian pts µs ‖ payload), AAD as
+     * a sealed line's (direction ‖ counter). Null when it would be over [MAX_FRAME]: the car would close on it.
+     */
+    fun sealFrame(key: ByteArray, dir: Byte, ctr: Long, type: Int, ptsUs: Long, payload: ByteArray, iv: ByteArray = random(12)): ByteArray? {
+        val n = 12 + 9 + payload.size + 16
+        if (n > MAX_FRAME) return null
+        val plain = ByteBuffer.allocate(9 + payload.size).put(type.toByte()).putLong(ptsUs).put(payload).array()
+        return ByteBuffer.allocate(4 + n).putInt(n).put(iv).put(gcm(Cipher.ENCRYPT_MODE, key, iv, dir, ctr).doFinal(plain)).array()
+    }
+
+    /**
+     * The next frame, or null on a failed tag. Throws (the caller closes) at the end of the stream, on a length over
+     * [MAX_FRAME] (before reading or allocating its body) or too short to hold a frame.
+     */
+    fun readFrame(inp: InputStream, key: ByteArray, dir: Byte, ctr: Long): Frame? {
+        val n = ByteBuffer.wrap(readFully(inp, 4)).int
+        if (n > MAX_FRAME || n < MIN_FRAME) throw IOException("frame length $n")
+        val b = readFully(inp, n)
+        val plain = try { gcm(Cipher.DECRYPT_MODE, key, b.copyOf(12), dir, ctr).doFinal(b, 12, n - 12) }
+            catch (e: GeneralSecurityException) { return null }
+        val bb = ByteBuffer.wrap(plain)
+        return Frame(bb.get().toInt() and 0xff, bb.long, plain.copyOfRange(9, plain.size))
+    }
+
+    private fun readFully(inp: InputStream, n: Int): ByteArray {
+        val b = ByteArray(n)
+        var at = 0
+        while (at < n) { val r = inp.read(b, at, n - at); if (r < 0) throw java.io.EOFException(); at += r }
+        return b
+    }
 
     private fun gcm(mode: Int, key: ByteArray, iv: ByteArray, dir: Byte, ctr: Long) =
         Cipher.getInstance("AES/GCM/NoPadding").apply {

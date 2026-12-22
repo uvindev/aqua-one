@@ -158,8 +158,9 @@ class MainActivity : Activity() {
     }
 
     /** Full Power's own conditions (on the charger, below SEVERE) with the camera allowed. The car link is checked by the service. */
-    private fun fullWanted() = granted(Manifest.permission.CAMERA) && Ai.plugged(this) &&
-        Thermal.fullPower(true, getSystemService(PowerManager::class.java).currentThermalStatus)
+    // No heat check here (decided 2026-12-22): the camera type stays granted while hot, so Vision resumes by itself once
+    // the Pixel cools. Ai.update already stops all camera and sound AI at SEVERE.
+    private fun fullWanted() = granted(Manifest.permission.CAMERA) && Ai.plugged(this)
 
     private var fullAt = 0L
 
@@ -321,6 +322,7 @@ class MainActivity : Activity() {
     private val chips = ArrayList<Pair<LinearLayout, TextView>>()
     private var chipNames = arrayOfNulls<String>(4)
     private lateinit var walk: View
+    private lateinit var music: View // the music row's first button
     private lateinit var where: TextView
     private lateinit var whereNote: TextView
     private lateinit var limit: TextView
@@ -357,6 +359,12 @@ class MainActivity : Activity() {
         row(col, gated(big(R.drawable.ic_home, "Home") { send("home") }) { act("home") },
             gated(big(R.drawable.ic_speaker, "Briefing") { send("brief") }) { act("brief") })
         row(col, gated(big(R.drawable.ic_check, "Status") { send("status") }) { act("status") }, mute)
+        // Music (1.0.0 final): this phone's own player (LinkService.media), never the car's; no link needed, any speed.
+        fun tune(res: Int, label: String, a: String) = big(res, label) {
+            LinkService.media(this, a)?.let { flash = LinkService.Note(it, SystemClock.elapsedRealtime()); refresh() }
+        }
+        music = tune(R.drawable.ic_prev, "Previous", "previous")
+        row(col, music, tune(R.drawable.ic_playpause, "Play/Pause", "toggle"), tune(R.drawable.ic_next, "Next", "next"))
 
         // The first four saved places by the car's order, after Home (the Home button above is that one): go by name, any speed.
         repeat(4) { i ->
@@ -529,6 +537,7 @@ class MainActivity : Activity() {
         (chips[0].first.parent as View).visibility = if (pl.isEmpty()) View.GONE else View.VISIBLE
         (chips[2].first.parent as View).visibility = if (pl.size <= 2) View.GONE else View.VISIBLE
         walk.visibility = if (LinkService.prefs(this).contains(LinkService.K_CAR_AT)) View.VISIBLE else View.GONE
+        (music.parent as View).visibility = if (LinkService.prefs(this).getBoolean(LinkService.K_MUSIC, true)) View.VISIBLE else View.GONE
 
         // The Pixel's own battery: the sticky broadcast, no receiver kept.
         registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED), RECEIVER_NOT_EXPORTED)?.let { b ->
@@ -883,6 +892,7 @@ class MainActivity : Activity() {
         row(keys, "pair", R.drawable.ic_car, "Paired car") {
             Toast.makeText(this, "On the car: System › Pixel, then scan its QR with this phone", Toast.LENGTH_LONG).show()
         }
+        row(keys, "fast", R.drawable.ic_link, "Fast link") { flip(LinkService.K_FAST, true) }
         row(keys, "gemini", R.drawable.ic_key, "Captain Aqua key", null)
         row(keys, "bot", R.drawable.ic_send, "Telegram bot token", null)
         row(keys, "maps", R.drawable.ic_map, "Maps SDK key", null)
@@ -898,14 +908,18 @@ class MainActivity : Activity() {
         row(ai, "vision", R.drawable.ic_car, "Pixel Vision") {
             if (LinkService.prefs(this).getBoolean(Ai.K_ROAD, false)) flip(Ai.K_VISION, false) else cameraCheck()
         }
+        row(ai, "objs", R.drawable.ic_car, "Objects to the car") { flip(Ai.K_OBJS, true) }
+        row(ai, "live", R.drawable.ic_car, "Live view") { flip(LinkService.K_LIVE, true) }
         row(ai, "check", R.drawable.ic_check, "Camera check") { cameraCheck() }
         row(ai, "test", R.drawable.ic_alert, "Test mode (parked)") { testMode() }
+        row(ai, "stat", R.drawable.ic_stat, "Pixel status to the car") { flip(LinkService.K_STAT, true) }
         col.addView(ai, lp(this, -1, -2, top = 14))
 
         // 1.0 Part I and 0.11: both run with no screen of their own; these are their only controls.
         val more = Ui.card(this).apply { setPadding(dp(this@MainActivity, 16), dp(this@MainActivity, 16), dp(this@MainActivity, 16), dp(this@MainActivity, 4)) }
-        more.addView(text(this, 15f, 600, s = "Messages and Leave-by"), lp(this, -2, -2).apply { bottomMargin = dp(this@MainActivity, 8) })
+        more.addView(text(this, 15f, 600, s = "Messages, music and Leave-by"), lp(this, -2, -2).apply { bottomMargin = dp(this@MainActivity, 8) })
         row(more, "msgs", R.drawable.ic_send, "Messages to the car") { open(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+        row(more, "music", R.drawable.ic_playpause, "Music control") { flip(LinkService.K_MUSIC, true) }
         row(more, "leave", R.drawable.ic_car, "Leave-by") { flip(LeaveByReceiver.K_ON, true); LeaveByReceiver.kick(this) }
         col.addView(more, lp(this, -1, -2, top = 14))
 
@@ -996,8 +1010,10 @@ class MainActivity : Activity() {
         fun on(k: String, def: Boolean) = if (p.getBoolean(k, def)) "On" else "Off"
         rowState("eye", "Front camera: eyes and head at speed. Never stored or sent", false, on(Ai.K_EYE, true))
         rowState("siren", "Hears sirens at speed. Never recorded", false, on(Ai.K_SIREN, true))
-        rowState("vision", if (road) "Back camera: collision warning and speed signs" else "Do the camera check first", false,
+        rowState("vision", if (road) "Back camera: cars, bikes, people and lights, collision warning, speed signs" else "Do the camera check first", false,
             if (road) on(Ai.K_VISION, false) else "Check ›")
+        rowState("objs", "What Pixel Vision sees, up to 15 times a second: kind, distance, side, closing speed", false, on(Ai.K_OBJS, true))
+        rowState("live", "Parked only: the back camera on the car's screen when it asks. Never stored", false, on(LinkService.K_LIVE, true))
         rowState("check", if (road) "Road visible" else "Parked only: aim the back camera at the road", road, "Open ›")
         rowState("test", if (LinkService.testOn()) "On · ${LinkService.test.minutesLeft(SystemClock.elapsedRealtime())} min left · alerts say Test"
             else "Parked, car on: the AI runs as if driving, for 15 min", false, if (LinkService.testOn()) "Stop" else "Start ›")
@@ -1005,6 +1021,10 @@ class MainActivity : Activity() {
             .isNotificationListenerAccessGranted(android.content.ComponentName(this, MsgListener::class.java))
         rowState("msgs", if (msgs) "WhatsApp, Messages, Telegram: the sender, the text only when the car asks" else "Allow notification access",
             msgs, "Open ›")
+        rowState("fast", "A silent link drops after 6 s; taps are resent until the car has them", false, on(LinkService.K_FAST, true))
+        rowState("stat", "Heat and vision rate to the car every 5 s while Full Power runs", false, on(LinkService.K_STAT, true))
+        rowState("music", if (msgs) "The Drive tab's buttons and Telegram's play, pause, next on this phone's player"
+            else "Needs notification access (Messages to the car)", false, on(LinkService.K_MUSIC, true))
         rowState("leave", if (granted(Manifest.permission.READ_CALENDAR)) "Telegram and a notification 60 and 20 min before an event with a place"
             else "Allow the calendar above", false, on(LeaveByReceiver.K_ON, true))
     }

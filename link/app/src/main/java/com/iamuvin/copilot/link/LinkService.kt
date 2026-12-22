@@ -7,6 +7,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
@@ -25,6 +26,7 @@ import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
 import android.location.LocationRequest
+import android.media.session.MediaSessionManager
 import android.graphics.drawable.Icon
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -76,13 +78,17 @@ class LinkService : Service(), LocationListener, SensorEventListener {
         private var key: ByteArray? = null
         private var sent = 0L
         private var got = 0L // the reader thread only
+        @Volatile var v10 = false // the car speaks 1.0.0 final (a ping with ts, a cid or an ack): it acks, so acts are resent
 
         fun seal(k: ByteArray) = synchronized(out) { key = k }
+
+        @Volatile var writingSince = 0L // elapsedRealtime a write started, 0 when none: the stall watchdog reads it
 
         fun write(line: String) = synchronized(out) {
             val k = key
             val wire = if (k == null) line else Wire.seal(k, Wire.TO_CAR, ++sent, line.removeSuffix("\n")) + "\n"
-            out.write(wire.toByteArray()); out.flush()
+            writingSince = SystemClock.elapsedRealtime()
+            try { out.write(wire.toByteArray()); out.flush() } finally { writingSince = 0L }
         }
 
         /** The next line, opened once sealed, or null at the end. A bad seal throws: the caller drops the player. */
@@ -108,7 +114,7 @@ class LinkService : Service(), LocationListener, SensorEventListener {
     // weak reference to a listener. Locked with the install in session, so a stale handshake can't slip in between.
     private val repaired = SharedPreferences.OnSharedPreferenceChangeListener { _, k ->
         if (k == "w_$K_PAIR") { // a new car: its owner's chat comes with its first tg
-            synchronized(this) { pairing++; player?.close(); snap = null; places = null; acted = null }
+            synchronized(this) { pairing++; player?.close(); video?.close(); snap = null; places = null; acted = null }
             prefs(this).edit().remove(K_CHAT).apply()
             io.post(::live)
         }
@@ -116,6 +122,7 @@ class LinkService : Service(), LocationListener, SensorEventListener {
     }
     @Volatile private var pairing = 0 // written under synchronized(this)
     @Volatile private var player: Player? = null
+    @Volatile private var video: Video? = null // the live view connection (7016)
     private var wake: PowerManager.WakeLock? = null
 
     // io-thread state, reset on every connect.
@@ -160,6 +167,7 @@ class LinkService : Service(), LocationListener, SensorEventListener {
     override fun onCreate() {
         super.onCreate()
         ioThread = HandlerThread("link-io").apply { start() }
+        main.postDelayed(stallWatch, 2000)
         io = Handler(ioThread.looper)
         prefs(this).registerOnSharedPreferenceChangeListener(repaired)
         Thread({
@@ -173,6 +181,7 @@ class LinkService : Service(), LocationListener, SensorEventListener {
             if (diag.isNotEmpty()) Tg.send(Vault.get(this, K_BOT)?.let { String(it) }, prefs(this).getLong(K_CHAT, 0L), diag.joinToString("\n"))
         }, "link-vault").start()
         sink = { send(it) }
+        acts = { cid, line -> sendAct(cid, line) }
         ai = Ai(this)
         registerReceiver(hint, IntentFilter(TETHER_STATE_CHANGED).apply { addAction(Intent.ACTION_SCREEN_ON) }, RECEIVER_EXPORTED)
     }
@@ -227,14 +236,17 @@ class LinkService : Service(), LocationListener, SensorEventListener {
         running = false
         hotspot = false
         sink = null
+        acts = null
         synchronized(this) { stopped = true } // with the hand-back in session(): no player installed after this
         prefs(this).unregisterOnSharedPreferenceChangeListener(repaired)
         unregisterReceiver(hint)
         look.release() // serve() may be blocked in acquire: let it see stopped and exit
         try { server?.close() } catch (e: IOException) { }
         player?.close()
+        video?.close()
         io.post(::stopSensors)
         ioThread.quitSafely()
+        main.removeCallbacks(stallWatch); writeThread.quitSafely()
         main.post { cutOff = null; stopHearing() } // no heard: the socket is closed
         ai.destroy()
         camType = false
@@ -262,8 +274,11 @@ class LinkService : Service(), LocationListener, SensorEventListener {
                 ServerSocket(PORT, 50, addr).use { ss ->
                     server = ss
                     ss.soTimeout = 10_000
+                    // The live camera view (LINK.md › 7016): the same address, checks and lockout; it lives and dies with 7014's.
+                    val vs = try { ServerSocket(VIDEO_PORT, 1, addr) } catch (e: IOException) { Log.i(TAG, "video: no server (${e.javaClass.simpleName})"); null }
+                    vs?.let { Thread({ acceptVideo(it) }, "link-video-accept").start() }
                     var checked = SystemClock.elapsedRealtime()
-                    while (!stopped) {
+                    try { while (!stopped) {
                         val s = try { ss.accept() } catch (e: SocketTimeoutException) { null }
                         // Every 10 s however accept returned: a stream of connections can't pin a stale address.
                         val now = SystemClock.elapsedRealtime()
@@ -271,18 +286,9 @@ class LinkService : Service(), LocationListener, SensorEventListener {
                             checked = now
                             if (hotspotAddress() != addr) { s?.close(); break }
                         }
-                        if (s == null) continue
-                        // A peer at one of the Pixel's own addresses is another app on this phone, not the car: refuse it
-                        // uncounted, so it can't trip the lockout. Any own address, since it may bind its socket to one first.
-                        if (try { NetworkInterface.getByInetAddress(s.inetAddress) != null } catch (e: IOException) { true }) {
-                            s.close(); continue
-                        }
-                        // One handshake at a time, so parallel sockets can't multiply the guesses per lockout window.
-                        if (lockout.locked(SystemClock.elapsedRealtime()) || !handshaking.compareAndSet(false, true)) {
-                            s.close(); continue
-                        }
+                        if (s == null || !admit(s)) continue
                         Thread({ session(s) }, "link-player").start()
-                    }
+                    } } finally { vs?.close() }
                 }
             } catch (e: IOException) {
                 Log.i(TAG, "link server closed: ${e.javaClass.simpleName}")
@@ -292,6 +298,59 @@ class LinkService : Service(), LocationListener, SensorEventListener {
             }
         }
     }
+
+    /**
+     * Both ports. A peer at one of the Pixel's own addresses is another app on this phone, not the car: refused uncounted,
+     * so it can't trip the lockout (any own address, since it may bind its socket to one first). Then one handshake at a
+     * time across 7014 and 7016, so parallel sockets can't multiply the guesses per lockout window. False: [s] is closed.
+     */
+    private fun admit(s: Socket): Boolean {
+        if (try { NetworkInterface.getByInetAddress(s.inetAddress) != null } catch (e: IOException) { true } ||
+            lockout.locked(SystemClock.elapsedRealtime()) || !handshaking.compareAndSet(false, true)) {
+            try { s.close() } catch (e: IOException) { }
+            return false
+        }
+        return true
+    }
+
+    /** 7016's accept loop, until serve() closes [vs] (the hotspot went, or the service stopped). */
+    private fun acceptVideo(vs: ServerSocket) {
+        while (true) {
+            val s = try { vs.accept() } catch (e: IOException) { return }
+            if (admit(s)) Thread({ videoSession(s) }, "link-video").start()
+        }
+    }
+
+    /**
+     * One live view connection: the 7014 handshake with the video label, then [Video] until it closes. Refused (closed
+     * after ok) unless parked, linked, cool and switched on (LiveView.why); a new one replaces the old.
+     */
+    private fun videoSession(s: Socket) {
+        val p = Player(s)
+        var v: Video? = null
+        try {
+            val gen = pairing
+            val k = handshake(p, Wire.VIDEO) ?: return
+            liveWhy()?.let { Log.i(TAG, "video: refused ($it)"); return }
+            p.s.soTimeout = 0 // the car sends only keyframe requests: quiet is normal; the 1 s gate tick ends a dead one
+            val nv = Video(this, p.s, p.inp, k)
+            v = nv // before the check below: finally closes it (and its thread) if it returns
+            val old = synchronized(this) { if (pairing != gen || stopped) return; video.also { video = nv } }
+            old?.close()
+            Log.i(TAG, "video: car connected")
+            nv.run()
+        } catch (e: IOException) {
+            Log.i(TAG, "video: gone (${e.javaClass.simpleName})")
+        } finally {
+            v?.close()
+            p.close()
+            synchronized(this) { if (video === v) video = null }
+        }
+    }
+
+    /** Null while the live view may run, else why not (LINK.md › 7016: parked, linked, below MODERATE, switched on). */
+    fun liveWhy(): String? = LiveView.why(prefs(this).getBoolean(K_LIVE, true), connected,
+        snap?.optString("s") == "driving", kmhNow(), getSystemService(PowerManager::class.java).currentThermalStatus)
 
     /**
      * The hotspot's IPv4 address, by exclusion: an up interface, not loopback, point-to-point, Wi-Fi Direct (p2p*) or
@@ -335,9 +394,11 @@ class LinkService : Service(), LocationListener, SensorEventListener {
 
     /**
      * docs/LINK.md v3: the Pixel proves it holds the pairing secret first, then the car does; then the session is
-     * sealed. Every handshake that doesn't end in ok counts toward the lockout.
+     * sealed with the returned key ([label]: 7014's or 7016's). Every handshake that doesn't end in ok counts toward the
+     * lockout, whichever port it came on.
      */
-    private fun handshake(p: Player): Boolean {
+    private fun handshake(p: Player, label: String = Wire.LINK): ByteArray? {
+        val link = label == Wire.LINK
         val kill = Runnable { p.close() } // a total deadline: a byte every 29 s can't hold the one handshake slot
         // postDelayed counts uptime, which stops in suspend: keep the CPU awake so the 5 s are wall-clock seconds.
         val awake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "aqua:handshake")
@@ -348,30 +409,29 @@ class LinkService : Service(), LocationListener, SensorEventListener {
             p.s.soTimeout = 30_000 // pings come every 10 s; a silent client can't hold the slot
             val hello = p.read()?.let { parse(it) }
             // LINK.md › Car on and off: GNSS starts on the hello, so the first fix is nearer by the time the session is sealed.
-            if (hello?.optString("t") == "hello") io.post(::startFixes)
+            if (link && hello?.optString("t") == "hello") io.post(::startFixes)
             val nCar = hello?.optString("n").orEmpty()
             val secret = Vault.get(this, K_PAIR)
             if (hello?.optString("t") != "hello" || hello.optInt("v") != 3 || !Wire.nonceOk(nCar) || secret?.size != 32) {
                 Log.i(TAG, "link: bad hello")
                 p.write(Wire.line("t" to "bad"))
-                return false
+                return null
             }
             val nPixel = Wire.nonce()
             p.write(Wire.line("t" to "chal", "n" to nPixel, "mac" to Wire.mac(secret, "pixel", nCar, nPixel)))
             val auth = p.read()?.let { parse(it) }
             val given = auth?.takeIf { it.optString("t") == "auth" }?.optString("mac").orEmpty()
-            if (lockout.locked(SystemClock.elapsedRealtime())) return false // locked meanwhile: no comparison at all
+            if (lockout.locked(SystemClock.elapsedRealtime())) return null // locked meanwhile: no comparison at all
             if (!Wire.same(given, Wire.mac(secret, "player", nCar, nPixel))) {
                 Log.i(TAG, "link: bad proof")
                 p.write(Wire.line("t" to "bad"))
-                return false
+                return null
             }
             p.write(Wire.line("t" to "ok", "v" to 3, "device" to "Pixel 8a"))
-            p.seal(Wire.sessionKey(secret, nCar, nPixel))
             ok = true
-            return true
+            return Wire.sessionKey(secret, nCar, nPixel, label)
         } finally {
-            if (ok) lockout.good() else { lockout.bad(SystemClock.elapsedRealtime()); io.post(idle) } // GNSS off again, unless a car is on
+            if (ok) lockout.good() else { lockout.bad(SystemClock.elapsedRealtime()); if (link) io.post(idle) } // GNSS off again, unless a car is on
             main.removeCallbacks(kill)
             awake.release()
             handshaking.set(false)
@@ -383,7 +443,7 @@ class LinkService : Service(), LocationListener, SensorEventListener {
         val p = Player(s)
         try {
             val gen = pairing // before the handshake reads the secret: a re-pair meanwhile voids it
-            if (!handshake(p)) return
+            p.seal(handshake(p) ?: return)
             // A paired player replaces the old one; an unpaired connection never kicks it. Locked with the hand-back below.
             val old = synchronized(this) {
                 if (pairing != gen || stopped) { Log.i(TAG, "link: re-paired or stopped during the handshake"); io.post(idle); return }
@@ -402,8 +462,26 @@ class LinkService : Service(), LocationListener, SensorEventListener {
             LinkApp.drain(this) { p.write(Wire.line("t" to "diag", "line" to it)) } // throws if the socket died: kept
             while (true) {
                 val m = parse(p.read() ?: break) ?: continue
-                when (m.optString("t")) {
-                    "ping" -> p.write(Wire.line("t" to "pong"))
+                val t = m.optString("t")
+                // Command ids (LINK.md › 1.0.0 final): ack every one, run each once. A line without a cid (an older car) just runs.
+                val cid = m.optString("cid")
+                if (t in COMMANDS && CidSet.CID.matches(cid)) {
+                    p.v10 = true
+                    p.write(Wire.line("t" to "ack", "cid" to cid))
+                    if (cids.seen(cid)) continue
+                }
+                when (t) {
+                    // 1.0.0 final: pong {ts, px} on the reader thread (no io queue in the round trip), and dead after 6 s
+                    // without a line. A ping without ts is an older car's 10 s ping: plain pong, the handshake's 30 s stay.
+                    // Through the writer: the reader never blocks on a write, so the 6 s read rule can still fire.
+                    "ping" -> if (!m.has("ts")) send(Wire.line("t" to "pong")) else {
+                        send(Wire.line("t" to "pong", "ts" to m.optLong("ts"), "px" to SystemClock.elapsedRealtime()))
+                        p.v10 = true
+                        if (p.s.soTimeout != DEAD_MS && prefs(this).getBoolean(K_FAST, true)) { p.s.soTimeout = DEAD_MS; Log.i(TAG, "link: 1.0 liveness, dead after 6 s") }
+                    }
+                    "ack" -> { p.v10 = true; io.post { pending.remove(cid) } }
+                    // Music (1.0.0 final): Telegram or the Mini App's command, on this phone's own player. Acked above either way.
+                    "media" -> m.optString("a").takeIf { it in Music.CAR }?.let { a -> main.post { media(this, a) } }
                     "listen" -> main.post(::listen)
                     "ask" -> ask(m)
                     "look" -> ai.look(m.opt("id").takeIf { it != JSONObject.NULL }) // 0.10: one back frame to Gemini
@@ -541,9 +619,76 @@ class LinkService : Service(), LocationListener, SensorEventListener {
     private fun parse(line: String) = if (!Wire.shallow(line)) null else try { JSONObject(line) } catch (e: Throwable) { null }
 
     /** Queued on the io thread: never a socket write on the main thread. A failed write drops the player. Any thread. */
-    fun send(line: String) = io.post {
+    // Socket writes run on their own thread (review 2026-12-22): a car that stops reading fills the send buffer, and a
+    // blocked write must never hold up the sensor thread, where the crash rule runs. The watchdog ends a write stuck 6 s.
+    private val writeThread = HandlerThread("link-write").apply { start() }
+    private val writer = Handler(writeThread.looper)
+    private val stallWatch = object : Runnable {
+        override fun run() {
+            val p = player
+            val at = p?.writingSince ?: 0L
+            if (p != null && at != 0L && SystemClock.elapsedRealtime() - at > 6000) { Log.i(TAG, "link: write stalled 6 s, closed"); p.close() }
+            main.postDelayed(this, 2000)
+        }
+    }
+
+    fun send(line: String) = writer.post {
         val p = player ?: return@post
         try { p.write(line) } catch (e: IOException) { p.close() }
+    }
+
+    private val objs = java.util.concurrent.atomic.AtomicReference<String?>(null)
+
+    /**
+     * objs, latest-wins (LINK.md › Objects): one slot on the io writer. A newer line replaces an unsent one; at most one
+     * write is ever queued for it. Only to a 1.0.0-final car (it pings with ts): an older one has no use for 15 lines a
+     * second. Road thread.
+     */
+    fun sendObjs(line: String) {
+        if (objs.getAndSet(line) != null) return // a write is already queued: it takes this line instead
+        writer.post {
+            val l = objs.getAndSet(null) ?: return@post
+            val p = player?.takeIf { it.v10 } ?: return@post
+            try { p.write(l) } catch (e: IOException) { p.close() }
+        }
+    }
+
+    // io thread: acts sent and not acked yet, kept across a reconnect for their 5 s (Resend).
+    private class Pend(val line: String, val first: Long) { var last = first; var n = 0 }
+    private val pending = LinkedHashMap<String, Pend>()
+    private val cids = CidSet() // the car's command ids: one set across reconnects, as the car resends across one
+
+    /** A Pixel act with its [cid]: sent now, then resent by [resend] until the car acks it. Any thread. */
+    private fun sendAct(cid: String, line: String) = io.post {
+        pending[cid] = Pend(line, SystemClock.elapsedRealtime())
+        player?.let { try { it.write(line) } catch (e: IOException) { it.close() } }
+        io.removeCallbacks(resend)
+        io.postDelayed(resend, 250)
+    }
+
+    /** Every 250 ms while an act waits for its ack. Only to a car that acks: an older one would run the act again. io thread. */
+    private val resend = object : Runnable {
+        override fun run() {
+            val now = SystemClock.elapsedRealtime()
+            pending.values.removeAll { Resend.over(it.first, it.n, now) }
+            val p = player?.takeIf { it.v10 && prefs(this@LinkService).getBoolean(K_FAST, true) }
+            if (p != null) for (a in pending.values) {
+                if (!Resend.due(a.first, a.last, a.n, now)) continue
+                try { p.write(a.line) } catch (e: IOException) { p.close(); break }
+                a.last = now; a.n++
+            }
+            if (pending.isNotEmpty()) io.postDelayed(this, 250)
+        }
+    }
+
+    /** stat {th, fps} every 5 s while Full Power runs (LINK.md › Pixel status). io thread, with the sensors. */
+    private val statTick = object : Runnable {
+        override fun run() {
+            val fps = ai.fps() // read every tick: the rate is over the last 5 s
+            if (Ai.state.isNotEmpty() && prefs(this@LinkService).getBoolean(K_STAT, true))
+                send(Wire.line("t" to "stat", "th" to getSystemService(PowerManager::class.java).currentThermalStatus, "fps" to fps))
+            io.postDelayed(this, 5000)
+        }
     }
 
     private fun sendToken(p: Player) {
@@ -664,6 +809,9 @@ class LinkService : Service(), LocationListener, SensorEventListener {
         placeAt = 0L; placeLoc = null; placeSent = null; nextSent = null
         io.removeCallbacks(calendarTick)
         io.post(calendarTick)
+        io.removeCallbacks(statTick)
+        ai.fps() // a new window: the first stat's rate isn't spread over the time the car was off
+        io.postDelayed(statTick, 5000)
         startFixes()
         main.post { ai.car(true) } // Full Power runs only with the car on
         val sm = getSystemService(SensorManager::class.java)
@@ -699,6 +847,7 @@ class LinkService : Service(), LocationListener, SensorEventListener {
 
     private fun stopSensors() {
         io.removeCallbacks(calendarTick)
+        io.removeCallbacks(statTick)
         getSystemService(LocationManager::class.java).run { removeUpdates(this@LinkService); unregisterGnssStatusCallback(gnss) }
         fixing = false; fixAcc = -1f; sats = -1
         getSystemService(SensorManager::class.java).unregisterListener(this)
@@ -978,6 +1127,7 @@ class LinkService : Service(), LocationListener, SensorEventListener {
     companion object {
         const val TAG = "AquaLink"
         const val PORT = 7014
+        const val VIDEO_PORT = 7016
         private const val CHANNEL = "link"
         private const val ID = 7014
         const val K_PAIR = "pair_secret"
@@ -1036,15 +1186,48 @@ class LinkService : Service(), LocationListener, SensorEventListener {
          * False when nothing was sent: no link, or inside the second (a refused act doesn't move the window).
          */
         fun act(a: String, q: String = ""): Boolean {
-            val s = sink ?: return false
+            val s = acts ?: return false
             if (!connected) return false
             synchronized(this) {
                 val now = SystemClock.elapsedRealtime()
                 if (actAt != 0L && now - actAt < 1000) return false
                 actAt = now
             }
-            s(Wire.line("t" to "act", "a" to a, "q" to q))
+            val cid = Wire.nonce().take(16) // 16 random hex: resends carry the same one, the car runs it once
+            s(cid, Wire.line("t" to "act", "a" to a, "q" to q, "cid" to cid))
             return true
+        }
+        @Volatile private var acts: ((String, String) -> Unit)? = null
+
+        const val K_MUSIC = "music_ctl" // the car's media and the Drive tab's music buttons
+        const val K_STAT = "stat" // stat to the car while Full Power runs
+        const val K_FAST = "link_fast" // 1.0.0 final: the 6 s dead rule and act resends (to a car that acks)
+        const val K_LIVE = "live_view" // 1.0.0 final: the parked live camera view on 7016
+        private const val DEAD_MS = 6000 // 1.0.0 final: no line from the car for 6 s = dead
+        private val COMMANDS = setOf("listen", "ask", "look", "msg_read", "msg_reply", "crash_cancel", "media")
+        private var mediaDenied = false // main thread: "no notification access" logged once
+
+        /**
+         * [a] (Music.action) on the Pixel's own media session, through MsgListener's notification access: the car's media
+         * and the Drive tab. Never the car's player. Null when done, else why not. Never logs what is playing. Main thread.
+         */
+        fun media(c: Context, a: String): String? {
+            if (!prefs(c).getBoolean(K_MUSIC, true)) return "Music control is off in Settings"
+            val list = try {
+                c.getSystemService(MediaSessionManager::class.java).getActiveSessions(ComponentName(c, MsgListener::class.java))
+            } catch (e: SecurityException) {
+                if (!mediaDenied) { mediaDenied = true; Log.i(TAG, "media: no notification access") }
+                return "Allow notification access: Settings › Messages to the car"
+            }
+            val mc = list.getOrNull(Music.pick(list.map { it.playbackState?.state ?: 0 })) ?: return "Nothing playing on the Pixel"
+            val playing = Music.playing(mc.playbackState?.state ?: 0)
+            val t = mc.transportControls
+            when (Music.action(a, playing)) {
+                "play" -> t.play(); "pause" -> t.pause(); "next" -> t.skipToNext(); "previous" -> t.skipToPrevious()
+                else -> return null
+            }
+            Log.i(TAG, "media: $a on the ${if (playing) "playing" else "top"} session of ${list.size}")
+            return null
         }
 
         /** act go, and a pinned one ("@lat,lng Name") goes into the recent list. */
