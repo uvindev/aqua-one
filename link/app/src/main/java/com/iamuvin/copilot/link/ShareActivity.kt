@@ -27,6 +27,7 @@ class ShareActivity : Activity() {
         super.onCreate(savedInstanceState)
         val text = intent?.takeIf { it.action == Intent.ACTION_SEND }?.getStringExtra(Intent.EXTRA_TEXT) // Share.parse cuts it
         if (text == null) { finish(); return }
+        window.setHideOverlayWindows(true) // no other app's overlay over the Send button (as PairActivity)
         Thread({ share(text) }, "link-share").start()
     }
 
@@ -42,7 +43,13 @@ class ShareActivity : Activity() {
             .setNegativeButton("Cancel") { _, _ -> done(null) }
             .setOnCancelListener { done(null) }
             .create()
-        d.setOnShowListener { d.getButton(AlertDialog.BUTTON_POSITIVE)?.filterTouchesWhenObscured = true } // no tapjacking
+        d.window?.setHideOverlayWindows(true)
+        d.setOnShowListener {
+            d.getButton(AlertDialog.BUTTON_POSITIVE)?.run { // no tapjacking: covered or partly covered touches are refused
+                filterTouchesWhenObscured = true
+                setOnTouchListener { _, e -> e.flags and android.view.MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED != 0 }
+            }
+        }
         d.show()
     } }
 
@@ -55,7 +62,7 @@ class ShareActivity : Activity() {
         val driving = LinkService.snap?.optString("s") == "driving"
         when (r) {
             is Share.YouTube -> if (!DriveActs.enabled("yt", r.id, driving, emptySet())) done("Parked only")
-                else confirm("A YouTube video, in the car's YouTube app") { LinkService.act("yt", r.id) }
+                else confirm("YouTube video ${r.id}, in the car's YouTube app") { LinkService.act("yt", r.id) }
             is Share.Coords -> go(c, r.la, r.lo, r.name)
             is Share.MapsLink -> {
                 val at = follow(r.url)
@@ -81,8 +88,22 @@ class ShareActivity : Activity() {
     }
 
     // A pinned go: DriveActs lets it through at any speed once the driver taps Send.
-    private fun go(c: Context, la: Double, lo: Double, name: String?) =
-        confirm(name?.takeIf { it.isNotBlank() } ?: String.format(java.util.Locale.US, "%.5f, %.5f", la, lo)) { LinkService.go(c, Rules.goQ(la, lo, name)) }
+    private fun go(c: Context, la: Double, lo: Double, name: String?) = confirm(where(la, lo, name)) { LinkService.go(c, Rules.goQ(la, lo, name)) }
+
+    /**
+     * What the driver confirms: the real place, never only the shared name (it is untrusted text, security review
+     * 2026-12-22). Coordinates and the distance from the car, then the name as a short one-line label.
+     */
+    private fun where(la: Double, lo: Double, name: String?): String {
+        val car = LinkService.snap?.let { s -> s.optDouble("la", Double.NaN) to s.optDouble("lo", Double.NaN) }
+        val km = car?.takeIf { !it.first.isNaN() && !it.second.isNaN() }?.let { (cla, clo) ->
+            FloatArray(1).also { android.location.Location.distanceBetween(cla, clo, la, lo, it) }[0] / 1000f }
+        val label = name?.replace(Regex("\\s+"), " ")?.trim()?.take(40)?.takeIf { it.isNotEmpty() }
+        return listOfNotNull(
+            String.format(java.util.Locale.US, "%.5f, %.5f", la, lo) + (km?.let { String.format(java.util.Locale.US, " · %.1f km from the car", it) } ?: ""),
+            label?.let { "Shared as: \"$it\"" },
+        ).joinToString("\n")
+    }
 
     private companion object {
         /**
