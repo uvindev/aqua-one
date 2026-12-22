@@ -16,7 +16,7 @@ if echo "$out" | grep -E '^w: ' ; then echo "verify: Kotlin warnings above"; exi
 # No secrets: a Telegram bot token or a Google API key in any repo file (tracked or new, not ignored),
 # and no bot token in any built APK.
 tok='[0-9]{8,10}:[A-Za-z0-9_-]{35}'
-if git grep -I -n -E --untracked -e "$tok" -e 'AIza[0-9A-Za-z_-]{35}' -- . ; then echo "verify: secret pattern in the repo (above)"; exit 1; fi
+if git grep -I -l -E --untracked -e "$tok" -e 'AIza[0-9A-Za-z_-]{35}' -- . ; then echo "verify: secret pattern in the files above (names only: a match is never printed)"; exit 1; fi
 # Messages (1.0 Part I) are the most private data in the app: their parser and listener never log, not even in debug.
 if grep -nE '\bLog\.[a-z]+\(' link/app/src/main/java/com/iamuvin/copilot/link/Msg.kt link/app/src/main/java/com/iamuvin/copilot/link/MsgListener.kt; then
   echo "verify: a Log call in the message files (above)"; exit 1; fi

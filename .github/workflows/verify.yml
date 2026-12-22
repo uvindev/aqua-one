@@ -20,6 +20,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (node24; v4 is node20, removed from hosted runners 2026-09)
         with:
           fetch-depth: 0 # gitleaks scans the whole history, as verify.sh does
+          persist-credentials: false # nothing here pushes: no token left in .git/config
 
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0 (node24)
         with:
@@ -51,7 +52,7 @@ jobs:
       - name: Secret patterns in the tree
         run: |
           tok='[0-9]{8,10}:[A-Za-z0-9_-]{35}'
-          if git grep -I -n -E --untracked -e "$tok" -e 'AIza[0-9A-Za-z_-]{35}' -- . ; then echo "verify: secret pattern in the repo (above)"; exit 1; fi
+          if git grep -I -l -E --untracked -e "$tok" -e 'AIza[0-9A-Za-z_-]{35}' -- . ; then echo "verify: secret pattern in the files above (names only: a match is never printed)"; exit 1; fi
 
       # Pinned binary, checksum-checked, over the full history (gitleaks-action scans only the pushed range).
       # .gitleaks.toml in the repo root is read as in verify.sh; no Maps key allowance here: CI has no key.
@@ -61,8 +62,9 @@ jobs:
         run: |
           cd "$RUNNER_TEMP"
           curl -fsSLO "https://github.com/gitleaks/gitleaks/releases/download/v$GL/gitleaks_${GL}_linux_x64.tar.gz"
-          curl -fsSLO "https://github.com/gitleaks/gitleaks/releases/download/v$GL/gitleaks_${GL}_checksums.txt"
-          sha256sum -c --ignore-missing "gitleaks_${GL}_checksums.txt"
+          # The expected hash is pinned here (checked against the release's checksums file 2026-12-22), not fetched beside
+          # the binary: a tampered release would need to match this commit too.
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  gitleaks_${GL}_linux_x64.tar.gz" | sha256sum -c -
           tar -xzf "gitleaks_${GL}_linux_x64.tar.gz" gitleaks
           cd "$GITHUB_WORKSPACE"
           "$RUNNER_TEMP/gitleaks" dir . --redact --no-banner -l warn
