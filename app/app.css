@@ -236,3 +236,10 @@ footer a { color: var(--text); display: inline-flex; align-items: center; min-he
 .button { white-space: nowrap; }
 .row { flex-wrap: wrap; }
 .row > * { flex: 1 1 auto; }
+
+/* 1.0: Cabin systems, arrival and one-tap places */
+.strip.left { justify-content: flex-start; }
+.strip .dot.amber { background: var(--amber); }
+.tgrid small { font-size: 14px; color: var(--text2); font-weight: 500; }
+.qp { display: flex; flex-wrap: wrap; gap: 8px; }
+.qp .button { flex: 1 1 calc(50% - 4px); min-height: 44px; overflow-wrap: anywhere; }

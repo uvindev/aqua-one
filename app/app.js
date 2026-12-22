@@ -75,7 +75,7 @@ function devGet(k, cb) {
 function devSet(k, v) { local(k, v); run('9.0', t => t.DeviceStorage.setItem(k, v)); }
 // Persist only #s= snapshots (the bot's own buttons), never start_param, and only inside Telegram (initData present).
 const trusted = () => { try { return fromHash && !!tg.initData; } catch { return false; } };
-const KEEP = 'v t c n p s k h la lo w tk td g d nav pt tr fu rm rk pl sl rd lm fp'.split(' ');
+const KEEP = 'v t c n p s k h la lo w tk td g d nav pt tr fu rm rk pl sl rd lm fp eta dm dla dlo mu vo ob'.split(' ');
 function saveSnap(o) {
   if (!trusted() || typeof o.t !== 'number') return;
   const c = {};
@@ -303,7 +303,7 @@ function freshness() {
   el.classList.toggle('live', !!live);
   el.hidden = false;
 }
-setInterval(freshness, 1000);
+setInterval(() => { freshness(); arrTick(); }, 1000);
 
 function render(s, ro) {
   $('empty').hidden = true;
@@ -389,6 +389,8 @@ function render(s, ro) {
   if (nav) put($('turn-t'), nav);
   $('dest').hidden = !d; $('turn').hidden = !nav; // render runs on every live message: a cleared route clears
   $('route').hidden = !d && !nav;
+  arrival(d ? s : null);
+  systems(s);
 
   // 6 Actions: keyboard launch only, read-only otherwise
   // Keyboard launch: sendData. Any other launch inside Telegram (the HQ card): actions go via the private chat.
@@ -405,6 +407,50 @@ function render(s, ro) {
   if (act && !actionsOn) { actionsOn = true; actions(); } else if (!act && !ro) $('hint').hidden = false;
 }
 let shownTr = undefined, shownPl = undefined, actionsOn = false;
+
+// 1.0 route (car C7): eta is the arrival as unix seconds, dm the metres left, dla/dlo where the route ends.
+// eta is in the future, so when() (no more than 2 min ahead) can't check it: an hour back to two days ahead.
+let arr = null;
+function arrival(s) {
+  const e = s ? num(s.eta) : null, n = nowS();
+  const eta = e !== null && e > n - 3600 && e < n + 2 * 86400 ? e : null;
+  const dm = s ? upTo(s.dm, 2e6) : null;
+  const la = s ? num(s.dla) : null, lo = s ? num(s.dlo) : null;
+  const pin = la !== null && lo !== null && Math.abs(la) <= 90 && Math.abs(lo) <= 180;
+  arr = eta !== null ? { eta, dm } : null;
+  $('arr').hidden = !arr;
+  if (arr) put($('arr-at'), clock(eta));
+  if (pin) $('dir').href = `https://www.google.com/maps/dir/?api=1&destination=${la.toFixed(5)},${lo.toFixed(5)}&travelmode=driving`;
+  $('dir-row').hidden = !pin;
+  arrTick();
+}
+// Every second with freshness(): minutes left from this phone's clock. A view that isn't live keeps the arrival time
+// but says it may have changed, since the car's traffic and route updates aren't reaching it.
+function arrTick() {
+  if (!arr) { $('arr-note').hidden = true; return; }
+  const left = Math.max(0, Math.round((arr.eta - nowS()) / 60));
+  const km = arr.dm === null ? '' : arr.dm < 1000 ? `${Math.round(arr.dm / 10) * 10} m` : `${(arr.dm / 1000).toFixed(arr.dm < 1e5 ? 1 : 0)} km`;
+  const txt = left < 1 ? 'Arriving' : left < 60 ? `${left} min` : hm(left);
+  const el = $('arr-left'), want = txt + '|' + km;
+  if (el.dataset.t !== want) {
+    el.dataset.t = want;
+    el.replaceChildren(...nums(txt), ...(km ? [Object.assign(document.createElement('small'), { textContent: ' ' + km })] : []));
+  }
+  const tt = shown && when(shown.s.t), live = liveAt ? Date.now() - liveAt < LIVE_S * 1000 : tt !== null && nowS() - tt < LIVE_S;
+  const note = live ? '' : 'From the last update. The car may have a newer arrival time.';
+  $('arr-note').hidden = !note; if (note && $('arr-note').textContent !== note) $('arr-note').textContent = note;
+}
+
+// Cabin systems: Captain's voice (mu, 1.0), the offline speech model (vo) and the OBD adapter (ob).
+function systems(s) {
+  const items = [];
+  if (typeof s.mu === 'boolean') items.push(li(s.mu ? 'Captain muted · safety calls still speak' : 'Captain speaking', s.mu ? 'amber' : 'live'));
+  if (typeof s.vo === 'boolean') items.push(li(s.vo ? 'Offline voice ready' : 'Offline voice loading', s.vo ? 'live' : 'off'));
+  const ob = typeof s.ob === 'string' && /^[a-z]{1,12}$/.test(s.ob) ? s.ob : ''; // a state word, never free text
+  if (ob) items.push(li(ob === 'none' ? 'OBD adapter not fitted' : `OBD adapter: ${ob}`, ob === 'none' ? 'off' : 'live'));
+  $('sys-list').replaceChildren(...items);
+  $('sys').hidden = !items.length;
+}
 // sl: the alert limit in use, a 50/70/100 chip or the road's legal limit. Chips send lim.
 function limit(sl, act) {
   for (const c of $('chips').children) { c.setAttribute('aria-pressed', +c.dataset.l === sl); c.disabled = !act; }
@@ -620,7 +666,12 @@ function tripOk(a) {
   if (!Array.isArray(a) || a.length < 8) return null;
   const v = a.slice(0, 8).map(num);
   if (v.some((x, i) => x === null || x < 0 || (i < 7 && x > TRMAX[i]))) return null;
-  return when(v[7]) ? v.map(Math.round) : null;
+  if (!when(v[7])) return null;
+  const out = v.map(Math.round);
+  // 0.9 flight report, appended by the car when it has them: Smooth Landing 0–100 (-1 = no stops scored), potholes hit, minutes of rain.
+  const opt = (i, max) => { const x = num(a[i]); return x !== null && x >= 0 && x <= max ? Math.round(x) : null; };
+  out.landing = opt(8, 100); out.potholes = opt(9, 999); out.rain = opt(10, 1440);
+  return out;
 }
 const score = r => Math.max(0, Math.min(100, 100 - 4 * r[5] - 4 * r[6] - 2 * r[4]));
 const hm = m => `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`;
@@ -636,7 +687,11 @@ function trips(r) {
     put($('tr-min'), hm(r[1]));
     put($('tr-top'), r[2] + ' km/h');
     put($('tr-avg'), r[3] + ' km/h');
-    $('tr-counts').replaceChildren(li(plural(r[5], 'harsh brake')), li(plural(r[6], 'harsh start')), li(`${r[4]} min over the limit`));
+    const extra = [];
+    if (r.landing !== null) extra.push(li(`Smooth Landing ${r.landing}`));
+    if (r.potholes !== null) extra.push(li(plural(r.potholes, 'pothole') + ' hit'));
+    if (r.rain) extra.push(li(`${r.rain} min of rain`, 'wx'));
+    $('tr-counts').replaceChildren(li(plural(r[5], 'harsh brake')), li(plural(r[6], 'harsh start')), li(`${r[4]} min over the limit`), ...extra);
     $('trip').hidden = false; $('trips-empty').hidden = true;
   }
   tripStore(trusted() ? r : null, hist); // a forged startapp trip is shown, never stored
@@ -714,6 +769,15 @@ function places(s) {
     el.append(tile('blue', 'M12 21s-7-6.2-7-11.5a7 7 0 0114 0C19 14.8 12 21 12 21z'), t, b); return el;
   }));
   $('pl-card').hidden = !pl.length; $('pl-none').hidden = !!pl.length;
+  // Home already has its own button above, so it isn't repeated here.
+  const quick = pl.filter(n => n.toLowerCase() !== 'home').slice(0, 4);
+  $('qp').replaceChildren(...quick.map(n => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'button tint blue'; b.textContent = n; b.setAttribute('aria-label', 'Go to ' + n);
+    b.addEventListener('click', () => send('go', n));
+    return b;
+  }));
+  $('qp').hidden = $('qp-l').hidden = !quick.length;
 }
 // Two taps: the first fixes the phone's position and shows it, the second sends it (a tap, so openTelegramLink has its gesture).
 let spQ = '';
