@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Defines "done" for this repo. The Claude Stop hook and CI both run it.
+# Defines "done" for this repo. The Claude Stop hook runs it. CI (.github/workflows/verify.yml) runs its unit test,
+# lint, build and secrets steps on every push; signing, release builds and MobSF need the Mac and run here only.
 # Exit non-zero on any failure. Keep it fast; edit freely.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -16,6 +17,9 @@ if echo "$out" | grep -E '^w: ' ; then echo "verify: Kotlin warnings above"; exi
 # and no bot token in any built APK.
 tok='[0-9]{8,10}:[A-Za-z0-9_-]{35}'
 if git grep -I -n -E --untracked -e "$tok" -e 'AIza[0-9A-Za-z_-]{35}' -- . ; then echo "verify: secret pattern in the repo (above)"; exit 1; fi
+# Messages (1.0 Part I) are the most private data in the app: their parser and listener never log, not even in debug.
+if grep -nE '\bLog\.[a-z]+\(' link/app/src/main/java/com/iamuvin/copilot/link/Msg.kt link/app/src/main/java/com/iamuvin/copilot/link/MsgListener.kt; then
+  echo "verify: a Log call in the message files (above)"; exit 1; fi
 # Dex strings are UTF-8; the binary manifest and resources.arsc may be UTF-16, so search both encodings.
 python3 - "$tok" app/build/outputs/apk/*/*.apk app/build/release/*.apk <<'PY' || { echo "verify: bot token pattern in an APK"; exit 1; }
 import re, sys, zipfile
@@ -40,8 +44,17 @@ if [ -x "$gl" ]; then
   # allows exactly that value (the extracted secret, anchored), from a temp config never in the repo. Any other key still
   # fails; this key in a repo file still fails the git grep above; the history scan below has no allowance. Tested
   # 2026-12-22: a different AIza key under build/ is caught, this key is not.
+  # Also skipped, by exact path only (Uvin, 2026-12-22): the two MobSF reports, whose dump of native-library strings
+  # (MediaPipe and ICU symbols) trips the generic rule. Every other file, the history and both APKs stay fully scanned.
   cfg="$tmp/gitleaks.toml"
-  printf '[extend]\nuseDefault = true\n' > "$cfg"
+  cat > "$cfg" <<'EOF'
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "MobSF reports (Uvin, 2026-12-22)"
+paths = ['''^(\./)?app/build/mobsf/report\.json$''', '''^(\./)?link/app/build/mobsf/report\.json$''']
+EOF
   if [ -n "$mapsk" ]; then cat >> "$cfg" <<EOF
 
 [[allowlists]]
