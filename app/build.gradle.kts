@@ -14,6 +14,9 @@ android {
         versionCode = 32
         versionName = "0.9.3"
         // The start of the build day (UTC): a wall clock before it is wrong (RTC lost), so trips wait for a fix or network time.
+        // Maps SDK key (1.0 live map): SDK-only, restricted to our packages + release SHA-1; from ~/.gradle/gradle.properties,
+        // never the repo. Empty when missing: the app builds and the map stays blank.
+        manifestPlaceholders["mapsKey"] = providers.gradleProperty("MAPS_SDK_KEY").getOrElse("")
         buildConfigField("long", "BUILD_TIME", "${System.currentTimeMillis() / 86_400_000L * 86_400_000L}L")
     }
 
@@ -54,6 +57,7 @@ android {
 dependencies {
     // Offline speech (tasks/lessons.md, 2026-12-01): Google's recognizer is disabled below Android 12 on the player.
     implementation("com.alphacephei:vosk-android:0.3.75")
+    implementation("com.google.android.gms:play-services-maps:20.1.0") // the live map (lessons.md 2026-12-22: free, AndroidX comes with it)
     testImplementation("junit:junit:4.13.2") // JVM tests only; nothing ships in the APK
 }
 
