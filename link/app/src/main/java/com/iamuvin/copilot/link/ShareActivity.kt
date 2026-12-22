@@ -1,6 +1,7 @@
 package com.iamuvin.copilot.link
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.location.Address
@@ -16,57 +17,74 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * Share to car (C4): text shared from Google Maps or YouTube becomes act go "@lat,lng Name" or act yt. Theme.NoDisplay,
- * so it finishes at once and works on a thread; the link service's process stays up meanwhile. Never logs the URL.
+ * Share to car (C4): text shared from Google Maps or YouTube becomes act go "@lat,lng Name" or act yt. It is exported
+ * (any app can send to it), so nothing reaches the car without a tap on Send in our own dialog (security review
+ * 2026-12-22), with touches filtered while another window covers it. Free text is geocoded parked only, as typed text
+ * is everywhere else. Translucent: the place is worked out on a thread, then the dialog. Never logs the URL.
  */
 class ShareActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val text = intent?.takeIf { it.action == Intent.ACTION_SEND }?.getStringExtra(Intent.EXTRA_TEXT) // Share.parse cuts it
-        val app = applicationContext
-        finish() // NoDisplay: before onResume, or Android throws
-        if (text != null) Thread({ share(app, text) }, "link-share").start()
+        if (text == null) { finish(); return }
+        Thread({ share(text) }, "link-share").start()
     }
 
-    private companion object {
-        val main = Handler(Looper.getMainLooper())
+    private val main = Handler(Looper.getMainLooper())
 
-        fun toast(c: Context, s: String) { main.post { Toast.makeText(c, s, Toast.LENGTH_SHORT).show() } }
+    private fun done(msg: String?) { main.post { if (msg != null) Toast.makeText(applicationContext, msg, Toast.LENGTH_SHORT).show(); finish() } }
 
-        fun share(c: Context, text: String) {
-            val r = Share.parse(text) ?: return toast(c, "Not a Maps or YouTube link")
-            if (!LinkService.connected) return toast(c, "Not linked to the car")
-            val driving = LinkService.snap?.optString("s") == "driving"
-            when (r) {
-                is Share.YouTube -> if (!DriveActs.enabled("yt", r.id, driving, emptySet())) toast(c, "Parked only") else sent(c, LinkService.act("yt", r.id))
-                is Share.Coords -> go(c, Rules.goQ(r.la, r.lo, r.name))
-                is Share.MapsLink -> {
-                    val at = follow(r.url)
-                    if (at != null) return go(c, Rules.goQ(at.first, at.second, r.name))
-                    // No coordinates anywhere on the way: the shared name (its first line, no URL) through the Geocoder.
-                    geocode(c, r.name ?: return toast(c, "Couldn't find that place"))
-                }
-                is Share.Place -> geocode(c, r.text) // anything else: the text alone, never a URL
+    /** "Send <label> to the car?": only Send sends. */
+    private fun confirm(label: String, send: () -> Boolean) { main.post {
+        if (isFinishing || isDestroyed) return@post
+        val d = AlertDialog.Builder(this).setTitle("Send to the car?").setMessage(label)
+            .setPositiveButton("Send") { _, _ -> done(sentLine(send())) }
+            .setNegativeButton("Cancel") { _, _ -> done(null) }
+            .setOnCancelListener { done(null) }
+            .create()
+        d.setOnShowListener { d.getButton(AlertDialog.BUTTON_POSITIVE)?.filterTouchesWhenObscured = true } // no tapjacking
+        d.show()
+    } }
+
+    private fun sentLine(ok: Boolean) = if (ok) "Sent to the car" else if (LinkService.connected) "Try again in a second" else "Not linked to the car"
+
+    private fun share(text: String) {
+        val c = applicationContext
+        val r = Share.parse(text) ?: return done("Not a Maps or YouTube link")
+        if (!LinkService.connected) return done("Not linked to the car")
+        val driving = LinkService.snap?.optString("s") == "driving"
+        when (r) {
+            is Share.YouTube -> if (!DriveActs.enabled("yt", r.id, driving, emptySet())) done("Parked only")
+                else confirm("A YouTube video, in the car's YouTube app") { LinkService.act("yt", r.id) }
+            is Share.Coords -> go(c, r.la, r.lo, r.name)
+            is Share.MapsLink -> {
+                val at = follow(r.url)
+                if (at != null) return go(c, at.first, at.second, r.name)
+                // No coordinates anywhere on the way: the shared name (its first line, no URL) through the Geocoder.
+                geocode(c, r.name ?: return done("Couldn't find that place"))
             }
+            // Free text: geocoded like a typed search, so parked only (LINK.md: free text is parked only).
+            is Share.Place -> if (driving) done("Parked only") else geocode(c, r.text)
         }
+    }
 
-        /** [text] (no URL in it) through the Pixel's Geocoder; the car only ever gets "@lat,lng Name". */
-        fun geocode(c: Context, text: String) {
-            if (!Geocoder.isPresent()) return toast(c, "Couldn't find that place")
-            Geocoder(c).getFromLocationName(text, 1, object : Geocoder.GeocodeListener {
-                override fun onGeocode(list: MutableList<Address>) {
-                    val a = list.firstOrNull() ?: return toast(c, "Couldn't find that place")
-                    go(c, Rules.goQ(a.latitude, a.longitude, text))
-                }
-                override fun onError(msg: String?) = toast(c, "Couldn't find that place")
-            })
-        }
+    /** [text] (no URL in it) through the Pixel's Geocoder; the car only ever gets "@lat,lng Name". */
+    private fun geocode(c: Context, text: String) {
+        if (!Geocoder.isPresent()) return done("Couldn't find that place")
+        Geocoder(c).getFromLocationName(text, 1, object : Geocoder.GeocodeListener {
+            override fun onGeocode(list: MutableList<Address>) {
+                val a = list.firstOrNull() ?: return done("Couldn't find that place")
+                go(c, a.latitude, a.longitude, text)
+            }
+            override fun onError(msg: String?) { done("Couldn't find that place") }
+        })
+    }
 
-        // A pinned go: DriveActs lets it through at any speed (one tap, no typing).
-        fun go(c: Context, q: String) = sent(c, LinkService.go(c, q))
+    // A pinned go: DriveActs lets it through at any speed once the driver taps Send.
+    private fun go(c: Context, la: Double, lo: Double, name: String?) =
+        confirm(name?.takeIf { it.isNotBlank() } ?: String.format(java.util.Locale.US, "%.5f, %.5f", la, lo)) { LinkService.go(c, Rules.goQ(la, lo, name)) }
 
-        fun sent(c: Context, ok: Boolean) = toast(c, if (ok) "Sent to the car" else if (LinkService.connected) "Try again in a second" else "Not linked to the car")
-
+    private companion object {
         /**
          * Coordinates behind a short Maps link: each redirect hop by hand (at most Share.HOPS), only to hops Share.mayFollow
          * allows, 5 s timeouts, the Location header only, never a body. Stops at the first URL that holds coordinates.
