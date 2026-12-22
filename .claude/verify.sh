@@ -34,14 +34,28 @@ PY
 # binary manifest (UTF-16 strings) are written out as text and scanned too.
 gl=$(command -v gitleaks || echo /opt/homebrew/bin/gitleaks)
 if [ -x "$gl" ]; then
-  "$gl" dir . --redact --no-banner -l warn || { echo "verify: gitleaks finding in the working tree"; exit 1; }
-  "$gl" git . --redact --no-banner -l warn || { echo "verify: gitleaks finding in the git history"; exit 1; }
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/verify-apk.XXXXXX"); trap 'rm -rf "$tmp"' EXIT
+  mapsk=$(sed -nE 's/^MAPS_SDK_KEY=([A-Za-z0-9_-]+)$/\1/p' "$HOME/.gradle/gradle.properties" 2>/dev/null | tail -1)
+  # Gradle copies the same Maps SDK key into ignored build/ output (merged manifests, lint models). The working-tree scan
+  # allows exactly that value (the extracted secret, anchored), from a temp config never in the repo. Any other key still
+  # fails; this key in a repo file still fails the git grep above; the history scan below has no allowance. Tested
+  # 2026-12-22: a different AIza key under build/ is caught, this key is not.
+  cfg="$tmp/gitleaks.toml"
+  printf '[extend]\nuseDefault = true\n' > "$cfg"
+  if [ -n "$mapsk" ]; then cat >> "$cfg" <<EOF
+
+[[allowlists]]
+description = "Maps SDK key (Uvin, 2026-12-22)"
+regexTarget = "secret"
+regexes = ['''^$mapsk\$''']
+EOF
+  fi
+  "$gl" dir . -c "$cfg" --redact --no-banner -l warn || { echo "verify: gitleaks finding in the working tree"; exit 1; }
+  "$gl" git . --redact --no-banner -l warn || { echo "verify: gitleaks finding in the git history"; exit 1; } # no allowance here
   # The Maps SDK key ships in every release APK's manifest by design (Uvin, 2026-12-22): it is restricted to Maps SDK
   # for Android and our two packages + the release SHA-1. That exact value, read from ~/.gradle/gradle.properties at
   # scan time (never written into the repo), is blanked in the decoded manifest only. Any other AIza key, or this one
   # anywhere else in an APK (dex, resources), still fails.
-  mapsk=$(sed -nE 's/^MAPS_SDK_KEY=(.+)$/\1/p' "$HOME/.gradle/gradle.properties" 2>/dev/null | tail -1)
   for apk in app/build/outputs/apk/*/*.apk link/app/build/outputs/apk/*/*.apk; do
     [ -f "$apk" ] || continue
     rm -rf "$tmp/x"; unzip -qo "$apk" -d "$tmp/x"

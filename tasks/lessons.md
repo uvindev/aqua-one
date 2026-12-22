@@ -104,4 +104,19 @@ Dependency security check (no versions bumped; each bump is Uvin's call):
 - **No Android Auto (decided 2026-12-22).** Projection would hide the cockpit and take the player's only Wi-Fi radio, as CarPlay does; and Android Auto runs a sideloaded Car App Library app only from a trusted source such as Play (its "unknown sources" option doesn't cover those). Its main extra, messages read aloud and answered by voice, comes into Aqua One instead (1.0 Part I).
 - **Maps SDK key in the APK (Uvin, 2026-12-22).** The key is the existing "Maps Platform API Key" (Maps SDK for Android only; com.iamuvin.copilot and com.iamuvin.copilot.link with the release SHA-1), Keychain item aqua-one-maps-sdk, written to ~/.gradle/gradle.properties without printing it. It ships in each release APK's manifest by design, so verify.sh blanks exactly that value, read from gradle.properties at scan time, in the decoded manifest only; any other AIza key, or this one elsewhere in an APK, still fails. The value never goes into the repo.
 - **Guest welcome: one welcome only (Uvin, 2026-12-22).** The name is typed in the Pixel app while parked and arrives as act welcome; it is used for that one announcement and dropped: no prefs, no list, no "welcome back", nothing across trips (CLAUDE.md's passenger rule holds). The car's keyboard, voice and Telegram /welcome ways in are not built.
+- **Libraries: CameraX, ML Kit and MediaPipe in the Link app only (0.10 Full Power, from the 2026-12-21 brief).**
+  - What: CameraX 1.7.0 (camera2, lifecycle, view), ML Kit face 16.1.7, object 17.0.2 and text 16.0.1 (the bundled models, no Play download), and MediaPipe tasks-audio 1.5.0 with `assets/yamnet.tflite`.
+  - Reason: on-device face, object, text and sound models, offline, with no network or per-call cost. The platform has no equivalent.
+  - The car app stays platform-only.
+  - Cost:
+    - The Link release APK grows from 600,203 B to 79,113,093 B. Almost all of it is native libraries, stored uncompressed at minSdk 34 (`jniLibs.useLegacyPackaging = true` would compress them; Uvin's call), plus about 9 MB of models.
+    - AndroidX lifecycle 2.5.1 now comes in transitively, so `getLifecycle()` is a Java method there.
+  - R8 needs two app rules (`link/app/proguard-rules.pro`): keep `com.google.mediapipe.**`, whose native graph calls Java by name, and keep the fields of protobuf-lite messages; plus R8's two generated `-dontwarn` lines for protos tasks-audio doesn't ship.
+  - A green `assembleRelease` doesn't prove the keep rules hold at runtime. The log line `siren: listening` on the Pixel does, and `siren: no classifier (…)` means the rules are short.
+
+## 2026-12-22 CameraX unbind(UseCase) in concurrent mode
+
+- **What went wrong (review, before any device run):** leaving Full Power with both cameras bound would have crashed the Link app at the end of every drive (and with it crash detection), on a Pixel with a concurrent front+back pair.
+- **Root cause:** CameraX 1.7.0 throws UnsupportedOperationException on `unbind(UseCase)` while the camera mode is concurrent, and only `unbindAll()` resets the mode; a single-camera bind also leaves the mode stuck, so the pair never came back.
+- **Rule:** with CameraX, always `unbindAll()` and rebind the wanted set; never unbind a single use case. Read the library's behaviour (javap on the jar) before trusting an API on a device we can't test on yet.
 
