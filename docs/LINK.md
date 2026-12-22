@@ -127,6 +127,42 @@ X→P {"t":"ok","v":3,"device":"Pixel 8a"}                        or {"t":"bad"}
 
 **Telegram on the Pixel.** Crash Call (and Leave-by in 0.11) use `sendMessage` to the chat from `tg`, with the bot token from `SetupActivity`. Without a token or chat the Pixel shows the failure in its notification. 3 s connect and 10 s read timeouts.
 
+## 1.0: the Pixel as a remote, messages, AI alerts
+
+**Acts in two sets (both sides, `Acts.allowed` on the car, `DriveActs.enabled` on the Pixel).** At most one `act` a second.
+
+| Set | Acts |
+|---|---|
+| One tap, any speed | `home`; `go` with a saved place name (any case) or `@lat,lng Name`; `status`; `brief`; `lim`; `talk`; `mute` |
+| Parked only (typing or moving pictures) | `say`, `sp`, `fuel`, `done`, `spin`, `yt`, `welcome`; `go` with free text |
+
+At 5 km/h or more the car refuses only the parked set, `acted {ok:false, why:"moving"}`. The 0.8.3 allowlist grows by `talk`, `mute`, `yt`, `welcome`.
+- `talk` {q}: words said on the Pixel's on-device recogniser. The car treats them as said in the car (the intent table, with the in-car moving rules: "show me the car" while moving is refused), else asks Gemini. Every reply the car speaks for a `talk` also goes back as `said`.
+- `mute` {q: "on" | "off" | ""}: Captain stops non-safety speech (speed, crash, fatigue, siren and collision always speak). The snap carries `mu`.
+- `yt` {q}: a YouTube video id, exactly `[A-Za-z0-9_-]{11}`; parked only; the car opens it in the YouTube app, never a raw URL.
+- `welcome` {q}: a guest's name (letters and spaces, at most 30), parked only (it was typed).
+
+**New Pixel → car**
+
+| `t` | Fields | When |
+|---|---|---|
+| `msg` | `id` (12 hex), `from` (≤ 40, emoji removed), `app` (WhatsApp, Messages, Telegram) | a new message notification while linked; no text |
+| `msg_text` | `id`, `text` (≤ 300) | the answer to `msg_read` |
+| `msg_sent` | `id`, `ok` | the answer to `msg_reply` |
+| `alert` | `k`, `v?` | Pixel AI warning (see the 0.9 row above) |
+
+**New car → Pixel**
+
+| `t` | Fields | When |
+|---|---|---|
+| `said` | `text` (≤ 400) | what Captain said in reply to a `talk`, for the Pixel's screen |
+| `msg_read` | `id` | "read it", or a tap on the message chip |
+| `msg_reply` | `id`, `text` (≤ 200) | only after the driver said "yes" to "Send '…' to X?"; the Pixel answers through the notification's RemoteInput |
+
+**Snap keys (1.0):** `eta` (unix s) and `dm` (metres left) while the flight has a route; `dla`/`dlo` (destination); `mu` (bool, Captain muted). PENDING in `snapshot_keys.py` until the Mini App renders them.
+
+**Message privacy.** Message text crosses only the sealed link, and only when asked (`msg_read`). It is never logged, stored, put in a snap, sent to Telegram or Supabase. A reply goes only after a spoken "yes".
+
 ## Captain Aqua (Gemini, free tier)
 
 - **Request:** REST `generateContent` on `gemini-flash-latest`, with the key as the `x-goog-api-key` header and no `X-Android-*` headers. The key is bound to a service account and works only with the Gemini API. 3 s connect timeout, 10 s read timeout.
