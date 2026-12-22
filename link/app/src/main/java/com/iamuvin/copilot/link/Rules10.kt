@@ -1,0 +1,372 @@
+package com.iamuvin.copilot.link
+
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import kotlin.math.abs
+
+/**
+ * Share to car (C4): a Google Maps place or a YouTube video out of shared text. No network here: the caller follows a
+ * short link only when [mayFollow] allows it, and parses where it lands again.
+ * The URL shapes are [UNVERIFIED]: taken from shares seen in 2026 (maps.app.goo.gl/…, goo.gl/maps/…,
+ * /maps/place/NAME/@LAT,LNG,17z/data=…!3dLAT!4dLNG, ?q=LAT,LNG, ?api=1&query=LAT%2CLNG, youtu.be/ID?si=…,
+ * /watch?…&v=ID, /shorts/ID), not from a Google spec, and Google changes them without notice.
+ */
+object Share {
+    sealed class Result
+    class MapsLink(val url: String, val name: String?) : Result()
+    class Coords(val la: Double, val lo: Double, val name: String?) : Result()
+    class YouTube(val id: String) : Result()
+
+    private val URL = Regex("""https?://\S+""", RegexOption.IGNORE_CASE)
+    private val PARTS = Regex("""^([A-Za-z]+)://([^/?#]*)([^?#]*)(?:\?([^#]*))?""") // scheme, authority, path, query
+    private val ID = Regex("""[A-Za-z0-9_-]{11}""")
+    private const val NUM = """(-?\d{1,3}(?:\.\d+)?)(?![\d.])"""
+    private val BANG = Regex("""!3d$NUM!4d$NUM""")
+    private val AT = Regex("""@$NUM,$NUM""")
+    private val Q = Regex("""[?&](?:q|query|ll)=$NUM(?:,|%2C)$NUM""", RegexOption.IGNORE_CASE)
+
+    /** The first URL in [text] as a [Result]: YouTube, a Maps link with coordinates in it ([Coords]) or without ([MapsLink]); else null. https only. */
+    // ponytail: only the first URL counts, and the name is the first line without a URL, never the /place/NAME/ segment.
+    fun parse(text: String): Result? {
+        val url = URL.find(text)?.value ?: return null
+        val (host, path, query) = https(url) ?: return null
+        youTubeId(host, path, query)?.let { return YouTube(it) }
+        if (!maps(host, path)) return null
+        val name = text.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() && !URL.containsMatchIn(it) }
+        val c = coordsFromUrl(url) ?: return MapsLink(url, name)
+        return Coords(c.first, c.second, name)
+    }
+
+    /** (lat, lng) written in a Maps URL: !3dLAT!4dLNG first (the place itself), then @LAT,LNG (the view), then q= / query= / ll=. Out of range is null. */
+    fun coordsFromUrl(url: String): Pair<Double, Double>? {
+        for (r in listOf(BANG, AT, Q)) {
+            val m = r.find(url) ?: continue
+            val la = m.groupValues[1].toDouble()
+            val lo = m.groupValues[2].toDouble()
+            if (la in -90.0..90.0 && lo in -180.0..180.0) return la to lo
+        }
+        return null
+    }
+
+    /** A redirect hop the Pixel may follow: https, a bare Maps host (no user info, port or backslash), and /maps… on goo.gl and google.com. */
+    fun mayFollow(url: String): Boolean = https(url)?.let { (host, path) -> maps(host, path) } ?: false
+
+    /** (lowercased host, path, query) of an https URL whose authority is a bare host, else null. */
+    private fun https(url: String): Triple<String, String, String>? {
+        val (scheme, auth, path, query) = PARTS.find(url)?.destructured ?: return null
+        if (!scheme.equals("https", true) || auth.isEmpty() || auth.any { it == '@' || it == '\\' || it == ':' }) return null
+        return Triple(auth.lowercase(), path, query)
+    }
+
+    private fun maps(host: String, path: String) = when (host) {
+        "maps.app.goo.gl", "maps.google.com" -> true
+        "goo.gl", "google.com", "www.google.com" -> path == "/maps" || path.startsWith("/maps/")
+        else -> false
+    }
+
+    private fun youTubeId(host: String, path: String, query: String): String? = when (host) {
+        "youtu.be" -> path.removePrefix("/").removeSuffix("/")
+        "youtube.com", "www.youtube.com", "m.youtube.com" -> when {
+            path == "/watch" -> query.split('&').firstOrNull { it.startsWith("v=") }?.substring(2)
+            path.startsWith("/shorts/") -> path.removePrefix("/shorts/").removeSuffix("/")
+            else -> null
+        }
+        else -> null // music.youtube.com is the Pixel's own Bluetooth music, never the car
+    }?.takeIf { ID.matches(it) }
+}
+
+/**
+ * The Pixel's Drive tab (C1), a mirror of the car's act rules: which controls are enabled. The car's own check is the
+ * one that counts (it answers acted ok:false why:"moving"); this only greys buttons.
+ */
+object DriveActs {
+    val ANY_SPEED = setOf("home", "status", "brief", "lim", "talk", "mute")
+    val PARKED = setOf("say", "sp", "fuel", "done", "spin", "yt")
+    private val PIN = Regex("""^@(-?\d{1,2}(?:\.\d+)?),(-?\d{1,3}(?:\.\d+)?)(?: .*)?$""")
+
+    /**
+     * [a] with [q] while [driving]: ANY_SPEED always, PARKED only parked. `go` to "@lat,lng Name", "home" or a saved
+     * place name (exact, as the car sent it in `places`) at any speed; free text parked only; a blank `go` never. Unknown actions never.
+     */
+    fun enabled(a: String, q: String, driving: Boolean, places: Set<String>): Boolean = when (a) {
+        in ANY_SPEED -> true
+        in PARKED -> !driving
+        "go" -> q.isNotBlank() && (!driving || pinned(q.trim(), places))
+        else -> false
+    }
+
+    private fun pinned(q: String, places: Set<String>): Boolean {
+        if (q == "home" || q in places) return true
+        val m = PIN.matchEntire(q) ?: return false
+        return m.groupValues[1].toDouble() in -90.0..90.0 && m.groupValues[2].toDouble() in -180.0..180.0
+    }
+}
+
+/** Microphone owners by priority: a crash countdown's "cancel" over Talk and the car's listen over the siren classifier. */
+object Mic {
+    const val NONE = 0
+    const val SIREN = 1
+    const val TALK = 2 // Talk and the car's listen
+    const val CRASH = 3
+}
+
+/** The one microphone owner (Link integration). Called from the io, main and audio threads. */
+// ponytail: a preempted owner doesn't get the mic back when the higher one releases; the caller restarts it if it wants.
+class MicOwner {
+    private var h = Mic.NONE
+    private var pre: Int? = null
+
+    /** Who holds the mic now, [Mic.NONE] for nobody. */
+    val holder: Int @Synchronized get() = h
+
+    /** Granted when nobody holds it or [who] ranks at least as high; a higher [who] preempts the holder (see [preempted]). */
+    @Synchronized fun request(who: Int): Boolean {
+        if (h != Mic.NONE && who < h) return false
+        if (h != Mic.NONE && who > h) pre = h
+        h = who
+        return true
+    }
+
+    /** Frees the mic only if [who] holds it, so a preempted siren can't free the crash's mic. */
+    @Synchronized fun release(who: Int) { if (h == who) h = Mic.NONE }
+
+    /** The owner the last [request] took the mic from, for the caller to stop; once, then null. */
+    @Synchronized fun preempted(): Int? = pre.also { pre = null }
+}
+
+/** Leave-by (0.11): when to leave for a calendar event, and when to ask Routes (60 and 20 min before, at most twice per event). */
+object LeaveBy {
+    const val SPARE_MS = 5 * 60_000L          // the knob: minutes to walk to the car and park at the other end
+    val CHECKS_MIN = intArrayOf(60, 20)       // Routes asks, minutes before the start
+    const val CHECK_WINDOW_MS = 5 * 60_000L   // a check is due this long after its minute, so a late alarm still runs it
+    private val HM = DateTimeFormatter.ofPattern("HH:mm")
+
+    /** The event start minus the drive ([driveS] seconds, from Routes) minus [SPARE_MS]. */
+    fun leaveBy(startMs: Long, driveS: Long): Long = startMs - driveS * 1000 - SPARE_MS
+
+    /** 60 or 20 when [now] is in [start − N min, start − N min + 5 min) and N is not in [done], else null. */
+    fun due(startMs: Long, now: Long, done: Set<Int>): Int? =
+        CHECKS_MIN.firstOrNull { n -> n !in done && now - (startMs - n * 60_000L) in 0 until CHECK_WINDOW_MS }
+
+    /** "Leave by 08:15 for Dentist at 09:00 (40 min)", 24-hour clock in [zone]. */
+    fun line(title: String, leaveMs: Long, startMs: Long, driveMin: Int, zone: ZoneId): String =
+        "Leave by ${hm(leaveMs, zone)} for $title at ${hm(startMs, zone)} ($driveMin min)"
+
+    private fun hm(ms: Long, zone: ZoneId) = HM.format(Instant.ofEpochMilli(ms).atZone(zone))
+}
+
+/**
+ * Full Power step-down (0.10) by PowerManager thermal status. Vision goes at MODERATE, the camera and sound AI at
+ * SEVERE. Crash detection (accelerometer + GPS) is never gated by heat: no function here may switch it off.
+ */
+object Thermal {
+    // PowerManager.THERMAL_STATUS_* values.
+    const val NONE = 0
+    const val LIGHT = 1
+    const val MODERATE = 2
+    const val SEVERE = 3
+    const val CRITICAL = 4
+    const val EMERGENCY = 5
+    const val SHUTDOWN = 6
+
+    fun fullPower(charging: Boolean, status: Int) = charging && status < SEVERE
+    fun vision(status: Int) = status < MODERATE
+    fun cameraAndSound(status: Int) = status < SEVERE
+}
+
+/** Camera time-sharing (0.10) when the Pixel has no concurrent front + back pair: (front, back). */
+object Cameras {
+    // The knobs: the driver's face matters most at night and on long drives; the road the rest of the time.
+    const val NIGHT_FROM = 21
+    const val NIGHT_TO = 5
+    const val LONG_DRIVE_MIN = 90
+
+    /** Both when [concurrent]; else the front from 21:00 to 04:59 or after 90 min driving, the back otherwise (exactly one). */
+    fun plan(concurrent: Boolean, hour: Int, drivingMin: Int): Pair<Boolean, Boolean> {
+        if (concurrent) return true to true
+        val front = hour >= NIGHT_FROM || hour < NIGHT_TO || drivingMin >= LONG_DRIVE_MIN
+        return front to !front
+    }
+}
+
+/**
+ * Guardian Eye (0.10) on ML Kit face frames. The yaw baseline is the median yaw of the 30 s from the first face frame
+ * with a yaw. At 20 km/h or more: both eyes under 0.3 for 1.5 s is "fatigue2" (once per closure); closures of 0.5 s or
+ * more (first to last closed frame) are counted at their end, and 3 starting within 60 s (inclusive) is "fatigue1",
+ * then the count starts again; yaw more than 30° off the baseline for 3 s is "distract" (once per turn-away). A null
+ * or NaN eye counts as open, a null or NaN yaw as looking ahead. No face: nothing is said, an eye closure ends uncounted, and
+ * the turn-away timer keeps running for up to 30 s (a head turned far loses the face) and resets after 30 s. Below 20 km/h nothing is said and the timers reset, but
+ * the baseline keeps building.
+ */
+class Fatigue {
+    private var baseFrom: Long? = null
+    private val yaws = ArrayList<Float>()
+    var baseline: Float? = null; private set
+    private var lastFace: Long? = null
+    private var closedSince: Long? = null
+    private var lastClosed = 0L
+    private var longFired = false
+    private val closures = ArrayDeque<Long>() // start times of counted closures
+    private var awaySince: Long? = null
+    private var awayFired = false
+
+    fun feed(tMs: Long, kmh: Float, face: Boolean, leftOpen: Float?, rightOpen: Float?, yaw: Float?): String? {
+        if (!face) {
+            closedSince = null; longFired = false // "continuously closed" needs every frame seen, so a lost face ends a closure uncounted
+            val seen = lastFace
+            if (seen != null && tMs - seen >= NO_FACE_MS) reset()
+            return null
+        }
+        lastFace = tMs
+        val y = yaw?.takeIf { it.isFinite() }
+        if (baseline == null && y != null) {
+            val from = baseFrom ?: tMs.also { baseFrom = it }
+            if (tMs - from < BASELINE_MS) yaws += y else baseline = median(yaws)
+        }
+        if (kmh < MIN_KMH) { reset(); return null }
+        val closed = leftOpen != null && rightOpen != null && leftOpen < CLOSED && rightOpen < CLOSED
+        return eyes(tMs, closed) ?: look(tMs, y)
+    }
+
+    private fun eyes(t: Long, closed: Boolean): String? {
+        val since = closedSince
+        if (closed) {
+            lastClosed = t
+            if (since == null) { closedSince = t; return null }
+            if (!longFired && t - since >= LONG_CLOSE_MS) { longFired = true; return "fatigue2" }
+            return null
+        }
+        if (since == null) return null
+        closedSince = null; longFired = false
+        if (lastClosed - since < CLOSURE_MS) return null
+        closures.addLast(since)
+        while (closures.first() < since - WINDOW_MS) closures.removeFirst()
+        if (closures.size < CLOSURES) return null
+        closures.clear()
+        return "fatigue1"
+    }
+
+    private fun look(t: Long, yaw: Float?): String? {
+        val b = baseline
+        if (b == null || yaw == null || abs(yaw - b) <= AWAY_DEG) { awaySince = null; awayFired = false; return null }
+        val since = awaySince ?: t.also { awaySince = it }
+        if (awayFired || t - since < AWAY_MS) return null
+        awayFired = true
+        return "distract"
+    }
+
+    private fun reset() { closedSince = null; longFired = false; awaySince = null; awayFired = false }
+
+    private fun median(v: List<Float>): Float {
+        val s = v.sorted()
+        return if (s.size % 2 == 1) s[s.size / 2] else (s[s.size / 2 - 1] + s[s.size / 2]) / 2
+    }
+
+    companion object {
+        // Calibration knobs (todo 0.10). The real Pixel session with a face in front of the camera tunes these.
+        const val MIN_KMH = 20f
+        const val CLOSED = 0.3f
+        const val LONG_CLOSE_MS = 1500L
+        const val CLOSURE_MS = 500L
+        const val CLOSURES = 3
+        const val WINDOW_MS = 60_000L
+        const val AWAY_DEG = 30f
+        const val AWAY_MS = 3000L
+        const val NO_FACE_MS = 30_000L
+        const val BASELINE_MS = 30_000L
+    }
+}
+
+/** Siren Alert (0.10): YAMNet siren score in two windows in a row at speed, not paused (Captain listening), then a cooldown. */
+class SirenGate(private val threshold: Float = 0.5f, private val minKmh: Float = 10f, private val cooldownMs: Long = 60_000L) {
+    private var prevHot = false
+    private var lastFire: Long? = null
+
+    /** One classifier window: true when this and the previous window were hot and [cooldownMs] has passed since the last true. */
+    fun feed(score: Float, kmh: Float, now: Long, paused: Boolean): Boolean {
+        val hot = !paused && kmh >= minKmh && score >= threshold
+        val pair = hot && prevHot
+        prevHot = hot
+        val last = lastFire
+        if (!pair || (last != null && now - last < cooldownMs)) return false
+        lastFire = now
+        prevHot = false // the next alert needs a fresh pair
+        return true
+    }
+}
+
+/**
+ * Forward collision warning (0.10) from the tracked box's height: time to contact = h / (dh/dt), dh/dt a least-squares
+ * line over the last 1 s (3 samples or more). Warns once per approach; re-arms when the time to contact goes over 4 s
+ * (or the box stops growing) or the box is [lost].
+ */
+// ponytail: box height alone, no lane or ego-motion model; a car cutting in close and shrinking reads as safe.
+class Ttc {
+    private val hs = ArrayDeque<Pair<Long, Float>>()
+    private var armed = true
+
+    /** [h] box height and [cx] box centre x as fractions of the frame, [kmh] our speed. True once when a warning is due. */
+    fun feed(tMs: Long, h: Float, cx: Float, kmh: Float): Boolean {
+        if (!h.isFinite() || !cx.isFinite()) return false
+        hs.addLast(tMs to h)
+        while (hs.first().first < tMs - FIT_MS) hs.removeFirst()
+        val ttc = ttc()
+        if (ttc > REARM_S) armed = true
+        if (!armed || kmh < MIN_KMH || cx < CX_FROM || cx > CX_TO || h <= MIN_H || ttc <= 0.0 || ttc >= WARN_S) return false
+        armed = false
+        return true
+    }
+
+    /** The box is gone (or a different one): forget it and re-arm. */
+    fun lost() { hs.clear(); armed = true }
+
+    // Seconds to contact by the newest height, +Inf with too few samples or a box that isn't growing.
+    private fun ttc(): Double {
+        if (hs.size < MIN_SAMPLES) return Double.POSITIVE_INFINITY
+        val t0 = hs.first().first
+        val mt = hs.sumOf { (it.first - t0) / 1000.0 } / hs.size
+        val mh = hs.sumOf { it.second.toDouble() } / hs.size
+        var num = 0.0
+        var den = 0.0
+        for ((t, h) in hs) { val dt = (t - t0) / 1000.0 - mt; num += dt * (h - mh); den += dt * dt }
+        if (den == 0.0 || num <= 0.0) return Double.POSITIVE_INFINITY
+        return hs.last().second / (num / den)
+    }
+
+    companion object {
+        // Calibration knobs: a real drive's box heights beat these.
+        const val MIN_KMH = 30f
+        const val CX_FROM = 1f / 3
+        const val CX_TO = 2f / 3
+        const val MIN_H = 0.15f
+        const val WARN_S = 2.0
+        const val REARM_S = 4.0
+        const val FIT_MS = 1000L
+        const val MIN_SAMPLES = 3
+    }
+}
+
+/** Speed sign reading (0.10): a Sri Lankan limit read twice within 3 s, said once until another limit is confirmed or 30 s pass. */
+class Signs {
+    private val seen = HashMap<Int, Long>() // the last time each limit was read
+    private var said: Int? = null
+    private var saidAt = 0L
+
+    /** One OCR'd number: the limit when it is confirmed now, else null. */
+    fun feed(value: Int, now: Long): Int? {
+        if (value !in LIMITS) return null
+        val prev = seen.put(value, now)
+        if (prev == null || now - prev > PAIR_MS) return null
+        if (value == said && now - saidAt < REPEAT_MS) return null
+        said = value
+        saidAt = now
+        return value
+    }
+
+    companion object {
+        val LIMITS = setOf(40, 50, 60, 70, 80, 100)
+        const val PAIR_MS = 3000L
+        const val REPEAT_MS = 30_000L
+    }
+}
