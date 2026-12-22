@@ -126,4 +126,105 @@ object Intents {
             (places + "home").flatMap { listOf(it, "navigate to $it", "take me to $it", "go to $it") }).distinct()
 
     fun ids(): List<String> = ALL.map { it.id }
+
+    // ---- Gemini's answer (Part G, QA prompt injection): pure, so a hostile corpus is unit-tested (IntentsTest) ----
+
+    /** Never run from Gemini: a message reply always needs the driver's own yes, Home is only saved by the driver. */
+    val NOT_GEMINI = setOf("yes", "save_home", "reply", "welcome")
+    const val NO_MATCH = "I didn't get that. Try: take me home, weather, or where am I."
+    const val STOPPED = "That's available when we're stopped."
+
+    /** What to do with Gemini's answer: run intent [run] with [arg], else speak [say]. */
+    class Reply(val run: String?, val arg: String?, val say: String)
+
+    /**
+     * Gemini's `{intent, arg, say}`: a known id (not [NOT_GEMINI]) runs, parked ones refused while [moving]; else its say,
+     * capped at 400 characters (the arg at 200). Only top-level string fields count: nested objects, numbers and
+     * duplicate keys never pick an intent. JSON is never read aloud: a broken object gives its say, plain words are
+     * spoken as they are (as text, never an intent).
+     */
+    fun reply(text: String, moving: Boolean): Reply {
+        fun say(s: String?) = s?.let { MainActivity.clean(it).take(400) }?.ifBlank { null } ?: NO_MATCH
+        val f = fields(text) ?: return Reply(null, null,
+            say(if ('{' in text || "\"say\"" in text) Regex("\"say\"\\s*:\\s*\"([^\"]*)\"").find(text)?.groupValues?.get(1) else text))
+        val i = f["intent"]?.let { id -> ALL.firstOrNull { it.id == id && id !in NOT_GEMINI } }
+            ?: return Reply(null, null, say(f["say"]))
+        if (i.parked && moving) return Reply(null, null, STOPPED)
+        return Reply(i.id, f["arg"]?.let { MainActivity.clean(it).take(200) }?.ifBlank { null }, "")
+    }
+
+    /** A look (sign) answer: only ever spoken, whatever it says. */
+    fun look(text: String): String = MainActivity.clean(text).take(400).ifBlank { "Can't see right now." }
+
+    private object Other // a value that isn't a string or null
+    private class Bad : Exception()
+
+    /** The top-level string or null fields of the first JSON object in [s]; null when there's none or it's broken. */
+    fun fields(s: String): Map<String, String?>? {
+        val at = s.indexOf('{')
+        if (at < 0) return null
+        val p = intArrayOf(at)
+        return try { @Suppress("UNCHECKED_CAST") (value(s, p, 0, keep = true) as Map<String, String?>) } catch (e: Bad) { null }
+    }
+
+    private fun ws(s: String, p: IntArray) { while (p[0] < s.length && s[p[0]].isWhitespace()) p[0]++ }
+    private fun next(s: String, p: IntArray): Char { ws(s, p); if (p[0] >= s.length) throw Bad(); return s[p[0]] }
+
+    /** One JSON value at p: a String, null, a Map (the top object only, [keep]) or [Other]. Depth over 32 is refused. */
+    private fun value(s: String, p: IntArray, depth: Int, keep: Boolean = false): Any? {
+        if (depth > 32) throw Bad()
+        when (val c = next(s, p)) {
+            '"' -> return str(s, p)
+            '{', '[' -> {
+                val close = if (c == '{') '}' else ']'
+                val out = HashMap<String, Any?>()
+                p[0]++
+                if (next(s, p) == close) { p[0]++; return if (keep) out.filterValues { it !is Other } else Other }
+                while (true) {
+                    if (c == '{') {
+                        if (next(s, p) != '"') throw Bad()
+                        val k = str(s, p)
+                        if (next(s, p) != ':') throw Bad()
+                        p[0]++
+                        val v = value(s, p, depth + 1)
+                        if (keep) { if (out.containsKey(k)) throw Bad(); out[k] = v } // a duplicate key is a broken object
+                    } else value(s, p, depth + 1)
+                    when (next(s, p)) { ',' -> p[0]++; close -> { p[0]++; return if (keep) out.filterValues { it !is Other } else Other }; else -> throw Bad() }
+                }
+            }
+            else -> {
+                val st = p[0]
+                while (p[0] < s.length && (s[p[0]].isLetterOrDigit() || s[p[0]] in "+-.")) p[0]++
+                return when (val w = s.substring(st, p[0])) {
+                    "null" -> null
+                    "true", "false" -> Other
+                    else -> if (w.toDoubleOrNull() != null) Other else throw Bad()
+                }
+            }
+        }
+    }
+
+    /** A JSON string at p (on its opening quote), escapes decoded. */
+    private fun str(s: String, p: IntArray): String {
+        val b = StringBuilder()
+        var i = p[0] + 1
+        while (true) {
+            if (i >= s.length) throw Bad()
+            val c = s[i++]
+            when {
+                c == '"' -> { p[0] = i; return b.toString() }
+                c == '\\' -> {
+                    if (i >= s.length) throw Bad()
+                    when (val e = s[i++]) {
+                        '"', '\\', '/' -> b.append(e)
+                        'b' -> b.append('\b'); 'f' -> b.append('\u000C'); 'n' -> b.append('\n'); 'r' -> b.append('\r'); 't' -> b.append('\t')
+                        'u' -> { if (i + 4 > s.length) throw Bad(); b.append(s.substring(i, i + 4).toIntOrNull(16)?.toChar() ?: throw Bad()); i += 4 }
+                        else -> throw Bad()
+                    }
+                }
+                c < ' ' -> throw Bad()
+                else -> b.append(c)
+            }
+        }
+    }
 }

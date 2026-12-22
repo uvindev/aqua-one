@@ -8,8 +8,7 @@
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/root"
     android:layout_width="match_parent"
-    android:layout_height="match_parent"
-    android:background="@drawable/bg_window">
+    android:layout_height="match_parent">
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -1069,7 +1068,6 @@
         android:id="@+id/announce"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:background="@drawable/bg_announce"
         android:clickable="true"
         android:gravity="center_horizontal"
         android:orientation="vertical"

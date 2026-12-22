@@ -130,6 +130,28 @@ class SystemActivity : Activity() {
         left.addView(note("CarPlay takes the Wi-Fi. On the iPhone, turn on Personal Hotspot. Here, open the iPhone in Bluetooth and turn on Internet access. Diagnostics shows \"network bluetooth, internet yes\" when it works."))
         left.addView(note("While CarPlay is on screen, the co-pilot pill floats on top: tap to talk, hold to come back. Navigation from Aqua One runs in Google Maps underneath, offline, and she speaks every turn over your music."))
 
+        // 1.0.0 final: each new part has its own switch (System › Features), on by default.
+        left.addView(label("Features", top = 20))
+        left.addView(flag("link_fast", "Fast link: 2 s ping, 6 s dead, resends, one act per 3 s"))
+        left.addView(flag("wifi_lock", "Wi-Fi locks while the cockpit is on"))
+        left.addView(flag("conn_dot", "Connections dot and CarPlay line on the cockpit"))
+        left.addView(flag("tg_expire", "Telegram: drop waiting messages over 1 h"))
+        left.addView(flag("live_retry", "Live Mini App: retry a failed send once"))
+        left.addView(flag("selftest_auto", "Self-test after every start"))
+        left.addView(flag("speech_levels", "Speech levels: safety cuts in, turns wait, chat drops after 8 s and waits out calls"))
+        left.addView(flag("focus_burst", "Speech holds the music once per burst (400 ms after the last line)"))
+        left.addView(flag("touch_asks", "A line within 2 s of a touch always speaks (no 60 s repeat rule)"))
+        left.addView(flag("duck_watch", "Watch whether music ducks or pauses for speech"))
+        left.addView(flag("music_pixel", "Telegram and Mini App music go to the Pixel"))
+        left.addView(flag("art_fade", "Cover art crossfades on a new track", on = false))
+        left.addView(flag("jank_watch", "Jank meter (Diagnostics)"))
+        left.addView(flag("pixel_diag", "Pixel problems to HQ › System"))
+        left.addView(flag("exit_reasons", "Why the car app last stopped, to HQ › System"))
+        left.addView(flag("vision_objs", "Pixel Vision objects on the car (Vision paused after 0.5 s without them)"))
+        left.addView(flag("captain_live", "Captain Live: keep your distance, the car ahead moving, bike or person close by"))
+        left.addView(flag("live_view", "Live camera view from the Pixel, parked only (tap the card)"))
+        left.addView(flag("road_view", "Road View (not built yet: no vehicle sprites in docs/design)", on = false))
+
         left.addView(label("Update", top = 20))
         left.addView(action("Check for update") { checkUpdate() })
         updateStatus = TextView(this).apply { setTextColor(getColor(R.color.text2)); textSize = 14f }
@@ -159,6 +181,9 @@ class SystemActivity : Activity() {
 
         val right = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         right.addView(label("Diagnostics"))
+        right.addView(action("Run self-test") {
+            if (MainActivity.runSelfTest { log(it) }) toast("Self-test running: about 10 s.") else toast("The cockpit isn't running.")
+        })
         summary = TextView(this).apply {
             textSize = 13f
             setTextColor(getColor(R.color.text))
@@ -409,6 +434,13 @@ class SystemActivity : Activity() {
         setOnClickListener { onClick() }
     }
 
+    /** An on/off switch row for a pref that defaults to [on]. */
+    private fun flag(key: String, what: String, on: Boolean = true): TextView {
+        val p = MainActivity.prefs(this)
+        fun shown() = "$what: " + if (p.getBoolean(key, on)) "on" else "off"
+        return action(shown()) {}.apply { setOnClickListener { p.edit().putBoolean(key, !p.getBoolean(key, on)).apply(); text = shown() } }
+    }
+
     private fun note(s: String) = TextView(this).apply {
         text = s
         setTextColor(getColor(R.color.text3))
@@ -552,7 +584,12 @@ class SystemActivity : Activity() {
             "Internet: ${MainActivity.netRoute} · Telegram " + (Telegram.lastContactAt.takeIf { it > 0 }
                 ?.let { "reached ${(System.currentTimeMillis() - it) / 1000} s ago" } ?: "not reached yet"),
             "Live Mini App (Supabase, encrypted): ${Live.state}",
+            "Live last sent: " + (Live.sentWall.takeIf { it > 0 }?.let { "${stamp.format(Date(it))}, ${Live.lastResult}" } ?: "not yet"),
             "Pixel link: ${PixelLink.state}",
+            "Connections: ${MainActivity.connections}",
+            "Wi-Fi lock: ${MainActivity.wifiLock}",
+            "Music during speech: ${MainActivity.musicDuck}",
+            "Jank: ${MainActivity.jankLine}",
             "Secure store: " + Vault.NAMES.joinToString { "$it ${key(it)}" } + " (can't read it for minutes on end: System › Hard reset (hold) clears the store and every setting)",
             "Road: " + (Roads.road?.let { r -> listOfNotNull(r.name, r.ref, r.limit?.let { "limit $it" }).joinToString(" · ").ifEmpty { "no named road" } } ?: "not looked up yet") +
                 ", TomTom " + key("tomtom_key") + ", Google traffic " + key("google_key"),
@@ -562,7 +599,7 @@ class SystemActivity : Activity() {
             "Notification access ${if (notifyGranted()) "granted" else "missing"}",
             "Play services $gms",
             "Aqua One ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
-        ).joinToString("\n")
+        ).plus(MainActivity.selfTestLines).joinToString("\n")
     }
 
     private fun fixAge(lm: LocationManager, provider: String): String {

@@ -42,7 +42,7 @@ class PixelLink(private val c: Context, private val onMessage: (JSONObject) -> U
     @Volatile var device = ""
         private set
     @Volatile private var paused = false // screen off (ACC off): no connection until resume()
-    @Volatile private var fails = 0 // reconnect backoff step: 0.5, 1, 2, 4 s
+    @Volatile private var fails = 0 // reconnect backoff step ([Backoff]): 0.5, 1, 2 s
     private val napLock = Object()
     private var woken = false // guarded by napLock: a wake that came while the loop wasn't napping still counts
     /** The Wi-Fi network the socket is bound to (null: none, as on a debug host over another route). */
@@ -50,6 +50,25 @@ class PixelLink(private val c: Context, private val onMessage: (JSONObject) -> U
         private set
     /** elapsedRealtime when the loop first found the Wi-Fi gateway after the last resume (start log). */
     @Volatile var gatewayAt = 0L
+    /** Round trip and clock offset from pong {ts, px} (1.0.0 final): [ClockSync.rttMs], [ClockSync.offsetMs]. */
+    val clock = ClockSync()
+    /** The Pixel's last stat (LINK.md › Pixel status): thermal 0-6 and vision fps, at [statAt] (elapsedRealtime; 0 = none). */
+    @Volatile var thermal = -1
+    @Volatile var fps = -1.0
+    @Volatile var statAt = 0L
+    /** The newest objs line, latest-wins (never queued to the main thread at 15 Hz); null until one arrives. */
+    @Volatile var objs: JSONObject? = null
+    /** Pixel Vision's objects on the car's clock (Part 4), fed on the reader thread; [onObjs] runs there after each objs (Captain Live). */
+    val vision = VisionTrack()
+    @Volatile var onObjs: ((Long) -> Unit)? = null
+    /** The Pixel's address on the live 7014 socket (LiveCam's 7016 goes to the same peer), or null. */
+    val peer: InetAddress? get() = if (connected) socket?.inetAddress else null
+    /** The Pixel has shown it acks (an ack, or a pong with px): only then are commands resent (an older one would run each resend). */
+    @Volatile private var acks = false
+    private val cids = CidSet() // the Pixel's act cids: one set across reconnects, as the Pixel resends across one
+
+    private class Pend(val body: String, val first: Long) { var last = first; var n = 0 }
+    private val pending = LinkedHashMap<String, Pend>() // cid → an unacked command; guarded by itself
 
     private class Session(val out: OutputStream, val key: ByteArray) {
         var sent = 0L
@@ -87,6 +106,41 @@ class PixelLink(private val c: Context, private val onMessage: (JSONObject) -> U
 
     /** Queues one sealed message if connected; false otherwise (the caller falls back). */
     fun send(j: JSONObject): Boolean = send(j.toString())
+
+    /**
+     * A car → Pixel command (listen, ask, look, msg_read, msg_reply, crash_cancel, media; LINK.md › Command ids) with a
+     * fresh cid, resent with the same cid until acked (Fast link on). False with no session: the caller falls back.
+     */
+    fun command(j: JSONObject): Boolean {
+        val cid = hex(ByteArray(8).also(SecureRandom()::nextBytes))
+        val body = j.put("cid", cid).toString()
+        synchronized(pending) { pending[cid] = Pend(body, SystemClock.elapsedRealtime()) } // before the write: an ack can't beat it
+        if (!send(body)) { synchronized(pending) { pending.remove(cid) }; return false }
+        writer.removeCallbacks(resend); writer.postDelayed(resend, 250)
+        return true
+    }
+
+    /** Every 250 ms while a command waits for its ack ([Resend]); a tick with no session doesn't count. Writer thread. */
+    private val resend = object : Runnable {
+        override fun run() {
+            val now = SystemClock.elapsedRealtime()
+            val again = fast() && acks && session != null
+            synchronized(pending) {
+                val it = pending.values.iterator()
+                while (it.hasNext()) {
+                    val p = it.next()
+                    if (Resend.over(p.first, p.n, now)) it.remove()
+                    else if (again && Resend.due(p.first, p.last, p.n, now)) { p.n++; p.last = now; send(p.body) }
+                }
+                if (pending.isNotEmpty()) writer.postDelayed(this, 250)
+            }
+        }
+    }
+
+    /** One ping now with ts (the self-test's round trips). False with no session or Fast link off (the Pixel would then go to 6 s). */
+    fun ping(): Boolean = fast() && send("{\"t\":\"ping\",\"ts\":${SystemClock.elapsedRealtime()}}")
+
+    private fun fast() = MainActivity.prefs(c).getBoolean("link_fast", true)
 
     /** The same for a JSON line built without org.json (places, [placesLine]). Brackets inside strings go: [unbracket]. */
     fun send(body: String): Boolean {
@@ -131,24 +185,63 @@ class PixelLink(private val c: Context, private val onMessage: (JSONObject) -> U
                     plain(JSONObject().put("t", "auth").put("mac", proof(secret, "player", nCar, nPixel)))
                     val ok = parse(readLine(inp) ?: return@use) ?: JSONObject()
                     if (ok.optString("t") != "ok") { state = "the Pixel refused: pair again"; hold(60_000); return@use }
-                    s.soTimeout = 30_000 // the Pixel answers every ping (10 s): 30 s of silence means it's gone
+                    // 1.0.0 final: a ping every 2 s with ts, dead after 6 s without a line. Fast link off: 10 s pings, 30 s, as before.
+                    val fast = fast()
+                    s.soTimeout = if (fast) 6_000 else 30_000
                     if (!secret(c).contentEquals(secret)) return@use // re-paired during the handshake: the old secret proves nothing now
                     val sess = Session(out, sessionKey(secret, nCar, nPixel))
+                    vision.reset() // this session's Pixel may not run Vision: no "Vision paused" until its first objs
                     session = sess
                     device = ok.optString("device", "Pixel").take(40)
                     connected = true; state = "connected to $device"
                     fails = 0
                     MainActivity.prefs(c).edit().putBoolean("link_paired", true).apply()
                     main.post { onState(true) }
-                    val pinger = Thread { while (running && session === sess) { hold(10_000); if (session === sess) send(JSONObject().put("t", "ping")) } }
-                        .apply { isDaemon = true; start() }
+                    val heard = longArrayOf(SystemClock.elapsedRealtime())
+                    // The first ping 2 s after ok: the snap and places go first. The pinger closes this socket (never a newer
+                    // one) after 6 s with no line, as a backstop to the read timeout.
+                    val pinger = Thread {
+                        while (running && session === sess) {
+                            hold(if (fast) 2_000 else 10_000)
+                            if (session !== sess) break
+                            if (fast && SystemClock.elapsedRealtime() - heard[0] > 6_000) { try { s.close() } catch (e: Exception) { }; break }
+                            send(if (fast) "{\"t\":\"ping\",\"ts\":${SystemClock.elapsedRealtime()}}" else "{\"t\":\"ping\"}")
+                        }
+                    }.apply { isDaemon = true; start() }
                     try {
                         while (running) {
                             val line = readLine(inp) ?: break
+                            val now = SystemClock.elapsedRealtime()
+                            heard[0] = now
                             sess.received++
                             val body = open(sess.key, FROM_PIXEL, sess.received, line) // a bad tag or counter ends the connection
                             val j = parse(body) ?: continue
-                            if (j.optString("t") != "pong") main.post { onMessage(j) }
+                            when (j.optString("t")) {
+                                "pong" -> if (j.has("px")) { acks = true; clock.pong(j.optLong("ts"), j.optLong("px"), now) } else acks = false
+                                "ack" -> { acks = true; synchronized(pending) { pending.remove(j.optString("cid")) } }
+                                "stat" -> { thermal = j.optInt("th", -1); fps = j.optDouble("fps", -1.0); statAt = now }
+                                "objs" -> {
+                                    objs = j
+                                    // At most 12 parsed (VisionTrack.MAX); System › Features › Pixel Vision objects off: only the line is kept.
+                                    if (MainActivity.prefs(c).getBoolean("vision_objs", true)) {
+                                        val a = j.optJSONArray("o")
+                                        val o = (0 until minOf(a?.length() ?: 0, VisionTrack.MAX)).mapNotNull { i -> a?.optJSONObject(i)?.let {
+                                            Obj(it.optInt("id", -1), it.optString("k"), it.optDouble("d"), it.optDouble("x"), it.optDouble("v", 0.0)) } }
+                                        vision.feed(j.optLong("ts"), clock.offsetMs, clock.count > 0, o, now)
+                                        onObjs?.invoke(now)
+                                    }
+                                }
+                                else -> {
+                                    // Command ids: an act with a cid is acked at once, every time, and runs once (the last 64).
+                                    // An act without one (an older Pixel) just runs.
+                                    val cid = j.optString("cid")
+                                    if (j.optString("t") == "act" && CidSet.CID.matches(cid)) {
+                                        send("{\"t\":\"ack\",\"cid\":\"$cid\"}")
+                                        if (cids.seen(cid)) continue
+                                    }
+                                    main.post { onMessage(j) }
+                                }
+                            }
                         }
                     } finally { pinger.interrupt() }
                 }
@@ -163,8 +256,8 @@ class PixelLink(private val c: Context, private val onMessage: (JSONObject) -> U
         }
     }
 
-    /** 0.5, 1, 2, 4 s, then 4 s until a connection or a wake resets it (the screen is on whenever the loop runs). */
-    private fun backoff(): Long = 500L shl minOf(fails++, 3)
+    /** 0.5, 1, 2 s, then 2 s until a connection or a wake resets it (the screen is on whenever the loop runs). */
+    private fun backoff(): Long = Backoff.ms(fails++, fast())
 
     /** The Wi-Fi network's default gateway: the Pixel when the car is on its hotspot. */
     private fun gateway(): InetAddress? {
@@ -298,8 +391,8 @@ class PixelLink(private val c: Context, private val onMessage: (JSONObject) -> U
         /** Each side's proof: HMAC-SHA256(secret, "role:nCarHex:nPixelHex") as hex. */
         fun proof(secret: ByteArray, role: String, nCar: ByteArray, nPixel: ByteArray) = hex(hmac(secret, "$role:${hex(nCar)}:${hex(nPixel)}".toByteArray()))
 
-        /** K = HMAC-SHA256(secret, "aqua-link-v3" ‖ nCar ‖ nPixel). */
-        fun sessionKey(secret: ByteArray, nCar: ByteArray, nPixel: ByteArray) = hmac(secret, "aqua-link-v3".toByteArray() + nCar + nPixel)
+        /** K = HMAC-SHA256(secret, [label] ‖ nCar ‖ nPixel): "aqua-link-v3" on 7014, "aqua-video-v1" on 7016 (LiveCam). */
+        fun sessionKey(secret: ByteArray, nCar: ByteArray, nPixel: ByteArray, label: String = "aqua-link-v3") = hmac(secret, label.toByteArray() + nCar + nPixel)
 
         /** Constant-time comparison of two proofs. */
         fun same(a: String, b: String) = MessageDigest.isEqual(a.toByteArray(), b.toByteArray())
@@ -325,6 +418,6 @@ class PixelLink(private val c: Context, private val onMessage: (JSONObject) -> U
         }
 
         fun hex(b: ByteArray) = b.joinToString("") { "%02x".format(it) }
-        private fun unhex(s: String) = ByteArray(s.length / 2) { s.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
+        fun unhex(s: String) = ByteArray(s.length / 2) { s.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
     }
 }

@@ -8,12 +8,13 @@ L="${TMPDIR:-/tmp}/fake_pixel.log"; SECRET=paWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlp
 PY=/private/tmp/claude-501/ftv/bin/python  # has the cryptography package
 pass=0; fail=0
 check() { if eval "$2"; then echo "PASS  $1"; pass=$((pass+1)); else echo "FAIL  $1"; fail=$((fail+1)); fi; }
-say() { $A logcat -d -s AquaOne:D | grep 'say:'; }
+say() { $A logcat -d -s AquaOne:D | grep 'say:'; } # enqueue time (speak)
+played() { $A logcat -d -s AquaOne:I | grep -oE "say \[aqua\]: $1" ; } # play time: what really started speaking
 inject() { printf '%s\n' "$1" > "$L.cmd.tmp" && mv "$L.cmd.tmp" "$L.cmd"; } # one sealed line from the fake Pixel, sent within a second
 mark() { wc -l < "$L" | tr -d ' '; }
 # logq <from line> <python expression>: what the player sent since that line. R all, S snaps, P places, A acted; after(x) = snaps after x.
 logq() { "$PY" -I - "$L" "$1" "$2" <<'EOP'
-import json, sys
+import json, re, sys
 R = []
 for l in open(sys.argv[1]).read().splitlines()[int(sys.argv[2]):]:
     try: R.append(json.loads(l))
@@ -22,13 +23,15 @@ S = [o["snap"] for o in R if o.get("t") == "snap"]; P = [o["p"] for o in R if o.
 def after(x): return [o["snap"] for o in R[R.index(x) + 1:] if o.get("t") == "snap"]
 def first(t): return next((i for i, o in enumerate(R) if o.get("t") == t), 10**9)
 D = [o.get("text") for o in R if o.get("t") == "said"]; T = lambda t: [o for o in R if o.get("t") == t]  # 1.0: said texts; lines of a type
+C = lambda t: [{k: v for k, v in o.items() if k != "cid"} for o in T(t)]  # 1.0.0 final: lines of a type without their cid
+cidok = lambda t: len(T(t)) > 0 and all(re.fullmatch("[0-9a-f]{16}", str(o.get("cid", ""))) for o in T(t))  # each carries a 16-hex cid
 # eval: only this script's own literal checks, as check() evals them
 try: sys.exit(0 if eval(sys.argv[3]) else 1)
 except Exception as e: print("  logq:", type(e).__name__, e); sys.exit(1)
 EOP
 }
 setup() { # code [answer] [extra prefs XML]
-  pkill -f fake_pixel.py; sleep 0.5; : > "$L"; rm -f "$L.speed" "$L.cmd" "$L.cmd.taken" "$L.heard"
+  pkill -f fake_pixel.py; sleep 0.5; : > "$L"; rm -f "$L.speed" "$L.cmd" "$L.cmd.taken" "$L.heard" "$L.objs"
   nohup "$PY" -I "$R/tools/qa/fake_pixel.py" "$SECRET" "$L" "what is the capital of france" "${2:-Paris, captain.}" >/dev/null 2>&1 & sleep 1
   $A shell am force-stop com.iamuvin.copilot
   $A shell "run-as com.iamuvin.copilot sh -c 'mkdir -p shared_prefs && cat > shared_prefs/aqua.xml'" <<EOF
@@ -50,12 +53,16 @@ setup $SECRET; sleep 45 # past the briefing
 check "the secret never crosses the network" "! grep -q '$SECRET' '$L' && grep -q '\"t\": \"auth\"' '$L'"
 check "speed 47-53 from the Pixel" "$A logcat -d -s AquaOne:I | grep -o 'speed [0-9]* from Pixel' | tail -1 | grep -qE 'speed (4[7-9]|5[0-3]) '"
 check "the player pings" "grep -q '\"t\": \"ping\"' '$L'"
+check "1.0.0 final: a ping every 2 s, each with ts (car elapsedRealtime)" "logq 0 'len(T(\"ping\")) >= 15 and all(isinstance(o.get(\"ts\"), int) for o in T(\"ping\"))'"
 check "car sync: a snap on connect, before the first ping, limit 50 as seeded" "logq 0 'first(\"snap\") < first(\"ping\") and S[0][\"sl\"] == 50'"
 check "car sync: the snap carries vo (bool) and ob none" "logq 0 'isinstance(S[0][\"vo\"], bool) and S[0][\"ob\"] == \"none\"'"
 check "car sync: places on connect, home first, then gym, valid coordinates" "logq 0 'first(\"places\") < first(\"ping\") and [x[\"n\"] for x in P[0]] == [\"home\", \"gym\"] and P[0][0][\"la\"] == 6.8406 and all(-90 <= x[\"la\"] <= 90 and -180 <= x[\"lo\"] <= 180 for x in P[0])'"
 check "low Pixel battery said once" "[ \$(say | grep -c \"Pixel's battery is at 18 percent\") -eq 1 ]"
+check "low Pixel battery played once: queued behind the briefing, never dropped by the 8 s chat rule" "[ \$(played 'The Pixel.s battery is at 18 percent\.' | wc -l) -eq 1 ]"
 check "link secret wrapped at start: plain gone from prefs and logcat" "P=\$($A shell run-as com.iamuvin.copilot cat shared_prefs/aqua.xml); grep -q 'name=\"link_secret_w\"' <<< \"\$P\" && ! grep -q '$SECRET' <<< \"\$P\" && ! $A logcat -d | grep -q '$SECRET'"
 check "bot token from the Pixel stored wrapped (car had none), never plain in prefs or logcat" "P=\$($A shell run-as com.iamuvin.copilot cat shared_prefs/aqua.xml); grep -q 'name=\"tg_token_w\"' <<< \"\$P\" && ! grep -q '123456789:' <<< \"\$P\" && ! $A logcat -d | grep -q '123456789:AAAA'"
+inject '{"t":"diag","line":"battery saver on"}'; sleep 3
+check "Pixel diag: one line queued for HQ › System, never in logcat" "$A shell run-as com.iamuvin.copilot cat shared_prefs/aqua.xml | grep -q 'Pixel: battery saver on' && ! $A logcat -d | grep -q 'battery saver on'"
 $A shell input swipe 600 300 600 300 50 >/dev/null # wake; boarding shows when parked, but we're moving: in flight
 $A shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; UI=$($A shell cat /sdcard/ui.xml)
 check "in-flight screen shows the Pixel speed" "grep -qE 'text=\"(4[7-9]|5[0-3])\"' <<< \"\$UI\""
@@ -65,10 +72,14 @@ echo "== Ask Captain Aqua"
 $A shell input tap 937 45; sleep 8 # the voice pill
 check "listen sent to the Pixel" "grep -q '\"t\": \"listen\"' '$L'"
 check "the question went to Gemini on the Pixel" "grep -q '\"q\": \"what is the capital of france\"' '$L'"
-check "the prompt carries no coordinates, plate or name" "! grep '\"t\": \"ask\"' '$L' | grep -qiE '[0-9]+\\.[0-9]{3,}|CAC|7014|uvin'"
+check "the prompt carries no coordinates, plate or name" "! grep '\"t\": \"ask\"' '$L' | sed -E 's/\"cid\": \"[0-9a-f]{16}\"//' | grep -qiE '[0-9]+\\.[0-9]{3,}|CAC|7014|uvin'" # the random cid could hold cac or 7014
+check "command ids: listen and ask each carry a 16-hex cid" "logq 0 'cidok(\"listen\") and cidok(\"ask\")'"
 check "Captain Aqua speaks the answer" "say | grep -q 'Paris, captain.'"
 setup $SECRET 429; sleep 40; $A shell input tap 937 45; sleep 8
 check "429: the built-in offline line, no retry" "say | grep -q 'flight computer is busy' && [ \$(grep -c '\"t\": \"ask\"' '$L') -eq 1 ]"
+touch "$L.noack"; N=$(mark); $A shell input tap 937 45; sleep 7; rm -f "$L.noack"
+check "no ack: listen sent once and resent 3 times with the same cid, none after 5 s" "logq $N 'len(T(\"listen\")) == 4 and len(set(o[\"cid\"] for o in T(\"listen\"))) == 1'"
+sleep 6 # the unanswered listen times out at 12 s
 
 echo "== Car sync: controls on the Pixel"
 # 1.0: lim is a one-tap act at any speed now; say (typed text) is in the parked set (LINK.md › Acts in two sets).
@@ -81,6 +92,8 @@ check "parked: the snap goes out at once with s parked" "logq $N 'any(x[\"s\"] =
 N=$(mark); inject '{"t":"act","a":"lim","q":"70"}'; sleep 4
 check "parked: act lim 70 acted ok" "logq $N 'len(A) == 1 and A[0][\"ok\"] is True and A[0][\"a\"] == \"lim\" and A[0][\"why\"] == \"Limit set to 70 on the car.\"'"
 check "parked: the following snap has sl 70" "logq $N 'after(A[0])[0][\"sl\"] == 70'"
+N=$(mark); inject '{"t":"act","a":"lim","q":"120","cid":"00112233445566ff"}'; sleep 2.5; inject '{"t":"act","a":"lim","q":"120","cid":"00112233445566ff"}'; sleep 3
+check "act with a cid: acked twice, run once (one acted)" "logq $N 'len([o for o in T(\"ack\") if o.get(\"cid\") == \"00112233445566ff\"]) == 2 and len(A) == 1 and A[0][\"why\"] == \"Limit set to 120 on the car.\"'"
 N=$(mark); inject "$("$PY" -I -c 'import json; print(json.dumps({"t": "act", "a": "say", "q": "x\u0007y\u202e" + "z" * 297}))')"; sleep 5
 check "say: acted ok" "logq $N 'len(A) == 1 and A[0][\"ok\"] is True and A[0][\"why\"] == \"Said it in the car.\"'"
 check "say: spoken cleaned (no control or bidi characters) and cut to 200" "say | grep -o 'Message from the Pixel\\. .*' | tail -1 | '$PY' -I -c 'import sys; t = sys.stdin.read().rstrip(\"\\n\").split(\". \", 1)[1]; sys.exit(0 if t == \"xy\" + \"z\" * 198 else 1)'"
@@ -167,7 +180,14 @@ check "parked: yt with a URL refused" "logq $N 'len(A) == 1 and A[0][\"ok\"] is 
 # Part G: every intent in Intents.ALL that is safe on an emulator, talked with its first phrase (an arg intent's prefix + "gym"),
 # parked, in a session with no message yet ("read it" must answer, not wait on msg_text). Gemini's answer or the
 # no-match line (offline) means the phrase missed its intent.
-setup $SECRET; echo 0 > "$L.speed"; sleep 40
+setup $SECRET; echo 0 > "$L.speed"; sleep 25; inject '{"t":"stat","th":1,"fps":15.0}'; sleep 15
+# Part 6: the start's self-test ran 30 s after link up, parked (log lines are plain words, no names).
+st() { $A logcat -d -s AquaOne:I | grep -qE "self-test: $1"; }
+check "self-test: ran once after the start, parked, with a summary line" "st 'Self-test: [0-9]+ passed' && [ \$($A logcat -d -s AquaOne:I | grep -c 'self-test: Self-test:') -eq 1 ]"
+check "self-test: Pixel round trip under 50 ms over 8+ of 10 pings" "st 'pass  Pixel round trip: median [0-9]+ ms over (8|9|10) of 10'"
+check "self-test: reconnect after a forced close under 3 s" "st 'pass  Reconnect after a forced close: [0-2]\.[0-9] s'"
+check "self-test: Pixel thermal and vision fps from the injected stat" "st 'pass  Pixel thermal 1, vision 15.0 fps'"
+check "self-test: H.264 decoder line and Wi-Fi line present" "st '(pass|FAIL)  H.264 hardware decoder' && st '(pass|FAIL)  Wi-Fi'"
 SKIP=" settings spin phone_link cinema play pause next previous map map_close save_home hazard flood bump sign reply yes cancel sinhala english not_now "
 IL=$("$PY" -I - "$R/app/src/main/java/com/iamuvin/copilot/Intents.kt" <<'EOP'
 import re, sys
@@ -192,17 +212,50 @@ inject "{\"t\":\"msg\",\"id\":\"$ID\",\"from\":\"Kasun\",\"app\":\"WhatsApp\"}"
 for i in $(seq 10); do [ "$(nsay 'say: \[msg\]')" -gt $C ] && break; sleep 0.5; done; UI=$(ui)
 check "msg: announced within 5 s, the route card shows Message from Kasun" "[ \$(nsay 'say: \\[msg\\]') -eq $((C+1)) ] && grep -q 'text=\"Message from Kasun. Tap to read.\"' <<< \"\$UI\""
 N=$(mark); act talk "read it"
-check "read it: the car sends msg_read with the id" "waitq $N 'T(\"msg_read\") == [{\"t\": \"msg_read\", \"id\": \"$ID\"}]' 5"
+check "read it: the car sends msg_read with the id" "waitq $N 'C(\"msg_read\") == [{\"t\": \"msg_read\", \"id\": \"$ID\"}] and cidok(\"msg_read\")' 5"
 C=$(nsay 'say: \[msg\]'); inject "{\"t\":\"msg_text\",\"id\":\"$ID\",\"text\":\"on my way home\"}"; sleep 3
 check "msg_text: spoken, the text never in logcat" "[ \$(nsay 'say: \\[msg\\]') -eq $((C+1)) ] && ! $A logcat -d | grep -q 'on my way home'"
 N=$(mark); act talk "reply see you soon"; sleep 3
 check "reply: asks Send 'see you soon' to Kasun?, no msg_reply yet" "logq $N 'D == [\"Send \\x27see you soon\\x27 to Kasun?\"] and T(\"msg_reply\") == []'"
 N=$(mark); act talk yes; sleep 3
-check "yes: msg_reply with the id and the words" "logq $N 'T(\"msg_reply\") == [{\"t\": \"msg_reply\", \"id\": \"$ID\", \"text\": \"see you soon\"}]'"
+check "yes: msg_reply with the id and the words" "logq $N 'C(\"msg_reply\") == [{\"t\": \"msg_reply\", \"id\": \"$ID\", \"text\": \"see you soon\"}] and cidok(\"msg_reply\")'"
 inject "{\"t\":\"msg_sent\",\"id\":\"$ID\",\"ok\":true}"; sleep 3
 check "msg_sent ok: Sent. spoken" "say | grep -q 'say: Sent\.'"
 C=$(nsay 'say: \[msg\]'); inject '{"t":"msg","id":"ba9876543210","from":"Kasun","app":"WhatsApp"}'; sleep 3
 check "a second message from Kasun within 2 min is not announced" "[ \$(nsay 'say: \\[msg\\]') -eq $C ]"
+
+# Part 2 carry-overs: a test alert says "Test." first (play order, from the play-time log); "hot" once a session.
+inject '{"t":"alert","k":"distract","test":true}'; sleep 6
+check "alert test:true: Test. plays, then the line" "$A logcat -d -s AquaOne:I | grep -oE 'say \[aqua\]: (Test\.|Eyes on the road\.)' | tail -2 | tr '\n' '|' | grep -qx 'say \[aqua\]: Test\.|say \[aqua\]: Eyes on the road\.|'"
+inject '{"t":"alert","k":"hot"}'; sleep 11; inject '{"t":"alert","k":"hot"}'; sleep 4
+check "alert hot: The Pixel is hot, vision paused. played once" "[ \$(played 'The Pixel is hot, vision paused\.' | wc -l) -eq 1 ]"
+
+echo "== 1.0.0 final C2: music from the Mini App to the Pixel, focus once per burst"
+pkill -f fake_telegram.py; sleep 0.5; nohup python3 -I "$R/tools/qa/fake_telegram.py" 8081 >/dev/null 2>&1 & sleep 1
+tg() { curl -s -X POST http://127.0.0.1:8081/push -d "$("$PY" -I -c 'import json, sys, time; print(json.dumps({"message_id": 700, "chat": {"id": 999, "type": "private"}, "from": {"id": 42}, "date": int(time.time()), "web_app_data": {"data": json.dumps({"a": sys.argv[1]}), "button_text": "Open Aqua One"}}))' "$1")" >/dev/null; }
+setup $SECRET "" '<string name="tg_api">http://10.0.2.2:8081/bot</string><string name="tg_token">TEST:token</string><long name="tg_chat" value="999" /><long name="tg_user" value="42" />'
+echo 0 > "$L.speed"; sleep 40
+N=$(mark); tg next
+check "Mini App next: one media {cid, a: next} to the Pixel" "waitq $N 'C(\"media\") == [{\"t\": \"media\", \"a\": \"next\"}] and cidok(\"media\")' 25"
+check "Mini App next: Telegram answered Sent to the Pixel's music." "for i in \$(seq 20); do curl -s http://127.0.0.1:8081/sent | grep -q 'Sent to the Pixel.s music' && break; sleep 1; done; curl -s http://127.0.0.1:8081/sent | grep -q 'Sent to the Pixel.s music'"
+N=$(mark); act play ""; sleep 3
+check "Pixel act play: refused as not supported, no media sent" "logq $N 'len(A) == 1 and A[0][\"ok\"] is False and A[0][\"why\"] == \"That action isn\\x27t supported.\" and T(\"media\") == []'"
+focus() { $A shell dumpsys audio | sed -n '/Audio Focus stack entries/,/^$/p' | grep -q 'pack: com.iamuvin.copilot'; }
+D0=$($A logcat -d -s AquaOne:I | grep -c 'said \[aqua\]'); act say "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen"; sleep 3
+check "focus: held while a line plays" "focus"
+for i in $(seq 40); do [ "$($A logcat -d -s AquaOne:I | grep -c 'said \[aqua\]')" -gt "$D0" ] && break; sleep 0.5; done; sleep 1.5
+check "focus: given up after the last line (400 ms)" "! focus"
+pkill -f fake_telegram.py
+
+echo "== 1.0.0 final C3: Pixel Vision objects, Captain Live"
+setup $SECRET; sleep 45 # 50 km/h (13.9 m/s), past the briefing
+printf '%s\n' '{"t":"objs","ts":-1,"o":[{"id":1,"k":"car","d":8.0,"x":0.3,"v":0.0}]}' > "$L.objs"; sleep 3 # 0.58 s ahead in our lane, 10 Hz
+check "Captain Live: a lane car 0.6 s ahead is not called out before 5 s" "[ \$(played 'Keep your distance\.' | wc -l) -eq 0 ]"
+sleep 5
+check "Captain Live: Keep your distance. played once after 5 s under 1 s behind" "[ \$(played 'Keep your distance\.' | wc -l) -eq 1 ]"
+check "Captain Live: no bike or person line for a car" "[ \$(played '(Bike|Person) close by\.' | wc -l) -eq 0 ]"
+rm -f "$L.objs"; sleep 2.5; UI=$(ui)
+check "objs stopped: Vision paused shown in flight" "grep -q 'text=\"Vision paused · ' <<< \"\$UI\""
 
 echo "== The Pixel goes away"
 pkill -f fake_pixel.py; sleep 40

@@ -18,6 +18,22 @@ import kotlin.math.roundToInt
 object Logbook {
 
     private fun p(c: Context) = MainActivity.prefs(c)
+    /** File appends (gps.log, the trip track) in order, off the main thread (1.0.0 final Part 3). */
+    private val io = java.util.concurrent.Executors.newSingleThreadExecutor()
+
+    /**
+     * "trip" and "last_trip" parsed once per write, not on every read of the 1 s tick (Part 3). The prefs keep the very
+     * String put in, so a reference check sees a change; any other writer just costs one parse. Main thread.
+     */
+    private val parsed = HashMap<String, Pair<String, JSONObject>>()
+    private fun cached(c: Context, key: String): JSONObject? {
+        val raw = p(c).getString(key, null) ?: return null
+        parsed[key]?.let { if (it.first === raw) return it.second }
+        return JSONObject(raw).also { parsed[key] = raw to it }
+    }
+    /** Writes [t] as the trip and keeps it as the parsed copy. */
+    private fun putTrip(e: android.content.SharedPreferences.Editor, t: JSONObject): android.content.SharedPreferences.Editor =
+        t.toString().let { parsed["trip"] = it to t; e.putString("trip", it) }
     private fun arr(c: Context, key: String) = JSONArray(p(c).getString(key, null) ?: "[]")
     private fun obj(c: Context, key: String) = JSONObject(p(c).getString(key, null) ?: "{}")
     private val nf = { n: Number -> String.format(Locale.UK, "%,d", n.toLong()) }
@@ -31,14 +47,14 @@ object Logbook {
     /** One second of driving: [metres] from the speed on screen (any source); the position only when one is known. */
     fun onMove(c: Context, metres: Float, kmh: Float, la: Double?, lo: Double?) {
         val e = p(c).edit().putFloat("odo_m", p(c).getFloat("odo_m", 0f) + metres)
-        val trip = p(c).getString("trip", null)?.let { JSONObject(it) }
+        val trip = cached(c, "trip")
             ?: JSONObject().put("t0", MainActivity.wallNow()).put("m", 0.0).put("max", 0)
         if (la != null && lo != null) {
             if (!trip.has("la0")) trip.put("la0", la).put("lo0", lo)
             trip.put("la1", la).put("lo1", lo)
         }
         trip.put("m", trip.optDouble("m") + metres).put("max", maxOf(trip.optInt("max"), kmh.roundToInt())).put("t1", MainActivity.wallNow())
-        e.putString("trip", trip.toString()).apply()
+        putTrip(e, trip).apply()
     }
 
     fun tripRunning(c: Context) = p(c).contains("trip")
@@ -48,8 +64,8 @@ object Logbook {
     fun takeGpx(): java.io.File? = pendingGpx.also { pendingGpx = null }
 
     private fun bumpTrip(c: Context, key: String, by: Double) {
-        val trip = p(c).getString("trip", null)?.let { JSONObject(it) } ?: return // only during a trip
-        p(c).edit().putString("trip", trip.put(key, trip.optDouble(key, 0.0) + by).toString()).apply()
+        val trip = cached(c, "trip") ?: return // only during a trip
+        putTrip(p(c).edit(), trip.put(key, trip.optDouble(key, 0.0) + by)).apply()
     }
 
     /** Seconds above the speed limit in the current trip. */
@@ -101,7 +117,7 @@ object Logbook {
 
     /** Flight score of the trip under way, else the last one: the Mini App's formula, 100 − 4 per harsh brake or start − 2 per minute over. */
     fun score(c: Context): Int? {
-        val t = (p(c).getString("trip", null) ?: p(c).getString("last_trip", null))?.let { JSONObject(it) } ?: return null
+        val t = cached(c, "trip") ?: cached(c, "last_trip") ?: return null // every cockpit() second
         return (100 - 4 * t.optDouble("hb", 0.0).toInt() - 4 * t.optDouble("ha", 0.0).toInt() - 2 * (t.optDouble("over", 0.0) / 60).roundToInt()).coerceIn(0, 100)
     }
 
@@ -149,6 +165,7 @@ object Logbook {
         val secs = ((trip.optLong("t1") - trip.optLong("t0")) / 1000).coerceAtLeast(0)
         trip.put("secs", secs)
         p(c).edit().putString("last_trip", trip.toString()).apply()
+        try { io.submit {}.get(2, java.util.concurrent.TimeUnit.SECONDS) } catch (e: Exception) { } // the track's last points are on disk first
         pendingGpx = gpx(c, trip.optLong("t0")) // sent by the caller after the trip report
         val cost = costPerKm(c)?.let { " Fuel about Rs ${nf((m / 1000 * it).roundToInt())}." }.orEmpty()
         val route = if (trip.has("la0") && trip.has("la1"))
@@ -169,8 +186,11 @@ object Logbook {
     /** One line in gps.log: sources, first fix, assist results. Kept under 200 KB. Shown in System › Diagnostics. */
     fun gpsLog(c: Context, line: String) {
         val f = java.io.File(c.filesDir, "gps.log")
-        if (f.length() > 200_000) f.writeText(f.readLines().takeLast(500).joinToString("\n", postfix = "\n"))
-        f.appendText(SimpleDateFormat("MM-dd HH:mm:ss", Locale.UK).format(Date()) + "  " + line + "\n")
+        val text = SimpleDateFormat("MM-dd HH:mm:ss", Locale.UK).format(Date()) + "  " + line + "\n"
+        io.execute {
+            if (f.length() > 200_000) f.writeText(f.readLines().takeLast(500).joinToString("\n", postfix = "\n"))
+            f.appendText(text)
+        }
     }
 
     fun gpsLogTail(c: Context, n: Int): List<String> =
@@ -178,13 +198,14 @@ object Logbook {
 
     /** A point every 5 s of the current trip: time, position, speed, accuracy, satellites used. */
     fun track(c: Context, l: android.location.Location, kmh: Float, sats: Int) {
-        val trip = p(c).getString("trip", null)?.let { JSONObject(it) } ?: return
+        val trip = cached(c, "trip") ?: return
         val now = android.os.SystemClock.elapsedRealtime()
         if (now - trackAt < 5000) return
         trackAt = now
-        val dir = java.io.File(c.filesDir, "tracks").apply { mkdirs() }
-        java.io.File(dir, "${trip.optLong("t0")}.csv").appendText(String.format(Locale.US, "%d,%.6f,%.6f,%.0f,%.0f,%d\n",
-            l.time, l.latitude, l.longitude, kmh, if (l.hasAccuracy()) l.accuracy else -1f, sats))
+        val dir = java.io.File(c.filesDir, "tracks")
+        val f = java.io.File(dir, "${trip.optLong("t0")}.csv")
+        val line = String.format(Locale.US, "%d,%.6f,%.6f,%.0f,%.0f,%d\n", l.time, l.latitude, l.longitude, kmh, if (l.hasAccuracy()) l.accuracy else -1f, sats)
+        io.execute { dir.mkdirs(); f.appendText(line) }
     }
 
     /** The finished trip's track as GPX (opens in Google Earth, Strava, GPX viewers), or null with no track. */

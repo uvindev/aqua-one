@@ -6,3 +6,8 @@
 # The player's vehicle service API: our compile stubs must keep their names so the player's real classes match.
 -keep class com.imotor.framework.vehicle.** { *; }
 -dontwarn com.imotor.framework.**
+# Release builds strip Log.d and Log.v (1.0.0 final): debug lines may carry spoken text; i, w and e stay.
+-assumenosideeffects class android.util.Log {
+    public static int d(...);
+    public static int v(...);
+}

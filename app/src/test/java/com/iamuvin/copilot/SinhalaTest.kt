@@ -10,7 +10,7 @@ class SinhalaTest {
     private val english = listOf(
         "Wake up! Pull over when it's safe.", "You look tired. Time for a break.", "Eyes on the road.",
         "Emergency vehicle nearby. Please make way.", "Watch out! Vehicle ahead.", "Pothole ahead.", "Flooding reported ahead.",
-        Sinhala.CRASH, Sinhala.SEAT_BELT, "Speed limit 60.",
+        Sinhala.CRASH, Sinhala.SEAT_BELT, "Speed limit 60.", CaptainLive.GAP, CaptainLive.BIKE, CaptainLive.PERSON,
     )
 
     @Test fun everyFixedLine() {
@@ -29,5 +29,6 @@ class SinhalaTest {
     @Test fun otherLinesStayEnglish() {
         assertNull(Sinhala.of("Setting a course for home."))
         assertNull(Sinhala.of("pothole ahead."))
+        assertNull(Sinhala.of(CaptainLive.PULL)) // chat, not a safety line
     }
 }

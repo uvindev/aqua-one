@@ -28,6 +28,10 @@ object Live {
     @Volatile var state = "not started" // System › Diagnostics
     @Volatile private var busy = false
     @Volatile var force = false // a big change (parked, trip end, hazard): send on the next tick
+    /** Wall time of the last broadcast tried (0 = none), its result ("HTTP 200", "offline"), and whether it was 2xx. */
+    @Volatile var sentWall = 0L
+    @Volatile var lastResult = "none yet"
+    @Volatile var lastOk = false
     private var sentAt = 0L
     private var failingSince = 0L
     private var lastFailAt = 0L
@@ -64,19 +68,21 @@ object Live {
         sentAt = now
         busy = true
         val body = json()
-        Thread { try { send(c, body) } finally { busy = false } }.start()
+        // Part 5: a failed broadcast is retried once after 1-3 s of jitter (here only: sendNow's car-off window has no room).
+        Thread { try { if (!send(c, body) && MainActivity.prefs(c).getBoolean("live_retry", true)) { Thread.sleep(1000L + rnd.nextInt(2001)); send(c, body) } } finally { busy = false } }.start()
     }
 
     /** Car off: send now on this (background) thread, after any send in flight, before the player sleeps. */
-    fun sendNow(c: Context, body: String) {
+    fun sendNow(c: Context, body: String): Boolean {
         val t0 = SystemClock.elapsedRealtime()
         while (busy && SystemClock.elapsedRealtime() - t0 < 7_000) Thread.sleep(100)
         busy = true
-        try { send(c, body) } finally { busy = false; sentAt = SystemClock.elapsedRealtime() }
+        try { return send(c, body) } finally { busy = false; sentAt = SystemClock.elapsedRealtime() }
     }
 
-    @Synchronized private fun send(c: Context, snapshot: String) {
-        if (!Telegram.linked(c)) return
+    /** True when Supabase took it (2xx) or there was nothing to send (not linked). */
+    @Synchronized private fun send(c: Context, snapshot: String): Boolean {
+        if (!Telegram.linked(c)) return true
         val o = JSONObject(snapshot)
         lastT = maxOf(o.optLong("t"), lastT + 1) // two sends in one second (a forced one) must both count
         val plain = o.put("t", lastT).toString()
@@ -94,9 +100,14 @@ object Live {
             conn.outputStream.use { it.write(JSONObject().put("messages", JSONArray().put(msg)).toString().toByteArray()) }
             // Read the answer to the end and keep the connection: a new TLS handshake every 5 s costs the hotspot ~3 MB/h.
             conn.responseCode.also { code -> (if (code < 400) conn.inputStream else conn.errorStream)?.use { it.readBytes() } }
-        } catch (e: Exception) { state = "offline (${e.javaClass.simpleName})"; failingSince = 0L; return } // never an error on screen
+        } catch (e: Exception) { // never an error on screen
+            state = "offline (${e.javaClass.simpleName})"; failingSince = 0L
+            sentWall = System.currentTimeMillis(); lastResult = "offline"; lastOk = false
+            return false
+        }
         val wall = System.currentTimeMillis()
-        if (code in 200..299) { state = "sent ${java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.UK).format(wall)}"; failingSince = 0L; return }
+        sentWall = wall; lastResult = "HTTP $code"; lastOk = code in 200..299
+        if (code in 200..299) { state = "sent ${java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.UK).format(wall)}"; failingSince = 0L; return true }
         state = "Supabase answered $code"
         Log.i(MainActivity.TAG, "live: HTTP $code") // the code only: never the channel or the key
         // A free project pauses after a quiet week (broadcasts don't count as activity): say so once a day, after an hour.
@@ -107,6 +118,7 @@ object Live {
             warnedDay = day
             Telegram.send(c, "Live Mini App: Supabase has refused updates for an hour (HTTP $code). If the project is paused, restore it in the Supabase dashboard.", "System")
         }
+        return false
     }
 
     /** base64url(iv ‖ ciphertext ‖ tag), AES-256-GCM, 12-byte random IV, the channel id as associated data. */

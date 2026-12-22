@@ -4,9 +4,16 @@ Listens on 127.0.0.1:7014 (the emulator reaches it as 10.0.2.2). After a correct
 straight road at 50 km/h, a 18% battery, a place name and a barometer altitude; answers listen with HEARD and ask
 with ANSWER (or a 429 when ANSWER is "429"). With FAKE_TOKEN=1 it also sends a fake bot token. Every line the player sends is appended to the log file
 (snap, places and acted included: local QA output, it holds coordinates). Test controls, read each second: <log>.speed holds the km/h to stream
-(0 stops the car where it is); <log>.cmd holds JSON lines to send sealed once (write it elsewhere, then mv it into place).
+(0 stops the car where it is); <log>.cmd holds JSON lines to send sealed once (write it elsewhere, then mv it into place):
+any line, so stat {th, fps} and objs {ts, o} too (a "ts" of -1 is replaced with this fake's monotonic ms, its px clock).
+While <log>.objs exists, its one objs line goes at 10 Hz (as Pixel Vision's stream), "ts" -1 restamped each time; remove it and the objs stop.
+1.0.0 final (docs/LINK.md): a ping with ts gets pong {ts, px}; every car command with a cid is acked and runs once (the last
+64); while <log>.noack exists nothing is acked, so the car's resends show in the log.
 Run: python3 -I tools/qa/fake_pixel.py <secret-base64url> <log> [heard] [answer]   (needs the cryptography package)"""
-import base64, hashlib, hmac, json, os, secrets, socket, struct, sys, threading, time
+import base64, collections, hashlib, hmac, json, os, secrets, socket, struct, sys, threading, time
+COMMANDS = {"listen", "ask", "look", "msg_read", "msg_reply", "crash_cancel", "media"}
+px = lambda: int(time.monotonic() * 1000)  # the fake's elapsedRealtime
+cids = collections.OrderedDict()  # across reconnects, as on the Pixel
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 SECRET = base64.urlsafe_b64decode(sys.argv[1] + "=" * (-len(sys.argv[1]) % 4)); LOG = sys.argv[2]  # the pairing secret (base64url)
 HEARD = sys.argv[3] if len(sys.argv) > 3 else "what is the capital of france"
@@ -50,14 +57,33 @@ def serve(conn):
                 except OSError: pass
                 else:
                     for line in open(LOG + ".cmd.taken"):
-                        if line.strip(): send(json.loads(line))
+                        if line.strip():
+                            o = json.loads(line)
+                            if o.get("ts") == -1: o["ts"] = px()
+                            send(o)
             except OSError: return
             time.sleep(1)
     threading.Thread(target=stream, daemon=True).start()
+    def objs():
+        while alive[0]:
+            try: o = json.loads(open(LOG + ".objs").read())
+            except (OSError, ValueError): o = None
+            if o is not None:
+                if o.get("ts") == -1: o["ts"] = px()
+                try: send(o)
+                except OSError: return
+            time.sleep(0.1)
+    threading.Thread(target=objs, daemon=True).start()
     try:
         for line in f:
             o = recv(line.strip()); log(o)
-            if o.get("t") == "ping": send({"t": "pong"})
+            if o.get("t") in COMMANDS and o.get("cid"):
+                if os.path.exists(LOG + ".noack"): continue
+                send({"t": "ack", "cid": o["cid"]})
+                if o["cid"] in cids: continue  # a resend: acked again, never run again
+                cids[o["cid"]] = 1
+                while len(cids) > 64: cids.popitem(last=False)
+            if o.get("t") == "ping": send({"t": "pong", "ts": o["ts"], "px": px()} if "ts" in o else {"t": "pong"})
             if o.get("t") == "listen":  # <log>.heard, when present, replaces the command-line phrase (one session, many phrases)
                 try: said = open(LOG + ".heard").read().strip()
                 except OSError: said = HEARD

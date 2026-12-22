@@ -20,6 +20,9 @@ object Sinhala {
         "Flooding reported ahead." to "ඉදිරියෙන් ගංවතුර වාර්තා වෙලා තියෙනවා.",
         CRASH to "අනතුරක් වෙන්න ඇති. ඔබ හොඳින් නම්, කැන්සල් කියන්න, නැත්නම් කැන්සල් ඔබන්න. එහෙම නැත්නම්, තත්පර 60කින් පික්සල් එකෙන් ඔබේ ටෙලිග්‍රෑම් එකට පණිවිඩයක් යනවා.",
         SEAT_BELT to "කරුණාකර ඔබේ ආසන පටිය පළඳින්න.",
+        CaptainLive.GAP to "ඉදිරි වාහනයට පරතරයක් තබන්න.",
+        CaptainLive.BIKE to "බයිසිකලයක් ළඟින් යනවා.",
+        CaptainLive.PERSON to "කෙනෙක් ළඟින් ඉන්නවා.",
     )
     private val SIGN = Regex("Speed limit (\\d{2,3})\\.")
 

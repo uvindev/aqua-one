@@ -82,7 +82,7 @@ class SpeedGauge(context: Context, attrs: AttributeSet?) : View(context, attrs) 
         val r = r0 * s
         val sw = stroke0 * s
         arc.set(cx - r, cy - r, cx + r, cy + r)
-        listOf(track, dim, fill).forEach { it.strokeWidth = sw }
+        track.strokeWidth = sw; dim.strokeWidth = sw; fill.strokeWidth = sw // no per-frame list: onDraw runs every frame of a glide
         if (spectrum == null) {
             // The gradient's seam sits mid-gap, where nothing is drawn, so the round caps never show the wrong colour.
             val f = sweep / 360f
@@ -108,7 +108,7 @@ class SpeedGauge(context: Context, attrs: AttributeSet?) : View(context, attrs) 
             val a = Math.toRadians(angle(v.toFloat()).toDouble())
             val ca = cos(a).toFloat(); val sa = sin(a).toFloat()
             c.drawLine(cx + t1 * ca, cy + t1 * sa, cx + t2 * ca, cy + t2 * sa, tick)
-            if (big || (v != 0 && v != max.toInt())) c.drawText("$v", cx + lr * ca, cy + lr * sa + label.textSize * 0.36f, label)
+            if (big || (v != 0 && v != max.toInt())) c.drawText(LABELS[v / 20], cx + lr * ca, cy + lr * sa + label.textSize * 0.36f, label)
             v += 20
         }
 
@@ -138,5 +138,6 @@ class SpeedGauge(context: Context, attrs: AttributeSet?) : View(context, attrs) 
         private const val GREEN = 0xFF2FE6A0.toInt()
         private const val CYAN = 0xFF45C8F5.toInt()
         private const val VIOLET = 0xFF9180FF.toInt()
+        private val LABELS = Array(9) { (it * 20).toString() } // 0…160, made once
     }
 }

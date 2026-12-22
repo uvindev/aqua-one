@@ -197,3 +197,9 @@ object Offline {
             else -> "No signal, ask again later."
         }
 }
+
+/** Why the car's last processes ended (getHistoricalProcessExitReasons, API 30), as HQ › System's plain words; other reasons are not reported. */
+object Exits {
+    /** ApplicationExitInfo REASON_LOW_MEMORY 3, CRASH 4, CRASH_NATIVE 5, ANR 6. Never the description: it can hold app text. */
+    fun what(reason: Int): String? = when (reason) { 3 -> "a low-memory kill"; 4 -> "a crash"; 5 -> "a native crash"; 6 -> "an ANR (not responding)"; else -> null }
+}

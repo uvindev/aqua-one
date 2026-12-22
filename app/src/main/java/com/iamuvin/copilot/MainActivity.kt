@@ -31,6 +31,8 @@ import android.media.AudioFocusRequest
 import android.media.AudioFormat
 import android.media.AudioTrack
 import android.media.AudioManager
+import android.media.MediaCodecInfo
+import android.media.MediaCodecList
 import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
@@ -41,6 +43,7 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.net.Uri
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -58,6 +61,7 @@ import android.text.format.DateFormat
 import android.util.Base64
 import android.util.Log
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
@@ -107,6 +111,8 @@ class MainActivity : Activity() {
     private var awaitingDest = false
     private val saidAt = HashMap<String, Long>() // non-safety lines spoken in the last 60 s, for the no-repeat rule
     private var replying = false // inside a command's dispatch: its reply always speaks, even a repeat
+    private var lastTouchAt = 0L // elapsedRealtime of the last touch on the cockpit: a line within 2 s of it was asked for
+    private var greetDoneAt = 0L // elapsedRealtime the start-up greeting was heard: chat queued behind it ages from here
     private var echo = false // inside a Pixel talk: every line spoken goes back as said
     private var ttsSi = false // the engine is on the Sinhala voice (set per line in say())
     private var focus: AudioFocusRequest? = null
@@ -389,7 +395,7 @@ class MainActivity : Activity() {
         // The Maps Static quota counters (gone in 1.0), and guest names the unreleased 1.0 build kept for "welcome back"
         // (Uvin, 2026-12-22: no guest is stored).
         prefs.edit().remove("map_day").remove("map_n").remove("guests").apply()
-        connectPixel.setOnClickListener { start(Intent(Settings.Panel.ACTION_WIFI)) } // join the Pixel's hotspot
+        connectPixel.setOnClickListener { if (liveOffer) openLive() else start(Intent(Settings.Panel.ACTION_WIFI)) } // join the Pixel's hotspot
         startup.setOnClickListener { ui.removeCallbacks(revealCar); startup.animate().cancel(); startup.visibility = View.GONE } // a tap skips the logo
         // Settings sheet
         findViewById<View>(R.id.moreClose).setOnClickListener { more.visibility = View.GONE }
@@ -420,6 +426,7 @@ class MainActivity : Activity() {
         })
         watchPhone()
         carSpeed.start()
+        link.onObjs = ::captainLive
         link.start()
         // The head unit's navigation speed broadcast (what the stock launcher shows during navigation). Last fallback:
         // used only when no GPS, NMEA, CAN or head-unit reading is fresh, and clamped to 0-250 (it can't be authenticated).
@@ -434,7 +441,7 @@ class MainActivity : Activity() {
 
         Telegram.snapshotUrl = { snapUrl }
         soundCheck() // before the start-up lines: in silent mode they'd play to nobody
-        if (!started) { started = true; openStart(Process.getStartElapsedRealtime(), "cold boot"); runStartup() } // t0 = process start
+        if (!started) { started = true; openStart(Process.getStartElapsedRealtime(), "cold boot"); runStartup(); if (Build.VERSION.SDK_INT >= 30) exitReasons() } // t0 = process start
         else if (replaced != null && SystemClock.elapsedRealtime() < greetBy) {
             // The player swapped in a second cockpit (boot or wake) before the greeting was heard: this one says it.
             startedAt = greetBy - 60_000
@@ -445,12 +452,32 @@ class MainActivity : Activity() {
             registerNetworkCallback(NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build(), wifiWatch, ui)
             registerDefaultNetworkCallback(netWatch, ui)
         }
-        ui.post(tick)
+        // Cold start (tasks/coldstart.md 1): behind the logo the first tick waits for the first frame; otherwise at once.
+        if (startup.visibility == View.VISIBLE) root.post(tick) else ui.post(tick)
         // Live map (lessons.md 2026-12-22): never inflated. Made once the start-up greeting ends (finished) or 8 s after the
         // first frame, whichever comes first, so Play services start neither in cold start nor over the greeting.
         root.post { ui.postDelayed(makeMap, 8000) }
         // The speech model loads after the greeting or at 8 s, whichever comes first (first run: unpacked to filesDir once, about 70 MB).
         ui.postDelayed(loadEars, 8000)
+    }
+
+    /**
+     * Why the last processes ended (Part 8b): a crash, native crash, ANR or low-memory kill since the last start, one plain
+     * line each to HQ › System (never the description or trace: they can hold app text). The first start only sets the mark.
+     */
+    @android.annotation.TargetApi(30)
+    private fun exitReasons() {
+        if (!prefs.getBoolean("exit_reasons", true)) return
+        val app = applicationContext
+        Thread {
+            val list = try { app.getSystemService(android.app.ActivityManager::class.java).getHistoricalProcessExitReasons(app.packageName, 0, 16) } catch (e: Exception) { emptyList() }
+            val since = prefs.getLong("exit_at", -1L)
+            val f = SimpleDateFormat("d MMM HH:mm", Locale.UK)
+            if (since >= 0) list.filter { it.timestamp > since }.sortedBy { it.timestamp }.forEach { e ->
+                Exits.what(e.reason)?.let { Telegram.send(app, "${callSign(app)} stopped with $it at ${f.format(Date(e.timestamp))}.", "System"); Log.i(TAG, "exit: $it") }
+            }
+            prefs.edit().putLong("exit_at", maxOf(since, list.maxOfOrNull { it.timestamp } ?: 0L)).apply()
+        }.start()
     }
 
     /** Loads the offline voice if it isn't resident yet (Ears.load is a no-op then), on a background-priority thread. */
@@ -462,6 +489,9 @@ class MainActivity : Activity() {
         if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED)
             try { startForegroundService(Intent(this, CopilotService::class.java)) } catch (e: Exception) { Log.w(TAG, "service: $e") }
         resumed = true; mapView?.onResume()
+        if (prefs.getBoolean("jank_watch", true)) { frameAt = 0L; android.view.Choreographer.getInstance().run { removeFrameCallback(frames); postFrameCallback(frames) } }
+        lockWifi()
+        phoneLinkAt = 0L
         if (ttsReady) applyVoice(tts, this) // picked in System › Co-pilot voice
         refreshIdentity()
         startGps()
@@ -478,7 +508,53 @@ class MainActivity : Activity() {
     // The co-pilot pill shows whenever no Aqua One screen is visible (CarPlay, Maps, any app); see tick.
     override fun onStart() { super.onStart(); ownScreens++; mapStarted = true; mapView?.onStart() }
     override fun onStop() { ownScreens--; mapStarted = false; mapView?.onStop(); super.onStop() }
-    override fun onPause() { resumed = false; mapView?.onPause(); super.onPause() }
+    override fun onPause() { closeLive("left the cockpit"); resumed = false; unlockWifi(); mapView?.onPause(); android.view.Choreographer.getInstance().removeFrameCallback(frames); super.onPause() }
+
+    /** Part 3 jank meter (System › Features › Jank meter): every frame callback while resumed; no allocation per frame. */
+    private val jank = Jank()
+    private var frameAt = 0L
+    private val frames = object : android.view.Choreographer.FrameCallback {
+        override fun doFrame(t: Long) {
+            if (frameAt > 0) jank.frame((t - frameAt) / 1_000_000, kmh >= MOVING_KMH, SystemClock.elapsedRealtime())
+            frameAt = t
+            android.view.Choreographer.getInstance().postFrameCallback(this)
+        }
+    }
+
+    /** Every touch on the cockpit is stamped: a line that comes within 2 s was asked for (the 60 s no-repeat rule spares it). */
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) lastTouchAt = SystemClock.elapsedRealtime()
+        return super.dispatchTouchEvent(ev)
+    }
+
+    private var wifiLocks = emptyList<WifiManager.WifiLock>()
+    private var wifiMode = "none" // what the platform last let us hold: "low latency + high perf"
+
+    /**
+     * Part 1: Wi-Fi locks while the cockpit is resumed and the screen is on, released at ACC off and onPause. Both are
+     * taken: low latency (API 29+) and high perf (the fallback). Logged: which the platform let us hold; isHeld is all the
+     * API tells, so whether the radio really runs in low-latency mode is [UNVERIFIED] on the player.
+     */
+    private fun lockWifi() {
+        if (wifiLocks.isNotEmpty() || !prefs.getBoolean("wifi_lock", true) || !getSystemService(PowerManager::class.java).isInteractive) return
+        val wm = applicationContext.getSystemService(WifiManager::class.java) ?: return
+        @Suppress("DEPRECATION") // HIGH_PERF: deprecated from API 34, the fallback below API 29 and beside low latency
+        val modes = listOfNotNull(if (Build.VERSION.SDK_INT >= 29) WifiManager.WIFI_MODE_FULL_LOW_LATENCY to "low latency" else null,
+            WifiManager.WIFI_MODE_FULL_HIGH_PERF to "high perf")
+        wifiLocks = modes.mapNotNull { (m, n) ->
+            try { wm.createWifiLock(m, "AquaOne:$n").apply { setReferenceCounted(false); acquire() } } catch (e: Exception) { Log.i(TAG, "wifi lock $n refused: ${e.javaClass.simpleName}"); null }
+        }
+        wifiMode = modes.zip(wifiLocks).filter { it.second.isHeld }.joinToString(" + ") { it.first.second }.ifEmpty { "none" }
+        wifiLock = "$wifiMode, held"
+        Log.i(TAG, "wifi lock: $wifiMode (API ${Build.VERSION.SDK_INT})")
+    }
+
+    private fun unlockWifi() {
+        if (wifiLocks.isEmpty()) return
+        wifiLocks.forEach { try { it.release() } catch (e: Exception) { } }
+        wifiLocks = emptyList(); wifiLock = "$wifiMode, released (cockpit not in front)" // the accepted mode stays readable from System
+        Log.i(TAG, "wifi lock: released")
+    }
 
     // The MapView's lifecycle by hand (no AndroidX lifecycle owner here); it exists only after the greeting or 8 s after the first frame.
     override fun onSaveInstanceState(out: Bundle) {
@@ -496,6 +572,7 @@ class MainActivity : Activity() {
             Telegram.snapshotUrl = { null }
         }
         ui.removeCallbacksAndMessages(null)
+        focus?.let { audio.abandonAudioFocusRequest(it) }; focus = null // the 400 ms abandon was just removed
         unregisterReceiver(power)
         getSystemService(ConnectivityManager::class.java).run { unregisterNetworkCallback(wifiWatch); unregisterNetworkCallback(netWatch) }
         contentResolver.unregisterContentObserver(lightsWatch)
@@ -507,7 +584,7 @@ class MainActivity : Activity() {
         getSystemService(BluetoothManager::class.java)?.adapter?.let { bt -> btProxies.forEach { (p, proxy) -> bt.closeProfileProxy(p, proxy) } }
         Ears.stop()
         carSpeed.stop()
-        link.stop(); pixelDown()
+        link.stop(); pixelDown(); unlockWifi()
         unregisterReceiver(naviSpeed)
         mapView?.onDestroy()
         tts.shutdown()
@@ -700,6 +777,7 @@ class MainActivity : Activity() {
 
     // ---- Tick: clock, glance, night, setup ------------------------------------------------
 
+    private val dateFmt = SimpleDateFormat("EEEE | d MMMM yyyy", Locale.UK) // made once: the tick runs every second
     private val tick = object : Runnable {
         override fun run() {
             val now = Date()
@@ -708,7 +786,7 @@ class MainActivity : Activity() {
             val hhmm = t.substringBefore(' ')
             if (clock.text.toString() != hhmm) clock.text = proportionalColon(hhmm)
             setText(ampm, t.substringAfter(' ', "").lowercase(Locale.UK))
-            val d = SimpleDateFormat("EEEE | d MMMM yyyy", Locale.UK).format(now)
+            val d = dateFmt.format(now)
             if (date.text.toString() != d) date.text = d
             refreshGreeting()
             val el = SystemClock.elapsedRealtime()
@@ -743,10 +821,12 @@ class MainActivity : Activity() {
                 })
             }
             breakCheck(el)
+            callNow = inCall()
             updateGlance()
             applyNight()
             updateStatus()
-            snapUrl = MINI_APP + snapshot() + Live.fragment(this@MainActivity) // channel and key: in the fragment only
+            // Channel and key: in the fragment only. Rebuilt for each 10 s Telegram round (its only reader), not every second.
+            if (snapUrl == null || ticks % 10 == 9) snapUrl = MINI_APP + snapshot() + Live.fragment(this@MainActivity)
             if (clockOk()) Live.tick(this@MainActivity, kmh >= MOVING_KMH, online) { snapJson().toString() } // never a snapshot stamped 1970
             pixelSync(el)
             if (ownScreens == 0) { bubble.setSpeed(if (speedKnown) kmh else null); bubble.show() } else bubble.hide() // any Aqua One screen hides it
@@ -756,9 +836,12 @@ class MainActivity : Activity() {
             } else stoppedSince = 0L
             // Cinema (B2): YouTube opened parked, then 8 km/h for 3 s → pause it and bring the cockpit back. kmh fails closed.
             if (cinemaGuard.feed(kmh, el)) cinemaStop()
+            if (speaking == null && lines.isNotEmpty()) pump() // what waited (a call, the mic): chat still waiting at 8 s is dropped, so a long call drops it
             if (ticks % 60 == 59) refreshDests() // the ranking moves with the time of day
             if (++ticks % 10 == 0) {
                 updateHq(); pollTelegram(); saveToday(); soundCheck()
+                jankLine = if (jank.pct < 0) "measuring (a minute)" else String.format(Locale.UK, "%.1f%% of frames over 34 ms in the last minute, %s while moving (target under 1%%)",
+                    jank.pct, if (jank.movingPct < 0) "none" else String.format(Locale.UK, "%.1f%%", jank.movingPct))
                 // Drive diagnosis over adb (no location): which source carries the speed, and the signal.
                 Log.i(TAG, "speed ${speed.text} from $speedSource, known $speedKnown, sats $satsUsed/$satsInView, ${cn0.toInt()} dB-Hz · $speedSeen")
             }
@@ -1028,6 +1111,7 @@ class MainActivity : Activity() {
 
     /** A real speed reading: a GPS fix with speed. */
     private fun onSpeed(v: Float) {
+        if (v.roundToInt() > 0) closeLive("moving") // the moment the speed shown goes above 0
         speedKnown = true
         gauge.alpha = 1f
         speedAt = SystemClock.elapsedRealtime()
@@ -1332,11 +1416,12 @@ class MainActivity : Activity() {
     // ---- Voice out --------------------------------------------------------------------------
 
     /**
-     * Speech, one line at a time, by priority: a turn instruction (4) > safety, "Speed." and hazards (3) > the greeting
-     * and "Where to?" (2) > updates and replies (1). A line never cuts off a more important one; it waits its turn.
-     * A more important line takes over at once, and a cut greeting is said again in full afterwards. Lines go stale in
-     * the queue (safety 10 s, updates 45 s). While the mic is open only turn instructions speak. Other lines wait 3 s
-     * after Google Maps changes its instruction. [guidance] is a turn instruction; [safety] a safety callout.
+     * Speech, one line at a time, in three levels (1.0.0 final, SpeechRules): safety (3) cuts any other line; navigation,
+     * a turn instruction (4), waits for the line playing and is never dropped (a cut one is said again); chat, the
+     * greeting and "Where to?" (2) before updates and replies (1), is dropped after 8 s in the queue (not while the
+     * start-up greeting is owed) and never starts in a phone call. A cut greeting is said again in full. While the mic is
+     * open only turn instructions speak; other lines wait 3 s after Google Maps changes its instruction. Speech levels off:
+     * the 0.7.9 order (turn > safety > greeting > updates). [guidance] is a turn instruction; [safety] a safety callout.
      */
     private fun speak(text: String, guidance: Boolean = false, id: String = "aqua", safety: Boolean = false) {
         // A Pixel talk: the reply goes to its screen first, so a line muted or dropped below is never silence there.
@@ -1346,8 +1431,8 @@ class MainActivity : Activity() {
         if (prio < P_SAFETY) {
             // Captain muted: his own lines stop (arrivals, cabin calls, notices); safety, turns and what the driver asks still speak.
             if (muted() && !replying) return
-            // The same line again within 60 s is noise, unless the driver just asked for it again (replying).
-            if (!replying && saidAt[text]?.let { now - it < 60_000 } == true) return
+            // The same line again within 60 s is noise, unless the driver just asked for it (a command, or a touch 2 s ago).
+            if (SpeechRules.repeatDrops(saidAt[text], now, replying, lastTouchAt, prefs.getBoolean("touch_asks", true))) return
         }
         if (lines.any { it.text == text } || speaking?.text == text) return // already queued or playing
         if (id == GREET) lines.removeAll { it.id == GREET } // a newer greeting replaces one still waiting
@@ -1361,19 +1446,46 @@ class MainActivity : Activity() {
     private fun pump() {
         if (isDestroyed) return
         val now = SystemClock.elapsedRealtime()
-        lines.removeAll { (it.prio == P_SAFETY && now - it.at > 10_000) || (it.prio == P_INFO && now - it.at > 45_000) }
-        val next = lines.maxByOrNull { it.prio * 1_000_000_000L - it.at } ?: return // most important, then oldest
-        if (!ttsReady) return
-        if (listening && next.prio < P_TURN) return // stopListening() pumps again
+        val on = prefs.getBoolean("speech_levels", true)
+        // Chat ages from the end of the start-up greeting at the earliest: what queued behind the briefing still speaks.
+        lines.removeAll { SpeechRules.stale(it.prio, now - maxOf(it.at, greetDoneAt), now < greetBy, on) }
+        if (!ttsReady || lines.isEmpty()) return
         val wait = CarListener.mapsChangedAt + 3000 - now
-        if (next.prio < P_TURN && wait > 0) { ui.removeCallbacks(pumpLater); ui.postDelayed(pumpLater, wait); return }
+        val call = on && lines.any { it.prio < P_SAFETY } && inCall() // chat waits out a call; the 1 s tick pumps again
+        // Most important first, then the oldest. stopListening() and the tick pump again for what waits.
+        val next = lines.filter { SpeechRules.may(it.prio, listening, wait > 0, call, on) }
+            .maxWithOrNull(compareBy<Line>({ SpeechRules.rank(it.prio, on) }, { -it.at }))
+        if (next == null) { if (wait > 0) { ui.removeCallbacks(pumpLater); ui.postDelayed(pumpLater, wait) }; return }
         val cur = speaking
         if (cur != null) {
-            if (next.prio <= cur.prio) return // finished() pumps again
-            if (cur.prio == P_GREET) lines += Line(cur.text, cur.id, cur.prio, cur.at, "${cur.id}#${++lineSeq}") // say it again in full
+            if (!SpeechRules.interrupts(next.prio, cur.prio, on)) return // finished() pumps again
+            if (SpeechRules.requeue(cur.prio, on)) lines += Line(cur.text, cur.id, cur.prio, cur.at, "${cur.id}#${++lineSeq}") // said again in full
         }
         lines.remove(next)
         play(next)
+    }
+
+    private var callHfp: java.lang.reflect.Method? = null
+    private var callSource: String? = null // which call source answers, logged once
+
+    /**
+     * A phone call is up (chat waits): the hands-free client's current calls when readable (a hidden API, read by
+     * reflection; [UNVERIFIED] on the player), and the audio mode either way.
+     */
+    private fun inCall(): Boolean {
+        var calls = 0
+        val hfp = btProxies.firstOrNull { it.first == 16 }?.second
+        if (hfp != null && callSource != "audio mode") try {
+            val devices = hfp.connectedDevices
+            if (devices.isNotEmpty()) {
+                val m = callHfp ?: hfp.javaClass.getMethod("getCurrentCalls", android.bluetooth.BluetoothDevice::class.java).also { callHfp = it }
+                for (d in devices) calls += (m.invoke(hfp, d) as? List<*>)?.size ?: 0
+                if (callSource == null) { callSource = "HFP client"; Log.i(TAG, "in call: read from the HFP client's calls and the audio mode") }
+            }
+        } catch (e: Exception) {
+            callSource = "audio mode"; Log.i(TAG, "in call: HFP client calls not readable (${e.javaClass.simpleName}); the audio mode only")
+        }
+        return SpeechRules.inCall(calls, audio.mode)
     }
     private val pumpLater = Runnable { pump() }
 
@@ -1386,8 +1498,12 @@ class MainActivity : Activity() {
         caption.text = l.text
         bubble.say(l.text)
         if (l.id == FLIGHT || l.id == WELCOME) showAnnounce(l.text) else if (announce.visibility == View.VISIBLE) annText.text = l.text
-        if (focus == null) focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
-            .setAudioAttributes(speechAttrs).build().also { audio.requestAudioFocus(it) }
+        ui.removeCallbacks(abandonFocus) // the same burst: focus is kept
+        if (focus == null) {
+            if (prefs.getBoolean("duck_watch", true)) duck.start(media?.playbackState?.state == PlaybackState.STATE_PLAYING)
+            focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                .setAudioAttributes(speechAttrs).build().also { focusGranted = audio.requestAudioFocus(it) }
+        }
         // A captain's announcement opens with the cabin bell, then the voice once the strike has rung (Uvin, 1.0).
         if (l.id == GREET || l.id == FLIGHT || l.id == CABIN || l.id == WELCOME) { bell(); ui.postDelayed({ say(l) }, BELL_LEAD_MS) } else say(l)
     }
@@ -1431,6 +1547,7 @@ class MainActivity : Activity() {
         if (completed && (l.id == GREET || l.id == ASK)) {
             startMark("greeting")
             greetBy = 0L // the briefing was heard: a replacement cockpit doesn't say it again
+            greetDoneAt = SystemClock.elapsedRealtime() // chat that waited behind it ages from now
             if (notesRead > 0) { Logbook.clearNotes(this, notesRead); notesRead = 0 } // voice notes count as read only now
         }
         if (completed && l.id == ASK && !listening && kmh < MOVING_KMH) listen(destination = true)
@@ -1439,8 +1556,9 @@ class MainActivity : Activity() {
         // Whatever line ended (a turn or safety line can cut the announcement), the overlay goes once none is left to say.
         if (announce.visibility == View.VISIBLE && lines.none { it.id == GREET || it.id == ASK || it.id == FLIGHT || it.id == WELCOME })
             ui.postDelayed({ if (speaking == null || speaking?.id !in setOf(GREET, ASK, FLIGHT, WELCOME)) hideAnnounce() }, 1500)
-        if (lines.isEmpty()) doneSpeaking()
         pump()
+        // Focus once per burst: given up 400 ms after the last line (Speech focus once per burst off: when none is left).
+        if (speaking == null && (lines.isEmpty() || prefs.getBoolean("focus_burst", true))) doneSpeaking()
     }
 
     /** Caption text → what the voice says: the brand as words, the plate letter by letter. */
@@ -1454,9 +1572,23 @@ class MainActivity : Activity() {
     }
 
     private fun doneSpeaking() {
+        ui.removeCallbacks(abandonFocus)
+        if (prefs.getBoolean("focus_burst", true)) ui.postDelayed(abandonFocus, 400) else abandonFocus.run()
+        if (!listening) setDot(Dot.IDLE)
+    }
+
+    /** The burst is over: focus goes, and the duck watch judges the music a few seconds later (an AVRCP resume lands after it). */
+    private val abandonFocus = Runnable {
         focus?.let { audio.abandonAudioFocusRequest(it) }
         focus = null
-        if (!listening) setDot(Dot.IDLE)
+        duck.end()
+        ui.removeCallbacks(duckJudge); ui.postDelayed(duckJudge, 4000)
+    }
+    private val duck = DuckWatch()
+    private val duckJudge = Runnable {
+        val v = duck.verdict() ?: return@Runnable
+        if (v != musicDuck.substringBefore(" (")) Log.i(TAG, "music: $v (session ${media?.packageName})") // the package, never the track
+        musicDuck = "$v (${SimpleDateFormat("HH:mm", Locale.UK).format(Date())})"
     }
 
     private enum class Dot { IDLE, SPEAKING, LISTENING }
@@ -1517,6 +1649,7 @@ class MainActivity : Activity() {
         setDot(Dot.IDLE)
         refreshIdentity()
         pump() // lines held back while the mic was open
+        if (speaking == null && focus != null) doneSpeaking() // the line the mic cut never finished: the burst ends here
     }
 
     /** Something outside the grammar. A destination can only be a saved place offline, so Maps does the search. */
@@ -1554,7 +1687,7 @@ class MainActivity : Activity() {
     /** One intent by id, from the table or from Gemini. Parked intents are refused while moving; every path speaks. */
     private fun doIntent(id: String, arg: String?) {
         val i = Intents.ALL.firstOrNull { it.id == id } ?: run { speak(NO_MATCH); return }
-        if (i.parked && kmh >= MOVING_KMH) { answering(echo) { speak("That's available when we're stopped.") }; return } // a reply: speaks when muted
+        if (i.parked && kmh >= MOVING_KMH) { answering(echo) { speak(Intents.STOPPED) }; return } // a reply: speaks when muted
         val r = replying
         replying = true // a reply the driver asked for speaks even if it was said a moment ago
         try { intentAction(id, arg) } finally { replying = r }
@@ -1731,7 +1864,7 @@ class MainActivity : Activity() {
      */
     private fun openPhoneLink(asked: Boolean = false) {
         val c = phoneLink ?: run { speak("I can't find a phone link app on this player."); return }
-        val go = { start(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setComponent(c).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        val go = { phoneLinkAt = SystemClock.elapsedRealtime(); start(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setComponent(c).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
         if (!online || asked) { if (asked) speak(if (online) "CarPlay takes the Wi-Fi. I'll be offline until it ends." else "Opening CarPlay."); go(); return }
         info("CarPlay", "CarPlay uses the player's Wi-Fi for your iPhone, so Aqua One goes offline until CarPlay ends: no Telegram, live traffic or weather updates. Messages wait and send afterwards.\n\nMusic and calls work over Bluetooth without CarPlay.",
             "Open CarPlay" to { go(); Unit })
@@ -1785,7 +1918,10 @@ class MainActivity : Activity() {
 
     private val mediaCallback = object : MediaController.Callback() {
         override fun onMetadataChanged(metadata: MediaMetadata?) = showMedia()
-        override fun onPlaybackStateChanged(state: PlaybackState?) = showMedia()
+        override fun onPlaybackStateChanged(state: PlaybackState?) {
+            duck.state(state?.state == PlaybackState.STATE_PLAYING, state?.state == PlaybackState.STATE_PAUSED)
+            showMedia()
+        }
     }
 
     private fun watchMedia() {
@@ -1803,7 +1939,12 @@ class MainActivity : Activity() {
         showMedia()
     }
 
+    private var artKey: String? = null // the track the art shows: title, artist, album, whether it has a cover
+    private var artCover = false // the art shows a cover (not the icon): a new one crossfades over it
+
     private fun bindMedia(c: MediaController?) {
+        // Which app holds the session the car's buttons and voice control (the Bluetooth sink's, as expected [UNVERIFIED]).
+        if (c?.packageName != media?.packageName) Log.i(TAG, "media session: ${c?.packageName ?: "none"}")
         media?.unregisterCallback(mediaCallback)
         media = c
         c?.registerCallback(mediaCallback, ui)
@@ -1820,9 +1961,25 @@ class MainActivity : Activity() {
         song.text = t; song2.text = t
         songSub.text = sub; songSub2.text = sub
         val cover = m?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART) ?: m?.getBitmap(MediaMetadata.METADATA_KEY_ART)
-        listOf(art to R.drawable.ic_plane, art2 to R.drawable.ic_music_note).forEach { (v, icon) ->
-            if (cover != null) { v.setImageBitmap(cover); v.setPadding(0, 0, 0, 0) }
-            else { v.setImageResource(icon); val p = (22 * resources.displayMetrics.density).toInt(); v.setPadding(p, p, p, p) }
+        // The art changes only with the track (every playback change brings a new copy of the same bitmap): set once, and
+        // a new cover crossfades over the last one in 200 ms (Part 2: the one animation besides the speed, at any speed).
+        val key = "$title|$artist|${m?.getString(MediaMetadata.METADATA_KEY_ALBUM)}|${cover != null}"
+        if (key != artKey) {
+            val fade = cover != null && artCover && prefs.getBoolean("art_fade", false) // off until checked on the player (no media session on the emulator)
+            artKey = key; artCover = cover != null
+            // Once per track, at display size: the shorter side to the bigger box's 120 dp (centerCrop), never larger than it came.
+            // ponytail: scaled on the main thread, a few ms once per track; move to a worker if Diagnostics › Jank shows it.
+            val px = 120 * resources.displayMetrics.density
+            val shown = cover?.let { b -> (px / minOf(b.width, b.height)).takeIf { it < 1f }?.let { k ->
+                android.graphics.Bitmap.createScaledBitmap(b, (b.width * k).roundToInt().coerceAtLeast(1), (b.height * k).roundToInt().coerceAtLeast(1), true) } ?: b }
+            listOf(art to R.drawable.ic_plane, art2 to R.drawable.ic_music_note).forEach { (v, icon) ->
+                if (cover == null) { v.setImageResource(icon); val p = (22 * resources.displayMetrics.density).toInt(); v.setPadding(p, p, p, p); return@forEach }
+                val new = android.graphics.drawable.BitmapDrawable(resources, shown)
+                val old = v.drawable.let { (it as? android.graphics.drawable.TransitionDrawable)?.getDrawable(1) ?: it }
+                v.setPadding(0, 0, 0, 0)
+                if (fade && old != null) android.graphics.drawable.TransitionDrawable(arrayOf(old, new)).also { it.isCrossFadeEnabled = true; v.setImageDrawable(it); it.startTransition(200) }
+                else v.setImageDrawable(new)
+            }
         }
         mediaState = media?.playbackState // cached here (session callbacks), read every second by mediaProgress()
         mediaDurMs = m?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L
@@ -1937,6 +2094,43 @@ class MainActivity : Activity() {
         setSpan(android.text.style.ForegroundColorSpan(getColor(R.color.text2)), v.length, length, 0)
     }
     private fun setText(v: TextView, t: CharSequence) { if (v.text.toString() != t.toString()) v.text = t }
+    /** The link tile's dot as the Connections dot: grey (no Pixel paired), green, amber, red (the Pixel down). */
+    private fun connDot(v: TextView, level: Int) {
+        if (v.tag != level) { v.tag = level; v.setCompoundDrawablesRelativeWithIntrinsicBounds(when (level) { 0 -> R.drawable.bg_dot_green; 1 -> R.drawable.bg_dot_amber; 2 -> R.drawable.bg_dot_red; else -> R.drawable.bg_dot_grey }, 0, 0, 0) }
+    }
+
+    private var btAudioWas: Int? = null // the profile that listed the A2DP device, logged when it changes (never the name)
+
+    /**
+     * Part 1: System › Diagnostics › Connections and the cockpit's one dot, every second from [cockpit]. Bluetooth audio is
+     * the A2DP sink (profile 11, the player's) or A2DP (2), whichever lists a device; its name is shown, never logged.
+     */
+    @android.annotation.SuppressLint("MissingPermission") // BLUETOOTH is granted at install on the player's Android 11
+    private fun connectionsNow(): Int {
+        val wall = System.currentTimeMillis()
+        val tg = Telegram.linked(this)
+        val tgAge = Telegram.lastContactAt.takeIf { it > 0 }?.let { (wall - it) / 1000 }
+        val liveAge = Live.sentWall.takeIf { it > 0 }?.let { (wall - it) / 1000 }
+        val audio = try { btProxies.filter { it.first == 11 || it.first == BluetoothProfile.A2DP }.firstNotNullOfOrNull { (p, x) -> x.connectedDevices.firstOrNull()?.let { p to it } } }
+            catch (e: SecurityException) { null }
+        if (audio?.first != btAudioWas) { btAudioWas = audio?.first; Log.i(TAG, "bluetooth audio: " + (audio?.let { "connected, profile ${it.first}" } ?: "none")) }
+        val btName = audio?.let { (try { it.second.name } catch (e: SecurityException) { null }) ?: "connected" }
+        @Suppress("DEPRECATION") // getConnectionInfo: the player is API 30, where NetworkCapabilities carries no WifiInfo
+        val wi = try { applicationContext.getSystemService(WifiManager::class.java)?.connectionInfo } catch (e: Exception) { null }
+        val band = wi?.frequency?.let(Connections::band)
+        val rtt = link.clock.rttMs
+        connections = listOf(
+            "Pixel " + if (!link.connected) "down" else if (rtt >= 0) "$rtt ms" else "up",
+            "Internet " + if (online) "validated ($netRoute)" else "offline",
+            "Telegram " + if (!tg) "not linked" else tgAge?.let { "reached $it s ago" } ?: "not reached yet",
+            "Live " + (liveAge?.let { "sent $it s ago" } ?: "not sent yet") + ", last ${Live.lastResult}",
+            "Bluetooth audio " + (btName ?: "none"),
+            "Wi-Fi " + (if (band != null) "$band, ${wi?.linkSpeed} Mbps" else "not joined") + ", lock $wifiLock",
+        ).joinToString(" · ")
+        val ok = listOf(online, !tg || (tgAge != null && tgAge < 60), !tg || (liveAge != null && liveAge < 120 && Live.lastOk), btName != null, band != null)
+        return Connections.level(prefs.getBoolean("link_paired", false), link.connected, ok)
+    }
+
     /** A pre-flight light: the tile's dot, green when its system is up, grey until then. Changed only when it flips. */
     private fun light(v: TextView, on: Boolean) { if (v.tag != on) { v.tag = on; v.setCompoundDrawablesRelativeWithIntrinsicBounds(if (on) R.drawable.bg_dot_green else R.drawable.bg_dot_grey, 0, 0, 0) } }
 
@@ -2003,9 +2197,16 @@ class MainActivity : Activity() {
         val pb = pixelBat
         // Pre-flight lights (0.8.3): Link, GPS, Internet, Phone, each grey until its system is up, then green.
         setText(tilePixel, if (!link.connected) "—" else if (pb != null) "$pb%" else "Up")
-        setText(tilePixelL, when { link.connected -> if (pixelChg) "Link · Pixel charging" else "Link · Pixel battery"; prefs.getBoolean("link_paired", false) -> "Link down"; else -> "Pixel not linked" })
-        light(tilePixel, link.connected)
-        val cp = if (prefs.getBoolean("link_paired", false) && !link.connected && !glance && startedAt > 0
+        val dotOn = prefs.getBoolean("conn_dot", true)
+        val vp = visionPaused()
+        setText(tilePixelL, when { vp -> "Link · Vision paused"; link.connected -> if (pixelChg) "Link · Pixel charging" else "Link · Pixel battery"; dotOn && carPlayWifi -> "CarPlay has the Wi-Fi"
+            prefs.getBoolean("link_paired", false) -> "Link down"; else -> "Pixel not linked" })
+        val level = connectionsNow()
+        if (dotOn) connDot(tilePixel, level) else light(tilePixel, link.connected)
+        // The same card, linked and parked with Live view on: "Live camera: tap to view" (C3; no Road View board exists).
+        liveOffer = link.connected && !glance && kmh.roundToInt() == 0 && prefs.getBoolean("live_view", true)
+        setText(connectPixel as TextView, if (liveOffer) "Live camera: tap to view" else "Connect the Pixel: tap to join its hotspot")
+        val cp = if (liveOffer || prefs.getBoolean("link_paired", false) && !link.connected && !glance && startedAt > 0
             && SystemClock.elapsedRealtime() - startedAt > 20_000) View.VISIBLE else View.GONE
         if (connectPixel.visibility != cp) { connectPixel.visibility = cp; ui.post { placeMap() } } // the map box stops above it
         setText(tileGps, when { speedKnown && speedSource == "Pixel" -> "Pixel"; SystemClock.elapsedRealtime() - gpsChipAt < 5000 -> "$satsUsed sats"; speedKnown && speedSource == "iPhone" -> "iPhone"
@@ -2058,7 +2259,8 @@ class MainActivity : Activity() {
         // In flight: the limit sign, the road, the cabin.
         setText(limitSign, limit().toString())
         limitSign.contentDescription = "Limit ${limit()}"
-        setText(roadBig, roadLine() ?: gpsWords().replaceFirstChar { it.uppercase() })
+        setText(roadBig, (if (visionPaused()) "Vision paused · " else "") +
+            (roadLine() ?: gpsWords().replaceFirstChar { it.uppercase() }))
         setText(cabAlt, stat(alt?.toString() ?: "—", "m"))
         setText(cabScore, score?.toString() ?: "—")
         setText(cabAir, if (SystemClock.elapsedRealtime() - harshAt < 60_000) "Turbulence" else "Smooth")
@@ -2101,6 +2303,7 @@ class MainActivity : Activity() {
         annCaptain.text = "${greetWord()}, this is your captain speaking."
         annText.text = text
         if (announce.visibility != View.VISIBLE) {
+            if (announce.background == null) announce.setBackgroundResource(R.drawable.bg_announce) // decoded at first use, not at cold start (coldstart.md 2)
             announce.visibility = View.VISIBLE
             annAnim = (0 until annBars.childCount).map { i ->
                 val bar = annBars.getChildAt(i)
@@ -2439,7 +2642,109 @@ class MainActivity : Activity() {
 
     // ---- Aqua One Link: the Pixel 8a (docs/LINK.md) ----------------------------------------------
 
-    private val link by lazy(LazyThreadSafetyMode.NONE) { PixelLink(this, ::onPixel) { up -> Log.i(TAG, "link ${if (up) "up" else "down"}"); if (up) { syncKey = null; syncPlaces = null; startMark("link"); chatSent = null; mockDenied = false; if (crashCancelOwed) cancelCrash(fromPixel = false) } else pixelDown(); cockpit() } }
+    private val link by lazy(LazyThreadSafetyMode.NONE) { PixelLink(this, ::onPixel) { up -> Log.i(TAG, "link ${if (up) "up" else "down"}"); if (up) { syncKey = null; syncPlaces = null; startMark("link"); chatSent = null; mockDenied = false; if (crashCancelOwed) cancelCrash(fromPixel = false); linkUp() } else pixelDown(); cockpit() } }
+    private val actOnce = ActDedupe() // the same act from any source once within 3 s
+    private var wifiBackAt = 0L // elapsedRealtime the Wi-Fi last came back, for the "linked N ms after" log
+    private var carPlayWifi = false // CarPlay (the phone-link app) took the Wi-Fi: the link tile says so until it returns
+    private var phoneLinkAt = 0L // elapsedRealtime Aqua One last opened the phone-link app; 0 once the cockpit is back
+    private var selfTestDue = false // armed at each car start: one self-test 30 s after link up, if parked
+    private var focusGranted: Int? = null // the last speech focus request's answer, for the self-test
+
+    /** Link up: how long after the Wi-Fi came back (CarPlay ended), and the start's self-test. */
+    private fun linkUp() {
+        if (wifiBackAt > 0) { Log.i(TAG, "link: up ${SystemClock.elapsedRealtime() - wifiBackAt} ms after the Wi-Fi came back"); wifiBackAt = 0L }
+        if (selfTestDue && prefs.getBoolean("selftest_auto", true)) {
+            selfTestDue = false
+            ui.postDelayed({ if (link.connected && kmh < MOVING_KMH) selfTest() else Log.i(TAG, "self-test: skipped (moving or no link)") }, 30_000)
+        }
+    }
+    private var selfTesting = false
+
+    /**
+     * Part 6 self-test: System › Diagnostics › Run self-test, and once after each car start (parked, 30 s after link up).
+     * What the main thread holds is read first, then a worker does the timed and network parts, so it never blocks the
+     * cockpit and a fail only reports. Plain words with numbers and never a name: each line to [onLine] (Diagnostics) and
+     * the log, all of them to [selfTestLines], one summary line to HQ › System.
+     */
+    fun selfTest(onLine: ((String) -> Unit)? = null) {
+        if (selfTesting) return
+        selfTesting = true
+        val r = mutableListOf<Pair<Boolean?, String>>()
+        val lines = mutableListOf("Self-test ${SimpleDateFormat("HH:mm:ss", Locale.UK).format(Date())}")
+        fun add(ok: Boolean?, name: String, what: String) {
+            r += ok to name
+            val l = SelfTest.line(ok, what)
+            synchronized(lines) { lines += l }
+            Log.i(TAG, "self-test: $l")
+            onLine?.let { runOnUiThread { it(l) } }
+        }
+        @Suppress("DEPRECATION") // getConnectionInfo: see connectionsNow
+        val wi = try { applicationContext.getSystemService(WifiManager::class.java)?.connectionInfo } catch (e: Exception) { null }
+        val band = wi?.frequency?.let(Connections::band)
+        val speed = wi?.linkSpeed ?: -1
+        val btAudio = btAudioWas != null
+        val playing = media?.metadata?.getString(MediaMetadata.METADATA_KEY_TITLE) != null // whether there is a title, never the title
+        val focusAt = focusGranted
+        val body = snapJson().toString()
+        val canLive = online && clockOk()
+        val fast = prefs.getBoolean("link_fast", true)
+        val app = applicationContext
+        Thread {
+            try {
+                if (!link.connected) add(false, "Pixel round trip", "Pixel round trip: no link")
+                else if (!fast) add(null, "Pixel round trip", "Pixel round trip: not measured (Fast link is off)")
+                else {
+                    val before = link.clock.count
+                    repeat(SelfTest.PINGS) { link.ping(); Thread.sleep(100) }
+                    Thread.sleep(1000)
+                    val rtts = link.clock.recent((link.clock.count - before).coerceIn(0, SelfTest.PINGS))
+                    add(SelfTest.rttOk(rtts), "Pixel round trip", "Pixel round trip: median ${ClockSync.median(rtts)} ms over ${rtts.size} of ${SelfTest.PINGS} pings (pass under ${SelfTest.RTT_MS} ms)")
+                }
+                if (link.connected) {
+                    val t0 = SystemClock.elapsedRealtime()
+                    link.kick()
+                    var down = false; var ms = -1L
+                    while (SystemClock.elapsedRealtime() - t0 < 6000) {
+                        if (!link.connected) down = true else if (down) { ms = SystemClock.elapsedRealtime() - t0; break }
+                        Thread.sleep(20)
+                    }
+                    add(SelfTest.reconnectOk(ms), "Reconnect", if (ms >= 0) String.format(Locale.UK, "Reconnect after a forced close: %.1f s (pass under 3 s)", ms / 1000.0)
+                        else "Reconnect after a forced close: not back within 6 s")
+                } else add(false, "Reconnect", "Reconnect after a forced close: no link to close")
+                add(band != null, "Wi-Fi", if (band != null) "Wi-Fi $band, $speed Mbps, lock $wifiLock" else "Wi-Fi: not joined, lock $wifiLock")
+                val avc = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.filter { !it.isEncoder && it.supportedTypes.any { t -> t.equals("video/avc", ignoreCase = true) } }
+                val hw = avc.firstOrNull { if (Build.VERSION.SDK_INT >= 29) it.isHardwareAccelerated else !it.name.startsWith("OMX.google.") && !it.name.startsWith("c2.android.") }
+                val low = hw != null && Build.VERSION.SDK_INT >= 30 && hw.getCapabilitiesForType("video/avc").isFeatureSupported(MediaCodecInfo.CodecCapabilities.FEATURE_LowLatency)
+                add(hw != null, "H.264 decoder", if (hw != null) "H.264 hardware decoder ${hw.name}, low latency ${if (low) "yes" else "no"}" else "H.264 hardware decoder: none (${avc.size} software)")
+                add(btAudio && playing, "Bluetooth audio", "Bluetooth audio: ${if (btAudio) "connected" else "not connected"}, now playing: ${if (playing) "yes" else "no"}")
+                add(focusAt?.let { it == AudioManager.AUDIOFOCUS_REQUEST_GRANTED }, "Audio focus", when (focusAt) {
+                    null -> "Audio focus: no line spoken yet"
+                    AudioManager.AUDIOFOCUS_REQUEST_GRANTED -> "Audio focus: granted at the last line"
+                    else -> "Audio focus: refused at the last line ($focusAt)"
+                } + "; ${musicDuck}")
+                val tok = Telegram.token(app)
+                if (tok == null || !Telegram.linked(app)) add(null, "Telegram", "Telegram: not linked")
+                else { val ok = Telegram.call(tok, "getMe") != null; add(ok, "Telegram", if (ok) "Telegram getMe: OK" else "Telegram getMe: failed (${Telegram.lastError ?: "no answer"})") }
+                when {
+                    !Telegram.linked(app) -> add(null, "Live", "Live broadcast: not linked")
+                    !canLive -> add(false, "Live", "Live broadcast: offline")
+                    else -> { val ok = Live.sendNow(app, body); add(ok, "Live", "Live broadcast: ${Live.lastResult}") }
+                }
+                val age = SystemClock.elapsedRealtime() - link.statAt
+                if (link.statAt == 0L || age > 15_000) add(null, "Pixel status", "Pixel thermal and vision: no stat in the last 15 s (Full Power not running?)")
+                else add(SelfTest.pixelOk(link.thermal, link.fps), "Pixel status", "Pixel thermal ${link.thermal}, vision ${link.fps} fps")
+            } catch (e: Exception) {
+                add(false, "Self-test", "Self-test stopped: ${e.javaClass.simpleName}")
+            } finally {
+                val sum = SelfTest.summary(r)
+                selfTestLines = synchronized(lines) { lines + sum }
+                Log.i(TAG, "self-test: $sum")
+                Telegram.send(app, sum, "System")
+                onLine?.let { runOnUiThread { it(sum) } }
+                runOnUiThread { selfTesting = false }
+            }
+        }.start()
+    }
     @Volatile private var pixelAt = 0L
     private var pixelBat: Int? = null
     private var pixelChg = false
@@ -2563,7 +2868,9 @@ class MainActivity : Activity() {
             "msg" -> onMsg(j)
             "msg_text" -> onMsgText(j)
             "msg_sent" -> onMsgSent(j)
-            "alert" -> onAlert(j.optString("k"), j.optInt("v", 0), now)
+            "alert" -> onAlert(j.optString("k"), j.optInt("v", 0), now, j.optBoolean("test"))
+            // A Pixel problem worth knowing (Link 1.0.0 final): one line to HQ › System, never spoken or logged.
+            "diag" -> if (prefs.getBoolean("pixel_diag", true)) clean(j.optString("line")).takeIf { it.isNotBlank() }?.let { Telegram.send(this, "Pixel: $it", "System") }
             // Setup convenience only: taken when the car has no bot token yet, never replacing one (an authenticated
             // session still can't re-point an existing Telegram link).
             "token" -> j.optString("bot").takeIf { Regex("^[0-9]{8,10}:[A-Za-z0-9_-]{35}$").matches(it) && !Vault.has(this, "tg_token") }?.let {
@@ -2576,7 +2883,58 @@ class MainActivity : Activity() {
     }
 
     /** The Pixel went away: back to the player's own sources, silently; Google Maps gets the real GPS provider again. */
+    // ---- Captain Live and the live camera view (1.0.0 final Part 4, C3) --------------------------------------
+
+    @Volatile private var callNow = false // the 1 s tick's inCall(), for Captain Live on the link's reader thread
+    private val liveRules = CaptainLive() // reader thread only
+
+    /** After each objs, on the link's reader thread: the rare line is posted to the main thread, never the objects. */
+    private fun captainLive(now: Long) {
+        if (!prefs.getBoolean("captain_live", true)) return
+        for (l in liveRules.feed(now, link.vision.at(now), kmh.toDouble(), callNow)) ui.post { if (!isDestroyed) speak(l.text, safety = l.safety) }
+    }
+
+    private fun visionPaused() = link.connected && prefs.getBoolean("vision_objs", true) && link.vision.paused(SystemClock.elapsedRealtime())
+
+    private var liveOffer = false
+    private var liveCam: LiveCam? = null
+    private var liveBox: FrameLayout? = null
+
+    /** Full screen over the cockpit, made on the first tap (no SurfaceView at cold start); a tap closes it. Parked only. */
+    private fun openLive() {
+        if (!liveOffer || liveBox != null) return
+        val box = FrameLayout(this).apply {
+            setBackgroundColor(android.graphics.Color.BLACK)
+            contentDescription = "Live camera, tap to close"
+            setOnClickListener { closeLive("closed") }
+        }
+        val sv = android.view.SurfaceView(this)
+        sv.holder.addCallback(object : android.view.SurfaceHolder.Callback {
+            override fun surfaceCreated(h: android.view.SurfaceHolder) { if (liveBox === box) liveCam = LiveCam(this@MainActivity, link, h.surface).also { it.start() } }
+            override fun surfaceChanged(h: android.view.SurfaceHolder, f: Int, w: Int, ht: Int) {}
+            override fun surfaceDestroyed(h: android.view.SurfaceHolder) { liveCam?.stop(); liveCam = null }
+        })
+        box.addView(sv, FrameLayout.LayoutParams(-1, -1)) // the player is 1280×720, the stream 16:9
+        box.addView(TextView(this).apply {
+            text = "Live camera · tap to close"; setTextColor(getColor(R.color.text)); textSize = 18f
+            val d = resources.displayMetrics.density
+            setPadding((22 * d).roundToInt(), (18 * d).roundToInt(), (22 * d).roundToInt(), (18 * d).roundToInt()); setBackgroundColor(0x99000000.toInt())
+        }, FrameLayout.LayoutParams(-2, -2))
+        (root as ViewGroup).addView(box, FrameLayout.LayoutParams(-1, -1))
+        liveBox = box
+        Log.i(TAG, "video: opened")
+    }
+
+    private fun closeLive(why: String) {
+        val box = liveBox ?: return
+        liveBox = null
+        liveCam?.stop(); liveCam = null
+        (root as ViewGroup).removeView(box)
+        Log.i(TAG, "video: view closed ($why)")
+    }
+
     private fun pixelDown() {
+        closeLive("link down")
         pixelAt = 0L
         if (mockReady) try { getSystemService(LocationManager::class.java).removeTestProvider(LocationManager.GPS_PROVIDER) } catch (e: Exception) { }
         mockReady = false
@@ -2618,7 +2976,7 @@ class MainActivity : Activity() {
      */
     private fun askCaptain(): Boolean {
         if (!link.connected || !online || listening || pixelListening) return false
-        if (!link.send(JSONObject().put("t", "listen"))) return false
+        if (!link.command(JSONObject().put("t", "listen"))) return false
         speaking?.let { if (it.prio == P_TURN) lines += it }
         speaking = null; tts.stop(); hideAnnounce()
         pixelListening = true
@@ -2631,6 +2989,7 @@ class MainActivity : Activity() {
         if (!pixelListening) return
         pixelListening = false
         setDot(Dot.IDLE); refreshIdentity(); pump()
+        if (speaking == null && focus != null) doneSpeaking() // the line the Pixel's mic cut never finished
         val t = text?.trim()?.takeIf { it.isNotEmpty() } ?: return answering(echo) { speak("Sorry, I didn't catch that.") } // a reply: speaks muted
         handle(t, open = true) // the Pixel's recogniser hears anything: the intent table, else Gemini
     }
@@ -2644,7 +3003,7 @@ class MainActivity : Activity() {
      * gets the intent ids and is asked for JSON, so open speech ("get me home, I'm tired") still runs an intent.
      */
     private fun ask(q: String) {
-        val ids = Intents.ids().filter { it !in NOT_GEMINI }.joinToString(",")
+        val ids = Intents.ids().filter { it !in Intents.NOT_GEMINI }.joinToString(",")
         val ctx = listOfNotNull(
             hereName()?.let { "near $it" },
             flightQ?.let { "heading to ${flightLabel.lowercase(Locale.UK)}" },
@@ -2658,7 +3017,7 @@ class MainActivity : Activity() {
         val id = ++askId
         askQ = q; askLook = false; askEcho = echo
         answered = false
-        if (!link.send(JSONObject().put("t", "ask").put("id", id).put("q", q.take(200)).put("ctx", ctx).put("ids", ids)
+        if (!link.command(JSONObject().put("t", "ask").put("id", id).put("q", q.take(200)).put("ctx", ctx).put("ids", ids)
                 .put("lang", prefs.getString("lang", "en")))) { noAnswer("offline"); return }
         // 0.11: a question the car can answer itself (speed, ETA, parked, cost) gets the local answer at 3 s; a later real answer is dropped.
         ui.postDelayed({ if (askId == id && !answered && Offline.intent(q) != null) noAnswer("offline") }, 3_000)
@@ -2668,7 +3027,7 @@ class MainActivity : Activity() {
     /** "What does that sign say" (0.10): the Pixel sends its latest rear-camera frame to Gemini once; answer speaks it. */
     private fun look() {
         val id = askId + 1
-        if (!link.connected || !link.send(JSONObject().put("t", "look").put("id", id))) { speak("Can't see right now."); return }
+        if (!link.connected || !link.command(JSONObject().put("t", "look").put("id", id))) { speak("Can't see right now."); return }
         askId = id; askQ = ""; askLook = true; askEcho = echo
         answered = false
         ui.postDelayed({ if (askId == id && !answered) noAnswer("offline") }, 15_000)
@@ -2681,22 +3040,15 @@ class MainActivity : Activity() {
         val text = if (j.isNull("text")) null else j.optString("text")
         when {
             text.isNullOrBlank() -> noAnswer(j.optString("err"))
-            askLook -> answering(askEcho) { speak(clean(text).take(400)) }
+            askLook -> answering(askEcho) { speak(Intents.look(text)) } // a sign's words are only ever spoken
             else -> answering(askEcho) { geminiReply(text) }
         }
     }
 
-    /** Gemini's JSON: a known intent runs through doIntent (the same moving rules, never back to Gemini); else its words. */
+    /** Gemini's JSON (Intents.reply, pure): a known intent runs through doIntent (the same moving rules, never back to Gemini); else its words. */
     private fun geminiReply(text: String) {
-        val j = try { JSONObject(text.substring(text.indexOf('{'), text.lastIndexOf('}') + 1)) } catch (e: Exception) { null }
-        if (j == null) { // never JSON read aloud: a broken object gives its say, plain words are spoken as they are
-            val say = if ('{' in text || "\"say\"" in text) Regex("\"say\"\\s*:\\s*\"([^\"]*)\"").find(text)?.groupValues?.get(1) else text
-            speak(say?.let { clean(it).take(400) }?.ifBlank { null } ?: NO_MATCH); return
-        }
-        fun field(k: String) = j.optString(k).takeIf { !j.isNull(k) && it.isNotBlank() }
-        val id = field("intent")?.takeIf { it in Intents.ids() && it !in NOT_GEMINI }
-        if (id != null) doIntent(id, field("arg")?.let { clean(it).take(200) })
-        else speak(field("say")?.let { clean(it).take(400) } ?: NO_MATCH)
+        val r = Intents.reply(text, kmh >= MOVING_KMH)
+        if (r.run != null) doIntent(r.run, r.arg) else speak(r.say)
     }
 
     /** No answer from Gemini (429, offline, 3 s for a local question, 15 s): the local answer, else a built-in line. */
@@ -2731,6 +3083,7 @@ class MainActivity : Activity() {
     private var replyAt = 0L
     private val msgGate = AlertGate(120_000L) // "Message from X" spoken once per sender per 2 min
     private val alertGate = AlertGate() // a Pixel alert kind at most every 10 s (LINK.md › alert)
+    private var hotSaid = false // "The Pixel is hot, vision paused." once a cockpit session
 
     private fun onMsg(j: JSONObject) {
         val id = j.optString("id").takeIf { Regex("^[0-9a-f]{12}$").matches(it) } ?: return
@@ -2744,7 +3097,7 @@ class MainActivity : Activity() {
     /** "Read it", "messages" or a tap on the chip: the Pixel sends the text once, spoken when it arrives (msg_text). */
     private fun readMsg() {
         val id = msgId ?: run { speak("No new messages."); return }
-        if (!link.send(JSONObject().put("t", "msg_read").put("id", id))) { speak("I can't reach the Pixel."); return }
+        if (!link.command(JSONObject().put("t", "msg_read").put("id", id))) { speak("I can't reach the Pixel."); return }
         msgChip = false; showTurn()
         msgWait = id
         ui.postDelayed({ if (msgWait == id) { msgWait = null; speak("The Pixel didn't send the message.") } }, 8_000)
@@ -2771,7 +3124,7 @@ class MainActivity : Activity() {
         val t = replyText; val id = msgId
         replyText = null
         if (t == null || id == null || SystemClock.elapsedRealtime() - replyAt > 30_000) { speak("There's nothing to send."); return }
-        if (!link.send(JSONObject().put("t", "msg_reply").put("id", id).put("text", t))) { speak("I can't reach the Pixel."); return }
+        if (!link.command(JSONObject().put("t", "msg_reply").put("id", id).put("text", t))) { speak("I can't reach the Pixel."); return }
         msgSending = id
         ui.postDelayed({ if (msgSending == id) { msgSending = null; speak("Couldn't send it.") } }, 15_000)
     }
@@ -2786,15 +3139,19 @@ class MainActivity : Activity() {
      * A Pixel AI warning (0.10): spoken, chimed or shown, never acted on; the same kind at most every 10 s. The lines are
      * Sinhala.kt's keys (a whole line each, so the Sinhala voice can say it); the nearest stop is its own English line.
      */
-    private fun onAlert(k: String, v: Int, now: Long) {
+    private fun onAlert(k: String, v: Int, now: Long, test: Boolean = false) {
         // A sign is remembered even when muted or repeated: limit() uses it while OSM has none for this road. Only on a
         // fresh road with an OSM way (as roadLimit): with no road, a null id would match "no road" and stick everywhere.
         if (k == "sign") {
             val road = Roads.road?.takeIf { System.currentTimeMillis() - it.at < 120_000 && it.id != null } ?: return
             if (v in 20..150) { sign = v to road.id; showLimit(); if (speedKnown) colourSpeed(kmh) }
         }
-        if (k !in setOf("fatigue", "distract", "siren", "fcw", "sign") || !alertGate.allow(k, now)) return
+        if (k !in setOf("fatigue", "distract", "siren", "fcw", "sign", "hot") || !alertGate.allow(k, now)) return
+        // Test mode on the Pixel (parked): "Test." first, so a drill is never taken for the real thing.
+        if (test && k != "hot" && !(k == "sign" && muted())) speak("Test.", safety = true)
         when (k) {
+            // Thermal SEVERE on the Pixel: once a cockpit session; Captain's own line (mute silences it).
+            "hot" -> if (!hotSaid) { hotSaid = true; speak("The Pixel is hot, vision paused.") }
             "fatigue" -> if (v >= 2) chimeThen("Wake up! Pull over when it's safe.")
                 else { speak("You look tired. Time for a break.", safety = true); nearestStop()?.let { speak(it, safety = true) } }
             "distract" -> speak("Eyes on the road.", safety = true)
@@ -3076,6 +3433,8 @@ class MainActivity : Activity() {
         fun no(t: String) = reply(t, null, false)
         val j = try { JSONObject(data) } catch (e: Exception) { null }
         val q = clean((j?.opt("q") as? String).orEmpty())
+        // 1.0.0 final: the same act (a + q) from any source runs once within 3 s, so a Telegram tap and the same Pixel tap never both run.
+        if (prefs.getBoolean("link_fast", true) && !actOnce.first(j?.optString("a").orEmpty(), q, SystemClock.elapsedRealtime())) { ok("Already done."); return }
         when (j?.optString("a")) {
             "go" -> { val g = Acts.parseGo(q); when {
                 g == null -> no("Type a place to go to.")
@@ -3124,6 +3483,13 @@ class MainActivity : Activity() {
                 stage.spin() // does nothing while moving
             }
             "status" -> ok(statusText())
+            // Part 2: music from Telegram or the Mini App is the Pixel's own session (media, with a cid: a resend never skips
+            // twice; the 3 s same-act rule above stops a double tap). Car buttons and car voice use the player's session.
+            "play", "pause", "next", "previous" -> when {
+                from == "the Pixel" || !prefs.getBoolean("music_pixel", true) -> no("That action isn't supported.")
+                link.command(JSONObject().put("t", "media").put("a", j.optString("a"))) -> ok("Sent to the Pixel's music.")
+                else -> no("The Pixel isn't linked.")
+            }
             "brief" -> {
                 speak(preflight())
                 ok("Reading the briefing in the car.")
@@ -3459,7 +3825,7 @@ class MainActivity : Activity() {
     private fun cancelCrash(fromPixel: Boolean) {
         if (crashLeft < 0) return
         val counting = crashLeft > 0
-        if (counting && !fromPixel && !link.send(JSONObject().put("t", "crash_cancel"))) {
+        if (counting && !fromPixel && !link.command(JSONObject().put("t", "crash_cancel"))) {
             crashCancelOwed = true // still counting on the Pixel: say so, keep the screen, send at the next link up
             speak("I can't reach the Pixel. Cancel it on the Pixel's screen.", safety = true)
             return
@@ -3648,7 +4014,7 @@ class MainActivity : Activity() {
             prefs.edit().putString("last_version", BuildConfig.VERSION_NAME).apply()
         }
         prefs.getString("last_crash", null)?.let {
-            Telegram.send(this, "Recovered after a crash: $it", "System")
+            Telegram.send(this, "Recovered after a crash: $it", "System", keep = true)
             prefs.edit().remove("last_crash").apply()
         }
     }
@@ -3674,6 +4040,7 @@ class MainActivity : Activity() {
         closeStart()
         offAt = t0 // time off is measured on elapsedRealtime, never the wall clock
         link.bye()
+        unlockWifi()
         saveToday()
         val wasLive = prefs.getLong("hq_live", 0L) != 0L
         pausedTrip = prefs.getString("trip", null) // back at once if ACC returns within 2 min (same flight)
@@ -3720,6 +4087,7 @@ class MainActivity : Activity() {
         val off = if (offAt > 0) now - offAt else -1L // -1: no ACC off seen in this process
         offAt = 0L
         link.resume()
+        if (resumed) lockWifi()
         val same = off in 0 until FLAP_MS
         openStart(now, "wake, off " + (if (off < 0) "unknown" else secs(off)) + if (same) ", same flight" else "")
         if (same) {
@@ -3739,6 +4107,7 @@ class MainActivity : Activity() {
     private fun openStart(t0: Long, note: String) {
         closeStart()
         startT0 = t0; startMarks.clear()
+        selfTestDue = true // Part 6: once after every car start, 30 s after the next link up (carOn's resume drops the old one), parked
         val stop = prefs.getLong("stop_ms", -2L)
         startNote = note + when { stop == -1L -> ", last stop: didn't finish"; stop >= 0 -> ", last stop: sent in ${secs(stop)}"; else -> "" }
         if (stop != -2L) prefs.edit().remove("stop_ms").apply()
@@ -3753,8 +4122,7 @@ class MainActivity : Activity() {
             val la = p[0].toDoubleOrNull(); val lo = p[1].toDoubleOrNull()
             if (la != null && lo != null) lastLoc = Location("parked").apply { latitude = la; longitude = lo } // never a satellite fix: no distance or speed from it
         }
-        restoreWeather()
-        updateStatus()
+        updateStatus() // restores the weather too (coldstart.md 5)
         if (!speedKnown) { speed.text = "0"; speedBig.text = "0"; zeroUntil = t0 + 10_000 }
         watchDraw()
         ui.removeCallbacks(startWatch); ui.post(startWatch)
@@ -3881,10 +4249,20 @@ class MainActivity : Activity() {
     private val wifiWatch = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(n: Network) { // Wi-Fi (re)joined: try the Pixel now, not at the next nap
             Log.i(TAG, "wifi up"); startMark("wifi")
+            if (!link.connected) wifiBackAt = SystemClock.elapsedRealtime() // linkUp logs how long the reconnect took
+            carPlayWifi = false
             if (link.connected && link.net != n) link.kick() // a socket from before this Wi-Fi is on a dead route: drop it now, not after 30 s of silence
             link.wake()
         }
         override fun onLinkPropertiesChanged(n: Network, lp: LinkProperties) { link.wake() }
+        // Part 1: wireless CarPlay turns the only Wi-Fi radio into its hotspot (HARDWARE.md › Why wireless CarPlay means no
+        // internet). The Wi-Fi going while the car is on and another app is in front, with a phone-link app on the player,
+        // is read as CarPlay taking it [UNVERIFIED: CarPlay that starts by itself when the iPhone connects].
+        override fun onLost(n: Network) {
+            if (offAt != 0L || ownScreens > 0 || phoneLink == null || !getSystemService(PowerManager::class.java).isInteractive) return
+            carPlayWifi = true
+            Log.i(TAG, "wifi lost with another app in front: CarPlay has the Wi-Fi (opened by Aqua One: ${if (phoneLinkAt > 0) "yes" else "no"})")
+        }
     }
     private val netWatch = object : ConnectivityManager.NetworkCallback() {
         override fun onCapabilitiesChanged(n: Network, caps: NetworkCapabilities) { if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) startMark("online") }
@@ -3940,18 +4318,21 @@ class MainActivity : Activity() {
         }
         private const val GREET = "greet"
         private val CAR_ORDER = listOf("CAN", "OBD", "headunit")
-        private const val P_INFO = 1
-        private const val P_GREET = 2
-        private const val P_SAFETY = 3
-        private const val P_TURN = 4
+        private const val P_INFO = SpeechRules.INFO
+        private const val P_GREET = SpeechRules.GREET
+        private const val P_SAFETY = SpeechRules.SAFETY
+        private const val P_TURN = SpeechRules.TURN
         /** elapsedRealtime until which a start-up greeting is still owed, so a replacement cockpit can say it. */
         private var greetBy = 0L
+        /** The duck watch's last verdict and its time (System › Diagnostics and the self-test). */
+        @Volatile var musicDuck = "not seen yet (no music while Captain spoke)"
+        /** The jank meter's last minute (System › Diagnostics). */
+        @Volatile var jankLine = "measuring (a minute)"
         private val COORDS = Regex("^-?\\d+(\\.\\d+)?,-?\\d+(\\.\\d+)?$") // "lat,lng", as places are stored
-        private const val NO_MATCH = "I didn't get that. Try: take me home, weather, or where am I."
+        private const val NO_MATCH = Intents.NO_MATCH
         // Intents Gemini is never sent nor may pick: "yes" (a message reply goes only after the driver's own yes, LINK.md ›
         // Message privacy), save_home ("I'm home now" must not move Home), reply (its arg would be text Gemini wrote) and
         // welcome (a guest's name only from the Pixel's typed box, lessons.md 2026-12-22).
-        private val NOT_GEMINI = setOf("yes", "save_home", "reply", "welcome")
 
         private const val BELL_RATE = 22050
         /** The bell's samples (bell()), computed once: the same 1.4 s every time, so no 30,870-sample synthesis per bell. */
@@ -4002,6 +4383,12 @@ class MainActivity : Activity() {
         @Volatile var gpsSignal = "no GNSS status yet"
         /** The player's internet route for Diagnostics: Wi-Fi, Bluetooth, mobile, Ethernet, other or none. */
         @Volatile var netRoute = "unknown"
+        /** Part 1: the Wi-Fi locks the platform accepted and whether they're held now ("low latency + high perf, held"), for Diagnostics and the self-test. */
+        @Volatile var wifiLock = "not taken"
+        /** Part 1: System › Diagnostics › Connections, rebuilt by the cockpit every second. Names shown on screen only, never logged. */
+        @Volatile var connections = "not started"
+        /** Part 6: the last self-test's lines (pass, FAIL, info), for System › Diagnostics. */
+        @Volatile var selfTestLines = listOf<String>()
 
         /**
          * Speed colour level: 0 under the limit, 1 amber (limit+1 to limit+9), 2 red (limit+10 and up). Rising is
@@ -4102,6 +4489,9 @@ class MainActivity : Activity() {
             (vs.firstOrNull { it.name == want } ?: vs.firstOrNull())?.let { t.voice = it }
             t.setSpeechRate(0.95f)
         }
+
+        /** System › Diagnostics › Run self-test: on the live cockpit. False when there is none. */
+        fun runSelfTest(onLine: (String) -> Unit): Boolean = current?.get()?.let { it.selfTest(onLine); true } ?: false
 
         /** The cockpit instance that owns the pill and the shared hooks (the newest one). */
         private var current: java.lang.ref.WeakReference<MainActivity>? = null

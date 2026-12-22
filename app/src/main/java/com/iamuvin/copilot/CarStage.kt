@@ -186,7 +186,8 @@ class CarStage(context: Context, attrs: AttributeSet?) : View(context, attrs) {
         val y = height - 6 * d
         var x = width / 2f - gap * (available.size - 1) / 2f
         val showing = if (next >= 0 && t > 0.5f) next else index
-        for (i in available) {
+        for (k in available.indices) { // no iterator per frame
+            val i = available[k]
             dot.color = if (i == showing) dotOn else dotOff
             c.drawCircle(x, y, if (i == showing) 3.5f * d else 2.5f * d, dot)
             x += gap
