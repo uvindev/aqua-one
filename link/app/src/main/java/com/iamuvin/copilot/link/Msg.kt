@@ -5,11 +5,11 @@ import java.util.Locale
 
 /** Messages read aloud (1.0 Part I): which notifications are messages, who sent them, and how often to speak. No Android. */
 object Msg {
-    /** Messaging apps we read, by package, to the name spoken. */
+    /** Messaging apps we read, by package, to the name spoken. Only these three (review 2026-12-22): no Business, no forks. */
     val APPS = mapOf(
-        "com.whatsapp" to "WhatsApp", "com.whatsapp.w4b" to "WhatsApp",
+        "com.whatsapp" to "WhatsApp",
         "com.google.android.apps.messaging" to "Messages",
-        "org.telegram.messenger" to "Telegram", "org.telegram.messenger.web" to "Telegram",
+        "org.telegram.messenger" to "Telegram",
     )
 
     const val MAX = 300     // text cap, in chars

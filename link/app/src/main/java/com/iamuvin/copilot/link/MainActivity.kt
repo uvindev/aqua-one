@@ -25,6 +25,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowInsetsController
+import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
@@ -140,6 +141,8 @@ class MainActivity : Activity() {
 
     private fun show(i: Int) {
         tab = i
+        // Settings shows key and pairing state: secure only there, so Drive and Map can still be screenshotted for QA.
+        if (i == 3) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE) else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
         pages.forEachIndexed { n, p -> p?.visibility = if (n == i) View.VISIBLE else View.GONE }
         tabs.forEachIndexed { n, t -> t?.imageTintList = android.content.res.ColorStateList.valueOf(if (n == i) Ui.INK else Ui.ICON) }
         if (i == 1) makeMap() // Play services start only when the map is first wanted, never at app start
@@ -883,6 +886,7 @@ class MainActivity : Activity() {
         row(keys, "gemini", R.drawable.ic_key, "Captain Aqua key", null)
         row(keys, "bot", R.drawable.ic_send, "Telegram bot token", null)
         row(keys, "maps", R.drawable.ic_map, "Maps SDK key", null)
+        keys.filterTouchesWhenObscured = true // the card filters before its rows see a touch: no overlay taps a key row
         col.addView(keys, lp(this, -1, -2, top = 14))
 
         // 0.10: the AI on the charger. Switches are prefs; LinkService hears the change and Ai.update() follows.

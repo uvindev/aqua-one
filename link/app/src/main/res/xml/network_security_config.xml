@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- HTTPS only, system CAs only. Telegram is also pinned to the car's two root keys (app/src/main/res/xml, same pins).
+     Pins are SPKI SHA-256 and expire 2027-12-20; after that the app falls back to plain system-CA checks.
+     Gemini, Routes, the Share redirect hosts and the Maps SDK use system CAs, no pins. The car link (TCP 7014) is a raw
+     socket, which this policy doesn't cover. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="true">api.telegram.org</domain>
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+        <pin-set expiration="2027-12-20">
+            <!-- Go Daddy Root Certificate Authority - G2 -->
+            <pin digest="SHA-256">Ko8tivDrEjiY90yGasP6ZpBU4jwXvHqVvQI0GS3GNdA=</pin>
+            <!-- GoDaddy TLS Root CA - R1 (sent cross-signed by G2) -->
+            <pin digest="SHA-256">gKjJIacZSuY6bbDnu13WF/rufps/FKwGIaqxRb5nKZA=</pin>
+        </pin-set>
+    </domain-config>
+</network-security-config>

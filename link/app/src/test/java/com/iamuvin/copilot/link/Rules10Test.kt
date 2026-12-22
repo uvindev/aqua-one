@@ -55,7 +55,7 @@ class Rules10Test {
         assertNull(Share.parse("https://maps.google.com.evil.com/?q=6.9,79.8"))
         assertNull(Share.parse("https://maps.google.com@evil.com/?q=6.9,79.8"))
         assertNull(Share.parse("http://maps.app.goo.gl/AbCdEf123"))
-        assertNull(Share.parse("Just some text, no link"))
+        assertEquals("Just some text, no link", (Share.parse("Just some text, no link") as Share.Place).text)
         assertTrue(Share.parse("HTTPS://MAPS.APP.GOO.GL/AbCdEf123") is Share.MapsLink)
     }
 
@@ -79,13 +79,105 @@ class Rules10Test {
         assertTrue(Share.mayFollow("https://maps.app.goo.gl/AbCdEf123"))
         assertTrue(Share.mayFollow("https://goo.gl/maps/xyz"))
         assertTrue(Share.mayFollow(place))
-        assertTrue(Share.mayFollow("https://maps.google.com/?q=Galle+Face"))
-        for (s in listOf("http://maps.app.goo.gl/AbCdEf123", "https://maps.google.com@evil.com/", "https://maps.google.com.evil.com/",
+        assertTrue(Share.mayFollow("https://google.com/maps"))
+        for (s in listOf("https://maps.google.com/?q=Galle+Face", "https://www.google.com/mapsx", "https://google.com/search",
+            "https://maps.app.goo.gl.evil.com/x", "https://goo.gl.evil.com/maps/x", "https://evil.com/maps.app.goo.gl",
+            "https://user@maps.app.goo.gl/x", "https://maps.app.goo.gl./x", "https://maps.app.goo.gl\u200B/x",
+            "https://maps.app.goo\u202E.gl/x", "javascript:alert(1)//https://maps.app.goo.gl/x",
+            "intent://maps.app.goo.gl/x#Intent;scheme=https;end",
+            "http://maps.app.goo.gl/AbCdEf123", "https://maps.google.com@evil.com/", "https://maps.google.com.evil.com/",
             "https://evil.com/maps.google.com", "https://evil.com/?u=https://maps.app.goo.gl/x", "https://maps.app.goo.gl:8443/x",
             "https://maps.app.goo.gl\\@evil.com/", "https://www.google.com/url?q=https://evil.com", "https://goo.gl/abc",
             "https://consent.google.com/maps", "ftp://maps.google.com/", "")) {
             assertFalse(s, Share.mayFollow(s))
         }
+    }
+
+    // ---- Share, hostile input (review 2026-12-22). The car only ever gets an 11-char id or "@lat,lng Name".
+
+    /** No URL, and no scheme at all, can reach the car or the Geocoder through a share. */
+    private fun noUrlOut(r: Share.Result?) {
+        val out = when (r) {
+            null -> return
+            is Share.YouTube -> r.id.also { assertTrue(it, Regex("[A-Za-z0-9_-]{11}").matches(it)) }
+            is Share.Place -> r.text
+            is Share.Coords -> r.name.orEmpty()
+            is Share.MapsLink -> r.name.orEmpty()
+        }
+        assertFalse(out, Regex("[A-Za-z][A-Za-z0-9+.-]*:\\S").containsMatchIn(out))
+    }
+
+    @Test fun shareCapsTextAt2000() {
+        val pad = "x".repeat(10_000)
+        assertNull(Share.parse(" ".repeat(Share.MAX_TEXT) + "https://maps.app.goo.gl/AbCdEf123")) // the link is past the cut
+        assertEquals(Share.MAX_TEXT, (Share.parse(pad) as Share.Place).text.length)
+        assertEquals(Share.MAX_TEXT, (Share.parse(pad + "\nhttps://youtu.be/dQw4w9WgXcQ") as Share.Place).text.length)
+        assertTrue(Share.parse("https://youtu.be/dQw4w9WgXcQ\n$pad") is Share.YouTube)
+    }
+
+    @Test fun shareHostileLinksNeverFollowOrSend() {
+        for (s in listOf("http://maps.app.goo.gl/AbCdEf123", "http://www.google.com/maps/@6.9,79.8,15z",
+            "https://maps.app.goo.gl.evil.com/AbCdEf123", "https://goo.gl.evil.com/maps/x", "https://evil.com/maps.app.goo.gl",
+            "https://evil.com/maps.app.goo.gl/@6.9,79.8", "https://user@maps.app.goo.gl/AbCdEf123", "https://maps.app.goo.gl:8443/AbCdEf123",
+            "javascript:alert(1)", "javascript://maps.app.goo.gl/%0Aalert(1)", "intent://maps.app.goo.gl/x#Intent;scheme=https;end",
+            "intent:#Intent;action=android.intent.action.VIEW;S.browser_fallback_url=https%3A%2F%2Fevil.com;end",
+            "https://maps.app.goo.gl\u200B/AbCdEf123", "https://maps.app.goo.gl\u202E/AbCdEf123", "https://\u202Egoo.gl/maps/x",
+            "https://maps.app.goo\u200D.gl/x", "https://www.google.com\\@evil.com/maps")) {
+            val r = Share.parse(s)
+            assertNull(s, r) // nothing but the link: nothing to send, nothing to geocode
+            assertFalse(s, Share.mayFollow(s))
+        }
+        // With a name line, a refused link leaves only the name for the Geocoder.
+        val r = Share.parse("Galle Face Green\nhttps://maps.app.goo.gl.evil.com/x") as Share.Place
+        assertEquals("Galle Face Green", r.text)
+        assertEquals("Lunch here", (Share.parse("Lunch javascript:alert(1) here") as Share.Place).text.replace(Regex(" +"), " "))
+        for (s in listOf("Galle Face Green\nhttps://maps.app.goo.gl/AbCdEf123", "See intent://x#Intent;end and http://evil.com",
+            "x https://youtu.be/dQw4w9WgXcQ", "\u202Ehttps://evil.com\u202C Colombo")) noUrlOut(Share.parse(s))
+    }
+
+    @Test fun shareYouTubeIdsExactly11() {
+        for (id in listOf("dQw4w9WgXc", "dQw4w9WgXcQQ", "dQw4w9.gXcQ", "dQw4w9WgX.Q", "dQw4w9WgXc\u200B", "../../../ab", "dQw4w9WgX%51")) {
+            for (u in listOf("https://youtu.be/$id", "https://www.youtube.com/watch?v=$id", "https://youtube.com/shorts/$id")) {
+                assertFalse(u, Share.parse(u) is Share.YouTube)
+            }
+        }
+        assertEquals("a_b-C0123zZ", (Share.parse("https://youtu.be/a_b-C0123zZ") as Share.YouTube).id)
+    }
+
+    @Test fun shareCoordsHostile() {
+        for (u in listOf("https://www.google.com/maps/@90.0001,0,15z", "https://www.google.com/maps/@-90.5,0,15z",
+            "https://www.google.com/maps/@0,180.0001,15z", "https://www.google.com/maps/@0,-181,15z",
+            "https://www.google.com/maps/@NaN,NaN,15z", "https://www.google.com/maps/@Infinity,-Infinity,15z",
+            "https://maps.google.com/?q=NaN,NaN", "https://maps.google.com/?q=1e3,2e3", "https://maps.google.com/?q=0x10,0x20",
+            "https://www.google.com/maps/@6.9.1,79.8,15z", "https://www.google.com/maps/@١٢,٣٤,15z")) {
+            assertNull(u, Share.coordsFromUrl(u))
+            assertFalse(u, Share.parse(u) is Share.Coords)
+        }
+        assertEquals(90.0 to -180.0, Share.coordsFromUrl("https://www.google.com/maps/@90,-180,15z"))
+    }
+
+    // ---- Diag (crash and exit lines)
+
+    @Test fun diagCrashLineHasNoMessage() {
+        val e = IllegalStateException("secret 0771234567 at Galle Face")
+        e.stackTrace = arrayOf(StackTraceElement("com.iamuvin.copilot.link.LinkService", "session", "LinkService.kt", 412))
+        assertEquals("java.lang.IllegalStateException at com.iamuvin.copilot.link.LinkService.session:412", Diag.crash(e))
+        e.stackTrace = arrayOf()
+        assertEquals("java.lang.IllegalStateException", Diag.crash(e))
+    }
+
+    @Test fun diagExitLine() {
+        val utc = ZoneId.of("UTC")
+        val t = Instant.parse("2026-12-22T08:33:07Z").toEpochMilli()
+        assertEquals("Link crash 2026-12-22 08:33:07 imp 125 pss 210 MB rss 380 MB · java.lang.X at a.B.c:1",
+            Diag.exit("crash", t, utc, 125, 210 * 1024L, 380 * 1024L, "java.lang.X at a.B.c:1"))
+        assertEquals("Link ANR 2026-12-22 08:33:07 imp 100", Diag.exit("ANR", t, utc, 100, 0, 0, null))
+        assertEquals(Diag.MAX, Diag.exit("crash", t, utc, 100, 1, 1, "x".repeat(500)).length)
+        assertEquals("crash", Diag.reason(android.app.ApplicationExitInfo.REASON_CRASH))
+        assertEquals("native crash", Diag.reason(android.app.ApplicationExitInfo.REASON_CRASH_NATIVE))
+        assertEquals("ANR", Diag.reason(android.app.ApplicationExitInfo.REASON_ANR))
+        assertEquals("low-memory kill", Diag.reason(android.app.ApplicationExitInfo.REASON_LOW_MEMORY))
+        assertNull(Diag.reason(android.app.ApplicationExitInfo.REASON_USER_REQUESTED))
     }
 
     // ---- DriveActs (C1)

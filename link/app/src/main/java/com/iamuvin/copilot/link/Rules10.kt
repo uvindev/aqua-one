@@ -17,8 +17,14 @@ object Share {
     class MapsLink(val url: String, val name: String?) : Result()
     class Coords(val la: Double, val lo: Double, val name: String?) : Result()
     class YouTube(val id: String) : Result()
+    /** No Maps or YouTube link: [text] (every URL removed) is for the Pixel's Geocoder. */
+    class Place(val text: String) : Result()
+
+    const val MAX_TEXT = 2000 // shared text is cut to this before anything reads it
+    const val HOPS = 3        // redirect hops the caller may follow
 
     private val URL = Regex("""https?://\S+""", RegexOption.IGNORE_CASE)
+    private val ANY_URL = Regex("""[A-Za-z][A-Za-z0-9+.-]*:\S+""") // javascript:, intent:, http: …: never Geocoder text
     private val PARTS = Regex("""^([A-Za-z]+)://([^/?#]*)([^?#]*)(?:\?([^#]*))?""") // scheme, authority, path, query
     private val ID = Regex("""[A-Za-z0-9_-]{11}""")
     private const val NUM = """(-?\d{1,3}(?:\.\d+)?)(?![\d.])"""
@@ -26,17 +32,24 @@ object Share {
     private val AT = Regex("""@$NUM,$NUM""")
     private val Q = Regex("""[?&](?:q|query|ll)=$NUM(?:,|%2C)$NUM""", RegexOption.IGNORE_CASE)
 
-    /** The first URL in [text] as a [Result]: YouTube, a Maps link with coordinates in it ([Coords]) or without ([MapsLink]); else null. https only. */
-    // ponytail: only the first URL counts, and the name is the first line without a URL, never the /place/NAME/ segment.
+    /**
+     * [text] (cut to [MAX_TEXT]) as a [Result]: its first URL as YouTube, or a Maps link with coordinates ([Coords]) or
+     * without ([MapsLink]); anything else is a [Place] of the text without its URLs, or null when nothing is left. https only.
+     */
+    // ponytail: only the first URL counts, and the name is the first line left once URLs go, never the /place/NAME/ segment.
     fun parse(text: String): Result? {
-        val url = URL.find(text)?.value ?: return null
-        val (host, path, query) = https(url) ?: return null
+        val t = text.take(MAX_TEXT)
+        val name = name(t)
+        val url = URL.find(t)?.value ?: return name?.let(::Place)
+        val (host, path, query) = https(url) ?: return name?.let(::Place)
         youTubeId(host, path, query)?.let { return YouTube(it) }
-        if (!maps(host, path)) return null
-        val name = text.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() && !URL.containsMatchIn(it) }
+        if (!maps(host, path)) return name?.let(::Place)
         val c = coordsFromUrl(url) ?: return MapsLink(url, name)
         return Coords(c.first, c.second, name)
     }
+
+    /** The first non-blank line of [text] once every URL-like token (any scheme) is removed, or null. */
+    private fun name(text: String) = text.lineSequence().map { it.replace(ANY_URL, " ").trim() }.firstOrNull { it.isNotEmpty() }
 
     /** (lat, lng) written in a Maps URL: !3dLAT!4dLNG first (the place itself), then @LAT,LNG (the view), then q= / query= / ll=. Out of range is null. */
     fun coordsFromUrl(url: String): Pair<Double, Double>? {
@@ -49,8 +62,13 @@ object Share {
         return null
     }
 
-    /** A redirect hop the Pixel may follow: https, a bare Maps host (no user info, port or backslash), and /maps… on goo.gl and google.com. */
-    fun mayFollow(url: String): Boolean = https(url)?.let { (host, path) -> maps(host, path) } ?: false
+    /**
+     * A redirect hop the Pixel may follow: https with a bare host (no user info, port or backslash), and only
+     * maps.app.goo.gl, or goo.gl, google.com and www.google.com with a /maps… path. Not maps.google.com (review 2026-12-22).
+     */
+    fun mayFollow(url: String): Boolean = https(url)?.let { (host, path) ->
+        host == "maps.app.goo.gl" || (host in setOf("goo.gl", "google.com", "www.google.com") && mapsPath(path))
+    } ?: false
 
     /** (lowercased host, path, query) of an https URL whose authority is a bare host, else null. */
     private fun https(url: String): Triple<String, String, String>? {
@@ -59,9 +77,11 @@ object Share {
         return Triple(auth.lowercase(), path, query)
     }
 
+    private fun mapsPath(path: String) = path == "/maps" || path.startsWith("/maps/")
+
     private fun maps(host: String, path: String) = when (host) {
         "maps.app.goo.gl", "maps.google.com" -> true
-        "goo.gl", "google.com", "www.google.com" -> path == "/maps" || path.startsWith("/maps/")
+        "goo.gl", "google.com", "www.google.com" -> mapsPath(path)
         else -> false
     }
 
@@ -408,5 +428,39 @@ class AlertGate(private val gapMs: Long = 10_000L) {
         if (l != null && now - l < gapMs) return false
         last[k] = now
         return true
+    }
+}
+
+/**
+ * Crash, ANR and low-memory lines for the car's HQ › System (LINK.md › diag): class names, frames, times and numbers
+ * only; never an exception message, ApplicationExitInfo's description or any user data.
+ */
+object Diag {
+    const val MAX = 200
+    private val TS = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+
+    /** "java.lang.IllegalStateException at com.x.Y.z:42": the class and the top frame, built by hand (no file, no message). */
+    fun crash(e: Throwable): String {
+        val f = e.stackTrace.firstOrNull()
+        return (e.javaClass.name + (f?.let { " at ${it.className}.${it.methodName}:${it.lineNumber}" } ?: "")).take(150)
+    }
+
+    /** The label of an ApplicationExitInfo reason we report (crash, native crash, ANR, low-memory kill), else null. */
+    fun reason(r: Int): String? = when (r) {
+        android.app.ApplicationExitInfo.REASON_CRASH -> "crash"
+        android.app.ApplicationExitInfo.REASON_CRASH_NATIVE -> "native crash"
+        android.app.ApplicationExitInfo.REASON_ANR -> "ANR"
+        android.app.ApplicationExitInfo.REASON_LOW_MEMORY -> "low-memory kill"
+        else -> null
+    }
+
+    /** "Link crash 2026-12-22 14:03:07 imp 125 pss 210 MB rss 380 MB · <crash>": pss/rss (KB in) only when known; at most [MAX]. */
+    fun exit(label: String, tsMs: Long, zone: ZoneId, importance: Int, pssKb: Long, rssKb: Long, crash: String?): String {
+        val b = StringBuilder("Link ").append(label).append(' ').append(TS.format(Instant.ofEpochMilli(tsMs).atZone(zone)))
+            .append(" imp ").append(importance)
+        if (pssKb > 0) b.append(" pss ").append(pssKb / 1024).append(" MB")
+        if (rssKb > 0) b.append(" rss ").append(rssKb / 1024).append(" MB")
+        if (crash != null) b.append(" · ").append(crash)
+        return b.toString().take(MAX)
     }
 }

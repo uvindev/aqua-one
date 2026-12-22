@@ -7,6 +7,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
+import android.view.WindowManager
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -25,6 +26,7 @@ class PairActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.setHideOverlayWindows(true) // no overlay can cover or change the car code
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE) // no screenshot, recording or recents picture of the code
         val secret = intent.dataString?.let(Wire::pairSecret)
         if (secret == null) { toast(R.string.bad_link); finish(); return }
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = Ui.ground(); clipToPadding = false }

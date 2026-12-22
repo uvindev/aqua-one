@@ -19,7 +19,7 @@ class MsgTest {
         assertEquals("Amma", m.from)
         assertEquals("Where are you now?", m.text)
         assertFalse(m.group)
-        assertEquals("WhatsApp", p("com.whatsapp.w4b", "Lanka Tyres", "Your tyres are ready")!!.app)
+        assertNull(p("com.whatsapp.w4b", "Lanka Tyres", "Your tyres are ready")) // Business: not in Msg.APPS
     }
 
     @Test fun whatsappGroupTitleForm() {
@@ -49,10 +49,14 @@ class MsgTest {
 
     @Test fun messagesAndTelegramOneToOne() {
         assertEquals("+94 77 123 4567", p("com.google.android.apps.messaging", "+94 77 123 4567", "Call me")!!.from)
-        val t = p("org.telegram.messenger.web", "Ishara", "On my way")!!
+        val t = p("org.telegram.messenger", "Ishara", "On my way")!!
         assertEquals("Telegram", t.app)
         assertEquals("Ishara", t.from)
-        assertEquals("Telegram", p("org.telegram.messenger", "Ishara", "On my way")!!.app)
+        assertNull(p("org.telegram.messenger.web", "Ishara", "On my way")) // the web build: not in Msg.APPS
+    }
+
+    @Test fun onlyThreeApps() {
+        assertEquals(setOf("com.whatsapp", "com.google.android.apps.messaging", "org.telegram.messenger"), Msg.APPS.keys)
     }
 
     @Test fun unknownSummaryBlankAndSelfAreNull() {

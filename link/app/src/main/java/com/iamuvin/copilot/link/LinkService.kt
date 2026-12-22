@@ -167,6 +167,10 @@ class LinkService : Service(), LocationListener, SensorEventListener {
             // 1.0 dropped the Maps Static image: its cached picture of the car's surroundings and its quota keys go too.
             java.io.File(cacheDir, "map.png").delete()
             prefs(this).edit().remove("map_day").remove("map_n").remove("map_sig").apply()
+            // Crashes, ANRs and low-memory kills since the last start (LINK.md › diag): queued for the car's next link, and
+            // to the owner's chat now, as the car doesn't handle diag yet. Once, no retry (the car still gets them).
+            val diag = try { LinkApp.collect(this) } catch (e: Exception) { Log.w(TAG, "diag: ${e.javaClass.simpleName}"); emptyList() }
+            if (diag.isNotEmpty()) Tg.send(Vault.get(this, K_BOT)?.let { String(it) }, prefs(this).getLong(K_CHAT, 0L), diag.joinToString("\n"))
         }, "link-vault").start()
         sink = { send(it) }
         ai = Ai(this)
@@ -395,6 +399,7 @@ class LinkService : Service(), LocationListener, SensorEventListener {
             Log.i(TAG, "link: player connected")
             io.post(::live)
             sendToken(p)
+            LinkApp.drain(this) { p.write(Wire.line("t" to "diag", "line" to it)) } // throws if the socket died: kept
             while (true) {
                 val m = parse(p.read() ?: break) ?: continue
                 when (m.optString("t")) {

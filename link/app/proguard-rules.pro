@@ -6,3 +6,9 @@
 # missing_rules.txt, 2026-12-22).
 -dontwarn com.google.mediapipe.proto.CalculatorProfileProto$CalculatorProfile
 -dontwarn com.google.mediapipe.proto.GraphTemplateProto$CalculatorGraphTemplate
+# Release builds drop Log.d and Log.v calls (ours and the libraries'): debug chatter and anything it might carry stay out
+# of logcat. Only d and v: i, w and e stay, as the field logs (`siren: listening`, crash and link lines) depend on them.
+-assumenosideeffects class android.util.Log {
+    public static int d(...);
+    public static int v(...);
+}
