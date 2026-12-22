@@ -114,6 +114,11 @@ Dependency security check (no versions bumped; each bump is Uvin's call):
   - R8 needs two app rules (`link/app/proguard-rules.pro`): keep `com.google.mediapipe.**`, whose native graph calls Java by name, and keep the fields of protobuf-lite messages; plus R8's two generated `-dontwarn` lines for protos tasks-audio doesn't ship.
   - A green `assembleRelease` doesn't prove the keep rules hold at runtime. The log line `siren: listening` on the Pixel does, and `siren: no classifier (…)` means the rules are short.
 
+## 2026-12-23 Rule 5, cover art exception (1.0.0 final brief)
+
+- **Rule 5, cover art.** The brief: "cover art crossfades over 200 ms (the only animation; none other while moving)". So a new track's cover may crossfade over the last one in 200 ms at any speed; everything else stays still while moving. Reason: it happens once per track, like the 1 Hz map redraw once per fix. It ships off (`art_fade`) until it is seen on the player, because the emulator has no media session to test it with.
+- **Speech levels and once-only lines.** Several lines set their once-flag when queued (the Pixel battery, turbulence, cruising altitude, the GPS warning). An 8 s chat drop behind the ~20 s start-up briefing would lose them for good. Rule: chat ages from the end of the start-up greeting at the earliest, and e2e speech checks that matter read the play-time `say [id]` line, not the enqueue-time `say:` debug line.
+
 ## 2026-12-22 CameraX unbind(UseCase) in concurrent mode
 
 - **What went wrong (review, before any device run):** leaving Full Power with both cameras bound would have crashed the Link app at the end of every drive (and with it crash detection), on a Pixel with a concurrent front+back pair.

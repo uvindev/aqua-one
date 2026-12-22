@@ -16,8 +16,12 @@ With System › Captain language set to Sinhala, only these lines switch to the 
 | Flooding | Flooding reported ahead. | ඉදිරියෙන් ගංවතුර වාර්තා වෙලා තියෙනවා. |
 | Crash countdown | Possible crash. If you're all right, say cancel or tap Cancel. If not, the Pixel messages your Telegram in 60 seconds. | අනතුරක් වෙන්න ඇති. ඔබ හොඳින් නම්, කැන්සල් කියන්න, නැත්නම් කැන්සල් ඔබන්න. එහෙම නැත්නම්, තත්පර 60කින් පික්සල් එකෙන් ඔබේ ටෙලිග්‍රෑම් එකට පණිවිඩයක් යනවා. |
 | Seat belt (start-up and boarding) | Please fasten your seat belt. | කරුණාකර ඔබේ ආසන පටිය පළඳින්න. |
+| Captain Live: under 1 s behind the car ahead for 5 s (1.0.0 final) | Keep your distance. | ඉදිරි වාහනයට පරතරයක් තබන්න. |
+| Captain Live: a bicycle within 15 m | Bike close by. | බයිසිකලයක් ළඟින් යනවා. |
+| Captain Live: a person within 15 m | Person close by. | කෙනෙක් ළඟින් ඉන්නවා. |
 
 Notes:
+- Captain Live's chat line "The car ahead is moving." stays English: only safety lines switch voice. (Added 2026-12-23 by Claude, not yet checked.)
 - "Cancel" is written කැන්සල් so the Sinhala voice says the English word: the offline recogniser still listens for "cancel", in either language.
 - Pixel and Telegram are written in Sinhala letters (පික්සල්, ටෙලිග්‍රෑම්) because a Sinhala voice may skip Latin letters. [UNVERIFIED on the player's voice]
 - In Sinhala the seat-belt line is said on its own, before the briefing, because a line that mixes the two languages can't switch voices half-way.
