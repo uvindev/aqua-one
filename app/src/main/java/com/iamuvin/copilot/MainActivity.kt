@@ -211,7 +211,9 @@ class MainActivity : Activity() {
     private var previewFlight = false // In flight picked on the rail while parked
     private var nightOverride: Boolean? = null // the cabin-lights toggle, until the next start
     private var msgCount = 0 // Telegram and HQ messages since Messages was last opened: the bell's dot
-    private var flightTo: String? = null // the planned destination, "lat,lng"
+    private var flightTo: String? = null // the planned destination, "lat,lng" (from the route's end for a spoken place)
+    private var flightQ: String? = null // what Google Maps opens: "lat,lng" or the place as said; non-null = a flight is set
+    private var flightLine: String? = null // the route's encoded polyline, for the live map
     private var flightLabel = ""
     private var flightSecs = 0 // Google's traffic-aware duration for the planned route, at flightAt
     private var flightMeters = 0
@@ -287,7 +289,7 @@ class MainActivity : Activity() {
         initTts(1)
 
         clock.setOnLongClickListener { openSystem(); true }
-        turn.setOnClickListener { pendingDest?.let { navigate(it); pendingDest = null; showTurn() } }
+        turn.setOnClickListener { pendingDest?.let { navigate(it, if (pendingLabel == FASTER) null else pendingLabel); pendingDest = null; showTurn() } }
         listOf(R.id.voice, R.id.railHome, R.id.railFlight, R.id.railNav, R.id.railTrips, R.id.railMsg, R.id.railWeather, R.id.railSettings,
             R.id.appNav, R.id.appMusic, R.id.appRadio, R.id.appPhone, R.id.appTelegram, R.id.appTrips, R.id.appFuel, R.id.appRemind,
             R.id.destHome, R.id.destOffice, R.id.destFuel, R.id.destParked, R.id.pass, R.id.playPause, R.id.next, R.id.turn, R.id.bell,
@@ -330,7 +332,7 @@ class MainActivity : Activity() {
             lines.removeAll { it.id == GREET || it.id == ASK || it.id == FLIGHT }
             if (speaking?.id in setOf(GREET, ASK, FLIGHT)) tts.stop()
         }
-        findViewById<View>(R.id.annGo).setOnClickListener { hideAnnounce(); flightTo?.let { navigate(it) } }
+        findViewById<View>(R.id.annGo).setOnClickListener { hideAnnounce(); flightQ?.let { navigate(it, flightLabel) } }
         crashCancel.setOnClickListener { cancelCrash(fromPixel = false) }
         nightBtn.setOnClickListener { nightOverride = true; applyNight() }
         dayBtn.setOnClickListener { nightOverride = false; applyNight() }
@@ -1458,9 +1460,11 @@ class MainActivity : Activity() {
     private fun goTo(name: String) {
         val at = if (name == "home") prefs.getString("home", null) else places().optString(name).ifEmpty { null }
         when {
-            at != null -> { speak("Setting a course for $name."); navigate(at) }
+            at != null -> { speak("Setting a course for $name."); navigate(at, name.replaceFirstChar { it.titlecase(Locale.UK) }) }
             name == "home" -> speak("Home isn't saved yet. Say save this as home when you're there.")
-            else -> { speak("Open Google Maps to search."); openMaps() }
+            // Any road or place (Uvin, 1.0): Google finds it for the route, Google Maps for the directions.
+            else -> { val label = name.split(' ').joinToString(" ") { w -> w.replaceFirstChar { it.titlecase(Locale.UK) } }
+                speak("Setting a course for $label."); navigate(name, label) }
         }
     }
 
@@ -1474,7 +1478,9 @@ class MainActivity : Activity() {
         false
     }
 
-    private fun navigate(q: String) {
+    /** Opens Google Maps directions to [q] ("lat,lng" or a place as said), after setting the flight so our screens follow. */
+    private fun navigate(q: String, label: String? = null) {
+        setFlight(label ?: if (q == flightQ) flightLabel else if (COORDS.matches(q)) "Destination" else q, q)
         // Exact coordinates (Home, a saved place, a pinned spot) get Google's traffic check on the way (routeCheck).
         routeTo = q.takeIf { Regex("^-?\\d+(\\.\\d+)?,-?\\d+(\\.\\d+)?$").matches(it) }
         routeDelaySaid = -1
@@ -1518,11 +1524,11 @@ class MainActivity : Activity() {
             runOnUiThread {
                 routeBusy = false
                 if (r == null || isDestroyed) return@runOnUiThread
-                val delayMin = (r.first - r.second) / 60
+                val delayMin = (r.secs - r.staticSecs) / 60
                 trafficMin = delayMin.coerceAtLeast(0) // the Mini App shows it with the route
-                if (to == flightTo) { flightSecs = r.first; flightMeters = r.third; flightAt = SystemClock.elapsedRealtime() }
+                if (to == flightTo) { flightSecs = r.secs; flightMeters = r.metres; flightAt = SystemClock.elapsedRealtime() }
                 trafficAt = SystemClock.elapsedRealtime()
-                val eta = SimpleDateFormat(if (DateFormat.is24HourFormat(this)) "HH:mm" else "h:mm a", Locale.US).format(Date(System.currentTimeMillis() + r.first * 1000L))
+                val eta = SimpleDateFormat(if (DateFormat.is24HourFormat(this)) "HH:mm" else "h:mm a", Locale.US).format(Date(System.currentTimeMillis() + r.secs * 1000L))
                 if (delayMin >= 5 && (routeDelaySaid < 0 || kotlin.math.abs(delayMin - routeDelaySaid) >= 3)) {
                     routeDelaySaid = delayMin
                     // Only traffic is announced, never every road: heavy traffic points at a better option.
@@ -1616,7 +1622,7 @@ class MainActivity : Activity() {
     }
 
     private fun showTurn() {
-        val t = CarListener.turn ?: pendingDest?.let { if (pendingLabel == FASTER) "Heavy traffic on the way. Tap for a faster route." else "From Telegram: $pendingLabel. Tap to go." }
+        val t = CarListener.turn ?: pendingDest?.let { if (pendingLabel == FASTER) "Heavy traffic on the way. Tap for a faster route." else "From $pendingFrom: $pendingLabel. Tap to go." }
         turn.text = t.orEmpty()
         turn.visibility = if (t == null) View.INVISIBLE else View.VISIBLE // keeps its slot in the top bar
     }
@@ -1730,7 +1736,7 @@ class MainActivity : Activity() {
         }
         val near = flightTo?.let { to -> lastLoc?.let { l -> to.split(',').let { p -> distanceM(l.latitude, l.longitude, p[0].toDouble(), p[1].toDouble()) } } }
         if (moveStartAt > 0 && stoppedSince > 0 && now - stoppedSince > 60_000) {
-            if (near != null && near < 150) { arrivedAt = now; land(); flightTo = null; flightSecs = 0; flightMeters = 0; flightTotal = 0 } // landed
+            if (near != null && near < 150) { arrivedAt = now; land(); flightTo = null; flightQ = null; flightLine = null; flightSecs = 0; flightMeters = 0; flightTotal = 0 } // landed
             moveStartAt = 0L // a stop over a minute ends the taxi window; the next movement starts a new one
         }
         return if (arrivedAt > 0 && now - arrivedAt < 10 * 60_000) "arrive" else "board"
@@ -1794,16 +1800,16 @@ class MainActivity : Activity() {
         val fresh = flightSecs > 0 && age < (if (kmh >= MOVING_KMH) 10 else 15) * 60_000L // routeCheck refreshes it every 5 min on the way
         val left = if (fresh) (flightSecs - age / 1000).takeIf { it > 0 } ?: -1L else -1L
         val dep = here?.let { code(it) } ?: "—"
-        val arr = if (flightTo != null) code(flightLabel) else "—"
+        val arr = if (flightQ != null) code(flightLabel) else "—"
         setText(bpDep, dep); setText(bpDepName, here ?: "Here")
-        setText(bpArr, arr); setText(bpArrName, if (flightTo != null) flightLabel else "Pick a destination")
+        setText(bpArr, arr); setText(bpArrName, if (flightQ != null) flightLabel else "Pick a destination")
         setText(bpDepart, hm(if (moveStartAt > 0) now - (SystemClock.elapsedRealtime() - moveStartAt) else now))
         setText(bpFlight, if (left >= 0) "${(flightSecs + 59) / 60} min" else "—")
         setText(bpArrive, if (left >= 0) hm(now + left * 1000) else "—")
         setText(bpRoute, Roads.road?.let { it.name ?: it.ref } ?: "—")
         setText(etaMin, if (left >= 0) "${(left + 59) / 60} min" else "—")
         val cal = calNext?.takeIf { it.third > now && it.third - now < 3 * 3600_000L }
-        setText(etaTo, when { flightTo != null -> "to $flightLabel"; cal != null -> "${cal.first} ${hm(cal.third)}"; else -> "no route" })
+        setText(etaTo, when { flightQ != null -> "to $flightLabel"; cal != null -> "${cal.first} ${hm(cal.third)}"; else -> "no route" })
         setText(fpDep, dep); setText(fpArr, arr)
         setText(fpArrive, if (left >= 0) hm(now + left * 1000) else "—")
         setText(fpLeft, if (left >= 0) "${(left + 59) / 60} min" else "—")
@@ -1855,7 +1861,7 @@ class MainActivity : Activity() {
     private fun showAnnounce(text: String) {
         if (glance || kmh >= MOVING_KMH || !announceOn()) return
         annHead.text = listOfNotNull("IAMUVIN AIRLINES", "FLIGHT ${flightNo()}",
-            flightTo?.let { "${bpDep.text} → ${code(flightLabel)}" }).joinToString("  ·  ")
+            flightQ?.let { "${bpDep.text} → ${code(flightLabel)}" }).joinToString("  ·  ")
         annCaptain.text = "${greetWord()}, this is your captain speaking."
         annText.text = text
         if (announce.visibility != View.VISIBLE) {
@@ -1878,35 +1884,54 @@ class MainActivity : Activity() {
         announce.visibility = View.GONE
     }
 
-    /** A destination button: plan the flight. Google's traffic-aware time fills the ETA ring and the boarding pass. */
+    /** A destination chip or the ETA ring: one tap sets the flight and shows the boarding briefing with Go (1.0: was three taps). */
     private fun planFlight(name: String, coords: String? = null) {
         val at = coords ?: placeAt(name) ?: run {
             info(name, "No ${name.lowercase(Locale.UK)} saved yet. Park there and pick Navigate › Save this spot, named ${name.lowercase(Locale.UK)}.")
             return
         }
-        if (flightTo == at && flightSecs > 0 && SystemClock.elapsedRealtime() - flightAt < 5 * 60_000) return // fresh already: no second Google call
-        flightTo = at; flightLabel = name; flightSecs = 0; flightMeters = 0; flightTotal = 0
+        setFlight(name, at)
+        startFlight()
+    }
+
+    /**
+     * The one destination every path sets (A1, 1.0): chips, the Navigate list, voice, the route card, the Pixel, Telegram.
+     * The boarding pass, ETA ring, flight progress, landing check, snap d and the map all read it. [q] is "lat,lng" or
+     * a place as said; a spoken place gets its coordinates from the route's end, so the landing check still works.
+     */
+    private fun setFlight(label: String, q: String) {
+        val now = SystemClock.elapsedRealtime()
+        if (flightQ == q && flightSecs > 0 && now - flightAt < 5 * 60_000) return // fresh already: no second Google call
+        flightQ = q; flightLabel = label.trim().take(40).ifEmpty { "Destination" }
+        flightTo = q.takeIf { COORDS.matches(it) }; flightLine = null
+        flightSecs = 0; flightMeters = 0; flightTotal = 0
+        if (pendingDest == q) { pendingDest = null; showTurn() }
         dests.forEach { (k, b) ->
-            val sel = k == name
+            val sel = k.equals(label, ignoreCase = true)
             b.setBackgroundResource(if (sel) R.drawable.bg_dest_sel else R.drawable.bg_dest)
             b.imageTintList = ColorStateList.valueOf(if (sel) 0xFFFFFFFF.toInt() else getColor(R.color.dest_ink))
             b.isSelected = sel
         }
+        cockpit()
+        syncKey = null; pixelSync(now) // the Pixel and the Mini App see the new d at once
         val l = lastLoc ?: return
         if (!online || !Vault.has(this, "google_key")) return
         Thread {
-            val r = try { Roads.routeDelay(this, l.latitude, l.longitude, at) } catch (e: Exception) { null }
+            val r = try { Roads.routeDelay(this, l.latitude, l.longitude, q) } catch (e: Exception) { null }
             runOnUiThread {
-                if (r == null || flightTo != at || isDestroyed) return@runOnUiThread
-                flightSecs = r.first; flightMeters = r.third; flightTotal = flightMeters; flightAt = SystemClock.elapsedRealtime()
+                if (r == null || flightQ != q || isDestroyed) return@runOnUiThread
+                flightSecs = r.secs; flightMeters = r.metres; flightTotal = flightMeters; flightAt = SystemClock.elapsedRealtime()
+                if (flightTo == null && r.endLa != null && r.endLo != null) flightTo = String.format(Locale.US, "%.6f,%.6f", r.endLa, r.endLo)
+                flightLine = r.polyline
                 cockpit()
+                syncKey = null
             }
         }.start()
     }
 
     /** The boarding pass: the captain's flight briefing, then "Cleared for take-off" opens Google Maps. */
     private fun startFlight() {
-        if (flightTo == null) { info("Boarding pass", "Pick a destination on the Captain Aqua card first: Home or Office."); return }
+        if (flightQ == null) { info("Boarding pass", "Pick a destination on the Captain Aqua card first: Home or Office."); return }
         val mins = if (flightSecs > 0) (flightSecs + 59) / 60 else null
         val via = Roads.road?.name?.let { " via $it" }.orEmpty()
         val traffic = when { trafficMin >= 10 -> ", with heavy traffic"; trafficMin >= 5 -> ", with moderate traffic"; else -> "" }
@@ -2170,7 +2195,7 @@ class MainActivity : Activity() {
     private fun ask(q: String) {
         val ctx = listOfNotNull(
             hereName()?.let { "near $it" },
-            flightTo?.let { "heading to ${flightLabel.lowercase(Locale.UK)}" },
+            flightQ?.let { "heading to ${flightLabel.lowercase(Locale.UK)}" },
             if (kmh >= MOVING_KMH) "driving about ${(kmh / 10).roundToInt() * 10} km/h" else "parked",
             prefs.getString("wx_sky", null)?.let { "weather $it" },
             SimpleDateFormat("EEEE HH:mm", Locale.UK).format(Date()),
@@ -2232,10 +2257,10 @@ class MainActivity : Activity() {
     /** Navigate: Home and saved places (the same ones the voice knows), a Telegram destination, or a Maps search. */
     private fun showPlaces() {
         val rows = mutableListOf<Pair<String, () -> Unit>>()
-        prefs.getString("home", null)?.let { h -> rows += "Home" to { navigate(h) } }
+        prefs.getString("home", null)?.let { h -> rows += "Home" to { navigate(h, "Home") } }
         val p = places()
-        p.keys().asSequence().sorted().forEach { k -> rows += k.replaceFirstChar { it.titlecase(Locale.UK) } to { navigate(p.getString(k)) } }
-        pendingDest?.let { q -> rows += "From Telegram: $pendingLabel" to { navigate(q); pendingDest = null; showTurn() } }
+        p.keys().asSequence().sorted().forEach { k -> val t = k.replaceFirstChar { it.titlecase(Locale.UK) }; rows += t to { navigate(p.getString(k), t) } }
+        pendingDest?.let { q -> rows += "From $pendingFrom: $pendingLabel" to { navigate(q, pendingLabel); pendingDest = null; showTurn() } }
         rows += "Save this spot…" to { saveSpot() }
         rows += "Search in Google Maps" to { openMaps() }
         bigList("Navigate", rows)
@@ -2342,6 +2367,7 @@ class MainActivity : Activity() {
     private var polling = false
     @Volatile private var snapUrl: String? = null // rebuilt every tick on the UI thread; the poll thread only reads it
     private var pendingDest: String? = null
+    private var pendingFrom = "Telegram" // who sent the waiting destination, shown on the route card
     private var pendingLabel = ""
 
     private fun pollTelegram() {
@@ -2487,7 +2513,7 @@ class MainActivity : Activity() {
         if (speedKnown) j.put("ss", when (speedSource) { "fused" -> "wifi"; "iPhone" -> "iphone"; "Pixel" -> "pixel"; "GPS" -> "gps"; "headunit" -> "headunit"; else -> "car" })
         j.put("gs", gpsWords().take(60))
         if (routeTo != null && trafficMin >= 0 && SystemClock.elapsedRealtime() - trafficAt < 15 * 60_000) j.put("tf", trafficMin)
-        if (pendingDest != null) j.put("d", pendingLabel.take(80))
+        if (flightQ != null) j.put("d", flightLabel.take(80)) else if (pendingDest != null) j.put("d", pendingLabel.take(80)) // one destination everywhere
         CarListener.turn?.let { j.put("nav", it.take(80)) }
         Logbook.tripArray(this)?.let { j.put("tr", it) }
         if (kmh < MOVING_KMH && !Logbook.tripRunning(this)) prefs.getLong("parked_at", 0L).takeIf { it > 0 }?.let { j.put("pt", it / 1000) }
@@ -2530,8 +2556,13 @@ class MainActivity : Activity() {
 
     private fun setDestination(q: String, label: String, from: String = "Telegram",
                                reply: (String, String?, Boolean) -> Unit = { t, topic, _ -> Telegram.send(this, t, topic) }) {
+        if (from == "the Pixel") { // the driver's own phone: the flight is set at once; Google Maps opens now if parked
+            setFlight(label, q)
+            if (kmh < MOVING_KMH) { speak("Setting a course for ${label.take(60)}."); navigate(q, label); reply("Going to ${label.take(60)}.", null, true); return }
+        }
         pendingDest = q
         pendingLabel = label.take(60)
+        pendingFrom = from
         showTurn()
         speak("New destination from $from: $pendingLabel. Tap the route card to go.")
         reply("Sent to the car: $pendingLabel. It's waiting on the route card.", null, true)
@@ -3039,7 +3070,7 @@ class MainActivity : Activity() {
             return
         }
         pausedTrip = null
-        flightTo = null; flightSecs = 0; flightMeters = 0; flightTotal = 0; moveStartAt = 0L // a real stop ends the flight
+        flightTo = null; flightQ = null; flightLine = null; flightSecs = 0; flightMeters = 0; flightTotal = 0; moveStartAt = 0L // a real stop ends the flight
         startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         runStartup()
     }
@@ -3252,6 +3283,7 @@ class MainActivity : Activity() {
         /** elapsedRealtime until which a start-up greeting is still owed, so a replacement cockpit can say it. */
         private var greetBy = 0L
         private val NAV = Regex("^(?:navigate to|take me to|go to) (.+)")
+        private val COORDS = Regex("^-?\\d+(\\.\\d+)?,-?\\d+(\\.\\d+)?$") // "lat,lng", as places are stored
         private val NOT_NOW = setOf("no", "nowhere", "not now", "no thanks", "no thank you", "nothing", "cancel", "not yet")
         /** Fixed phrases the offline voice listens for (saved places are added per listen). */
         private val COMMANDS = listOf("take me home", "go home", "save this as home", "open car play", "phone link", "play", "pause",

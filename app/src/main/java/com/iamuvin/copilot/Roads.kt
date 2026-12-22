@@ -89,9 +89,11 @@ object Roads {
 
     // ---- Google Routes (traffic-aware ETA): the only live traffic that covers Sri Lanka -------------
 
-    /** Seconds with traffic and without (Google's static duration) from here to [to] ("lat,lng"), or null. Blocking. */
-    /** (duration s, static duration s, distance m) to [to], or null. The distance comes back with its own answer, never shared. */
-    fun routeDelay(c: Context, la: Double, lo: Double, to: String): Triple<Int, Int, Int>? {
+    /** One Google route: seconds with and without traffic, metres, the encoded line for the map, and where it ends. */
+    class Route(val secs: Int, val staticSecs: Int, val metres: Int, val polyline: String?, val endLa: Double?, val endLo: Double?)
+
+    /** The route from here to [to]: "lat,lng", or any text Google can find (a spoken road or place, 1.0). Blocking; null on any failure. */
+    fun routeDelay(c: Context, la: Double, lo: Double, to: String): Route? {
         val p = MainActivity.prefs(c)
         val k = Vault.get(c, "google_key")?.takeIf { it.isNotBlank() } ?: return null
         // Stays free: at most 140 calls a day, counted here, under the 150/day quota set in Google Cloud.
@@ -99,9 +101,10 @@ object Roads {
         val used = if (p.getString("gr_day", null) == day) p.getInt("gr_n", 0) else 0
         if (used >= GOOGLE_DAILY_MAX) return null
         p.edit().putString("gr_day", day).putInt("gr_n", used + 1).apply()
-        val (tla, tlo) = to.split(',').let { (it.getOrNull(0)?.toDoubleOrNull() ?: return null) to (it.getOrNull(1)?.toDoubleOrNull() ?: return null) }
         fun ll(a: Double, b: Double) = JSONObject().put("location", JSONObject().put("latLng", JSONObject().put("latitude", a).put("longitude", b)))
-        val body = JSONObject().put("origin", ll(la, lo)).put("destination", ll(tla, tlo))
+        val xy = to.split(',').mapNotNull { it.trim().toDoubleOrNull() }.takeIf { it.size == 2 && Regex("^-?[0-9.]+, ?-?[0-9.]+$").matches(to.trim()) }
+        val dest = if (xy != null) ll(xy[0], xy[1]) else JSONObject().put("address", to.take(200))
+        val body = JSONObject().put("origin", ll(la, lo)).put("destination", dest)
             .put("travelMode", "DRIVE").put("routingPreference", "TRAFFIC_AWARE").toString()
         val conn = URL("https://routes.googleapis.com/directions/v2:computeRoutes").openConnection() as HttpURLConnection
         conn.connectTimeout = 3000
@@ -110,7 +113,7 @@ object Roads {
         conn.doOutput = true
         conn.setRequestProperty("Content-Type", "application/json")
         conn.setRequestProperty("X-Goog-Api-Key", k)
-        conn.setRequestProperty("X-Goog-FieldMask", "routes.duration,routes.staticDuration,routes.distanceMeters")
+        conn.setRequestProperty("X-Goog-FieldMask", "routes.duration,routes.staticDuration,routes.distanceMeters,routes.polyline.encodedPolyline,routes.legs.endLocation")
         // The key is restricted to this app: Google checks the package and the signing certificate's SHA-1.
         conn.setRequestProperty("X-Android-Package", c.packageName)
         conn.setRequestProperty("X-Android-Cert", signingSha1(c) ?: RELEASE_SHA1) // the release key's SHA-1, as restricted in Cloud
@@ -124,7 +127,10 @@ object Roads {
         }
         val r = JSONObject(conn.inputStream.bufferedReader().use { it.readText() }).optJSONArray("routes")?.optJSONObject(0) ?: return null
         fun secs(v: String) = v.removeSuffix("s").toDoubleOrNull()?.roundToInt()
-        return Triple(secs(r.optString("duration")) ?: return null, secs(r.optString("staticDuration")) ?: return null, r.optInt("distanceMeters"))
+        val end = r.optJSONArray("legs")?.optJSONObject(0)?.optJSONObject("endLocation")?.optJSONObject("latLng")
+        return Route(secs(r.optString("duration")) ?: return null, secs(r.optString("staticDuration")) ?: return null, r.optInt("distanceMeters"),
+            r.optJSONObject("polyline")?.optString("encodedPolyline")?.takeIf { it.isNotEmpty() },
+            end?.optDouble("latitude", Double.NaN)?.takeIf { !it.isNaN() }, end?.optDouble("longitude", Double.NaN)?.takeIf { !it.isNaN() })
     }
 
     /** The signing certificate's SHA-1 for X-Android-Cert (Routes, Maps Static). */
