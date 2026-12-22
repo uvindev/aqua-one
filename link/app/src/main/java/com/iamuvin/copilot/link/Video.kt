@@ -145,7 +145,7 @@ class Video(private val svc: LinkService, private val s: Socket, private val inp
             try {
                 if (c !== codec) return // an older encoder still draining after a rebind: never two streams on one socket
                 // Driving: not one more frame (the tick also checks heat, the link and the switch, once a second).
-                if (LinkService.snap?.optString("s") == "driving" || LinkService.kmhNow() >= 1f) { close(); return }
+                if (!LinkService.parkedNow || LinkService.kmhNow() >= 1f) { close(); return }
                 val b = c.getOutputBuffer(i)
                 val config = info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0
                 if (info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0) keyed = true

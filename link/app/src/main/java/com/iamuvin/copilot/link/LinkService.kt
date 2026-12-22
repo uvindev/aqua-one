@@ -114,7 +114,8 @@ class LinkService : Service(), LocationListener, SensorEventListener {
     // weak reference to a listener. Locked with the install in session, so a stale handshake can't slip in between.
     private val repaired = SharedPreferences.OnSharedPreferenceChangeListener { _, k ->
         if (k == "w_$K_PAIR") { // a new car: its owner's chat comes with its first tg
-            synchronized(this) { pairing++; player?.close(); video?.close(); snap = null; places = null; acted = null }
+            synchronized(this) { pairing++; player?.close(); video?.close(); snap = null; places = null; acted = null; parkedNow = false }
+            io.post { pending.clear(); io.removeCallbacks(resend) } // acts for the old car never reach the new one
             prefs(this).edit().remove(K_CHAT).apply()
             io.post(::live)
         }
@@ -350,7 +351,7 @@ class LinkService : Service(), LocationListener, SensorEventListener {
 
     /** Null while the live view may run, else why not (LINK.md › 7016: parked, linked, below MODERATE, switched on). */
     fun liveWhy(): String? = LiveView.why(prefs(this).getBoolean(K_LIVE, true), connected,
-        snap?.optString("s") == "driving", kmhNow(), getSystemService(PowerManager::class.java).currentThermalStatus)
+        parkedNow, kmhNow(), getSystemService(PowerManager::class.java).currentThermalStatus)
 
     /**
      * The hotspot's IPv4 address, by exclusion: an up interface, not loopback, point-to-point, Wi-Fi Direct (p2p*) or
@@ -418,11 +419,11 @@ class LinkService : Service(), LocationListener, SensorEventListener {
                 return null
             }
             val nPixel = Wire.nonce()
-            p.write(Wire.line("t" to "chal", "n" to nPixel, "mac" to Wire.mac(secret, "pixel", nCar, nPixel)))
+            p.write(Wire.line("t" to "chal", "n" to nPixel, "mac" to Wire.mac(secret, if (link) "pixel" else "video-pixel", nCar, nPixel)))
             val auth = p.read()?.let { parse(it) }
             val given = auth?.takeIf { it.optString("t") == "auth" }?.optString("mac").orEmpty()
             if (lockout.locked(SystemClock.elapsedRealtime())) return null // locked meanwhile: no comparison at all
-            if (!Wire.same(given, Wire.mac(secret, "player", nCar, nPixel))) {
+            if (!Wire.same(given, Wire.mac(secret, if (link) "player" else "video-player", nCar, nPixel))) {
                 Log.i(TAG, "link: bad proof")
                 p.write(Wire.line("t" to "bad"))
                 return null
@@ -486,7 +487,7 @@ class LinkService : Service(), LocationListener, SensorEventListener {
                     "ask" -> ask(m)
                     "look" -> ai.look(m.opt("id").takeIf { it != JSONObject.NULL }) // 0.10: one back frame to Gemini
                     // LINK.md › Car sync: in memory only, never logged (coordinates, the name, the plate).
-                    "snap" -> m.optJSONObject("snap")?.let { snap = it; parked(it); io.post(::live) }
+                    "snap" -> m.optJSONObject("snap")?.let { snap = it; parkedNow = it.optString("s") == "parked"; parked(it); io.post(::live) }
                     "places" -> m.optJSONArray("p")?.let { places = it }
                     "acted" -> acted = Acted(m.optString("a"), m.optBoolean("ok"),
                         m.optString("why").takeIf { m.has("why") && !m.isNull("why") }?.take(200), SystemClock.elapsedRealtime())
@@ -515,7 +516,7 @@ class LinkService : Service(), LocationListener, SensorEventListener {
             p.close()
             synchronized(this) {
                 if (player === p) {
-                    player = null; connected = false
+                    player = null; connected = false; parkedNow = false // the live view needs a parked snap from the next session
                     // Not off on one blip: the car counts as off after 60 s without a socket (LINK.md › Car on and off).
                     flight.gone(SystemClock.elapsedRealtime())
                     io.removeCallbacks(idle)
@@ -661,7 +662,7 @@ class LinkService : Service(), LocationListener, SensorEventListener {
     /** A Pixel act with its [cid]: sent now, then resent by [resend] until the car acks it. Any thread. */
     private fun sendAct(cid: String, line: String) = io.post {
         pending[cid] = Pend(line, SystemClock.elapsedRealtime())
-        player?.let { try { it.write(line) } catch (e: IOException) { it.close() } }
+        send(line) // the writer thread: io (crash detection) never blocks on a socket
         io.removeCallbacks(resend)
         io.postDelayed(resend, 250)
     }
@@ -674,7 +675,7 @@ class LinkService : Service(), LocationListener, SensorEventListener {
             val p = player?.takeIf { it.v10 && prefs(this@LinkService).getBoolean(K_FAST, true) }
             if (p != null) for (a in pending.values) {
                 if (!Resend.due(a.first, a.last, a.n, now)) continue
-                try { p.write(a.line) } catch (e: IOException) { p.close(); break }
+                send(a.line)
                 a.last = now; a.n++
             }
             if (pending.isNotEmpty()) io.postDelayed(this, 250)
@@ -1155,6 +1156,9 @@ class LinkService : Service(), LocationListener, SensorEventListener {
 
         // The car's latest state (LINK.md › Car sync), for the screens. Memory only: never logged or stored.
         @Volatile var snap: JSONObject? = null
+        // True only after a snap saying parked on the current 7014 session: the live view's gate fails closed (no snap, a
+        // dropped link or a re-pair all read as not parked). snap itself outlives a drop, for the 60 s grace and Find my car.
+        @Volatile var parkedNow = false
         @Volatile var places: JSONArray? = null
         @Volatile var acted: Acted? = null
         class Acted(val a: String, val ok: Boolean, val why: String?, val at: Long)

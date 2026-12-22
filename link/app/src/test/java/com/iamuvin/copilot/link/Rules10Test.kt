@@ -609,15 +609,16 @@ class Rules10Test {
     // ---- Live camera view (7016), parked only ----
 
     @Test fun liveViewParkedOnly() {
-        assertNull(LiveView.why(true, true, false, 0f, Thermal.NONE))
-        assertNull(LiveView.why(true, true, false, -1f, Thermal.LIGHT)) // no fresh fix: parked
-        assertNull(LiveView.why(true, true, false, 0.9f, Thermal.NONE))
-        assertEquals("switched off", LiveView.why(false, true, false, 0f, Thermal.NONE))
-        assertEquals("no car link", LiveView.why(true, false, false, 0f, Thermal.NONE))
-        assertEquals("driving", LiveView.why(true, true, true, 0f, Thermal.NONE))
-        assertEquals("moving", LiveView.why(true, true, false, 1f, Thermal.NONE))
-        assertEquals("moving", LiveView.why(true, true, false, Float.NaN, Thermal.NONE))
-        assertEquals("hot", LiveView.why(true, true, false, 0f, Thermal.MODERATE))
-        assertEquals("hot", LiveView.why(true, true, false, 0f, Thermal.SEVERE))
+        assertNull(LiveView.why(true, true, true, 0f, Thermal.NONE))
+        assertNull(LiveView.why(true, true, true, -1f, Thermal.LIGHT)) // no fresh fix, but a parked snap: allowed
+        assertNull(LiveView.why(true, true, true, 0.9f, Thermal.NONE))
+        assertEquals("switched off", LiveView.why(false, true, true, 0f, Thermal.NONE))
+        assertEquals("no car link", LiveView.why(true, false, true, 0f, Thermal.NONE))
+        assertEquals("not parked", LiveView.why(true, true, false, 0f, Thermal.NONE))
+        assertEquals("not parked", LiveView.why(true, true, false, -1f, Thermal.NONE)) // no fix and no parked snap: closed
+        assertEquals("moving", LiveView.why(true, true, true, 1f, Thermal.NONE))
+        assertEquals("moving", LiveView.why(true, true, true, Float.NaN, Thermal.NONE))
+        assertEquals("hot", LiveView.why(true, true, true, 0f, Thermal.MODERATE))
+        assertEquals("hot", LiveView.why(true, true, true, 0f, Thermal.SEVERE))
     }
 }

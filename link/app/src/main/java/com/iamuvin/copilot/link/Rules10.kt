@@ -221,13 +221,13 @@ object Thermal {
 
 /**
  * Live camera view (7016), parked only: null when it may run, else why not (logged). [kmh] is LinkService.kmhNow(): -1
- * with no fresh fix, which counts as parked; NaN counts as moving. [linked]: the 7014 link is up, so the snap is live.
+ * with no fresh fix, allowed only with [parked]; NaN counts as moving. [parked]: a snap saying parked on this 7014 session.
  */
 object LiveView {
-    fun why(on: Boolean, linked: Boolean, driving: Boolean, kmh: Float, heat: Int): String? = when {
+    fun why(on: Boolean, linked: Boolean, parked: Boolean, kmh: Float, heat: Int): String? = when {
         !on -> "switched off"
         !linked -> "no car link"
-        driving -> "driving"
+        !parked -> "not parked"
         !(kmh < 1f) -> "moving"
         !Thermal.video(heat) -> "hot"
         else -> null
