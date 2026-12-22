@@ -37,12 +37,19 @@ if [ -x "$gl" ]; then
   "$gl" dir . --redact --no-banner -l warn || { echo "verify: gitleaks finding in the working tree"; exit 1; }
   "$gl" git . --redact --no-banner -l warn || { echo "verify: gitleaks finding in the git history"; exit 1; }
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/verify-apk.XXXXXX"); trap 'rm -rf "$tmp"' EXIT
+  # The Maps SDK key ships in every release APK's manifest by design (Uvin, 2026-12-22): it is restricted to Maps SDK
+  # for Android and our two packages + the release SHA-1. That exact value, read from ~/.gradle/gradle.properties at
+  # scan time (never written into the repo), is blanked in the decoded manifest only. Any other AIza key, or this one
+  # anywhere else in an APK (dex, resources), still fails.
+  mapsk=$(sed -nE 's/^MAPS_SDK_KEY=(.+)$/\1/p' "$HOME/.gradle/gradle.properties" 2>/dev/null | tail -1)
   for apk in app/build/outputs/apk/*/*.apk link/app/build/outputs/apk/*/*.apk; do
     [ -f "$apk" ] || continue
     rm -rf "$tmp/x"; unzip -qo "$apk" -d "$tmp/x"
     for dex in "$tmp"/x/*.dex; do strings -a -n 8 "$dex" > "$dex.txt"; done
     for so in "$tmp"/x/lib/*/*.so; do [ -f "$so" ] || continue; strings -a -n 8 "$so" > "$so.txt"; done
-    python3 -c 'import sys; b=open(sys.argv[1],"rb").read(); open(sys.argv[1]+".txt","w").write(b.decode("utf-16-le","ignore"))' "$tmp/x/AndroidManifest.xml"
+    MAPSK="$mapsk" python3 -c 'import os, sys; b=open(sys.argv[1],"rb").read(); t=b.decode("utf-16-le","ignore"); k=os.environ.get("MAPSK", "")
+t=t.replace(k, "MAPS_SDK_KEY_ALLOWED") if len(k) > 30 else t; open(sys.argv[1]+".txt","w").write(t)' "$tmp/x/AndroidManifest.xml"
+    rm -f "$tmp/x/AndroidManifest.xml" # gitleaks would read the raw binary too; the decoded .txt above is what gets scanned
     "$gl" dir "$tmp/x" --redact --no-banner -l warn || { echo "verify: gitleaks finding in $apk"; exit 1; }
   done
 else echo "verify: gitleaks not installed, secret scan skipped"; fi
