@@ -487,7 +487,10 @@ class LinkService : Service(), LocationListener, SensorEventListener {
                     "ask" -> ask(m)
                     "look" -> ai.look(m.opt("id").takeIf { it != JSONObject.NULL }) // 0.10: one back frame to Gemini
                     // LINK.md › Car sync: in memory only, never logged (coordinates, the name, the plate).
-                    "snap" -> m.optJSONObject("snap")?.let { snap = it; parkedNow = it.optString("s") == "parked"; parked(it); io.post(::live) }
+                    // parkedNow needs k too: the car sends k only with a fresh speed, and a dropout is not parked.
+                    "snap" -> m.optJSONObject("snap")?.let {
+                        snap = it; parkedNow = it.optString("s") == "parked" && it.has("k"); parked(it); io.post(::live)
+                    }
                     "places" -> m.optJSONArray("p")?.let { places = it }
                     "acted" -> acted = Acted(m.optString("a"), m.optBoolean("ok"),
                         m.optString("why").takeIf { m.has("why") && !m.isNull("why") }?.take(200), SystemClock.elapsedRealtime())
