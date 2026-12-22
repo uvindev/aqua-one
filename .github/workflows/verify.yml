@@ -1,0 +1,69 @@
+# CI half of .claude/verify.sh: both apps' unit tests, lint and debug builds, then the secret scans.
+# No signing, no keys, no release builds, no MobSF: CI has no secrets, so MAPS_SDK_KEY is absent and the
+# manifest placeholder builds as "" (app/build.gradle.kts, link/app/build.gradle.kts).
+# The Vosk model (app/src/main/assets/model-en-us, gitignored, tools/vosk/fetch.sh) is read only at runtime
+# (Ears.kt, StorageService.sync), so the debug build and the unit tests don't need it and it isn't fetched here.
+name: verify
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90 # the Link lint/build took 50 min on a loaded Mac (2026-12-22)
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (node24; v4 is node20, removed from hosted runners 2026-09)
+        with:
+          fetch-depth: 0 # gitleaks scans the whole history, as verify.sh does
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0 (node24)
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      # Car: AGP 8.7.3, compileSdk 35, build-tools 34.0.0. Link: AGP 9.5.3, compileSdk 37 (platforms;android-37.0),
+      # build-tools 36.0.0. Read from the SDK each build used locally (build intermediates, package.xml).
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4 (node24)
+        with:
+          cmdline-tools-version: "13114758" # cmdline-tools 19.0, as on the build Mac
+          log-accepted-android-sdk-licenses: false
+          packages: >-
+            platform-tools
+            platforms;android-35
+            platforms;android-37.0
+            build-tools;34.0.0
+            build-tools;36.0.0
+
+      - name: Car app (unit tests, lint, debug build)
+        run: ./gradlew testDebugUnitTest lintDebug assembleDebug --console=plain
+
+      - name: Link app (unit tests, lint, debug build)
+        working-directory: link
+        run: ./gradlew testDebugUnitTest lintDebug assembleDebug --console=plain
+
+      # Same patterns and command as .claude/verify.sh: a Telegram bot token or a Google API key in any repo file.
+      - name: Secret patterns in the tree
+        run: |
+          tok='[0-9]{8,10}:[A-Za-z0-9_-]{35}'
+          if git grep -I -n -E --untracked -e "$tok" -e 'AIza[0-9A-Za-z_-]{35}' -- . ; then echo "verify: secret pattern in the repo (above)"; exit 1; fi
+
+      # Pinned binary, checksum-checked, over the full history (gitleaks-action scans only the pushed range).
+      # .gitleaks.toml in the repo root is read as in verify.sh; no Maps key allowance here: CI has no key.
+      - name: gitleaks (working tree and history)
+        env:
+          GL: "8.30.1"
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSLO "https://github.com/gitleaks/gitleaks/releases/download/v$GL/gitleaks_${GL}_linux_x64.tar.gz"
+          curl -fsSLO "https://github.com/gitleaks/gitleaks/releases/download/v$GL/gitleaks_${GL}_checksums.txt"
+          sha256sum -c --ignore-missing "gitleaks_${GL}_checksums.txt"
+          tar -xzf "gitleaks_${GL}_linux_x64.tar.gz" gitleaks
+          cd "$GITHUB_WORKSPACE"
+          "$RUNNER_TEMP/gitleaks" dir . --redact --no-banner -l warn
+          "$RUNNER_TEMP/gitleaks" git . --redact --no-banner -l warn
