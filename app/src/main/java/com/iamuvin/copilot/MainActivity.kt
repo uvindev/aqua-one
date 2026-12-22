@@ -1289,14 +1289,47 @@ class MainActivity : Activity() {
         caption.text = l.text
         bubble.say(l.text)
         if (l.id == FLIGHT) showAnnounce(l.text) else if (announce.visibility == View.VISIBLE) annText.text = l.text
-        if (l.id == GREET || l.id == FLIGHT || l.id == CABIN) chime() // our own two-tone chime before a captain's announcement
         if (focus == null) focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
             .setAudioAttributes(speechAttrs).build().also { audio.requestAudioFocus(it) }
+        // A captain's announcement opens with the cabin bell, then the voice once the strike has rung (Uvin, 1.0).
+        if (l.id == GREET || l.id == FLIGHT || l.id == CABIN) { bell(); ui.postDelayed({ say(l) }, BELL_LEAD_MS) } else say(l)
+    }
+
+    private fun say(l: Line) {
+        if (speaking !== l) return // replaced while the bell rang
         if (tts.speak(spoken(l.text), TextToSpeech.QUEUE_FLUSH, null, l.uid) != TextToSpeech.SUCCESS) {
             voiceState = "speak refused"; Log.w(TAG, "TTS speak refused")
             finished(l.uid, completed = false)
         }
     }
+
+    /**
+     * The cabin bell: one soft struck "bing", as an aircraft cabin before an announcement. Synthesised here, so it's
+     * our own sound (CLAUDE.md rule 6): a 932 Hz fundamental and three inharmonic partials, each with its own decay.
+     */
+    private fun bell() = Thread {
+        val rate = 22050
+        val n = rate * 14 / 10 // 1.4 s of ring
+        val parts = arrayOf(floatArrayOf(932f, 1f, 1.1f), floatArrayOf(1864f, 0.32f, 0.55f), floatArrayOf(2806f, 0.14f, 0.32f), floatArrayOf(3915f, 0.06f, 0.18f))
+        val pcm = ShortArray(n)
+        for (i in 0 until n) {
+            val t = i.toDouble() / rate
+            val attack = minOf(1.0, t / 0.004) // 4 ms strike, no click
+            var v = 0.0
+            for ((f, a, d) in parts) v += a * Math.exp(-t / d) * Math.sin(2 * Math.PI * f * t)
+            pcm[i] = (v * attack * 0.22 * Short.MAX_VALUE).toInt().coerceIn(-32767, 32767).toShort()
+        }
+        try {
+            val tr = AudioTrack.Builder().setAudioAttributes(speechAttrs)
+                .setAudioFormat(AudioFormat.Builder().setSampleRate(rate).setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+                .setTransferMode(AudioTrack.MODE_STATIC).setBufferSizeInBytes(pcm.size * 2).build()
+            tr.write(pcm, 0, pcm.size)
+            tr.play()
+            Thread.sleep(1500)
+            tr.release()
+        } catch (e: Exception) { Log.w(TAG, "bell: $e") }
+    }.start()
 
     /** An utterance ended. Only the current line's uid counts: a replaced line's onStop must not touch the new one. */
     private fun finished(uid: String?, completed: Boolean) {
@@ -3264,6 +3297,7 @@ class MainActivity : Activity() {
         private const val ASK = "ask"
         private const val FLIGHT = "flight" // the captain's flight announcement (boarding pass)
         private const val CABIN = "cabin" // turbulence, cruising altitude, arrival
+        private const val BELL_LEAD_MS = 700L // the voice starts as the bell fades
         private const val CRASH = "crash" // the Crash Call countdown line: listening for "cancel" starts after it
         private val DIGITS = listOf("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine")
 
