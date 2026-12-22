@@ -30,6 +30,20 @@ Android 17 (SDK 37). Sensors from `dumpsys sensorservice`:
 - **Crash rule input [UNVERIFIED].** Linear acceleration is a fused sensor capped at 50 Hz. A crash pulse lasts tens of milliseconds, so the 50 Hz stream may read below the true peak, and the 4 g threshold may need the raw accelerometer (480 Hz, minus gravity) instead. The range of either sensor isn't in `dumpsys`; check `Sensor.getMaximumRange()` before tuning. Tune only from a real hard stop on the black box file, never from a guess.
 - **Black box:** `filesDir/blackbox/<ts>.csv` on the Pixel (`run-as` only on a debug build; the release build keeps it private), the newest 10.
 
+**Cameras and microphone (0.10 Full Power, built 2026-12-22, not yet run on the 8a):**
+
+| Input | Requested | Used for |
+|---|---|---|
+| Front camera | `ImageAnalysis` 640×480 (closest), ~5 fps analysed, capture at the lowest AE fps range topping 5 or more, keep only the latest frame | Guardian Eye: ML Kit face detection (fast, eye-open and head yaw) |
+| Back camera | `ImageAnalysis` 1280×720 (closest), ~5 fps analysed, capture at the lowest AE fps range topping 10 or more, text 1 fps | Pixel Vision: ML Kit object detection (stream mode) for the collision warning, text recognition for speed signs, one frame for `look` |
+| Back camera preview | `Preview` in `PreviewView` | the parked Camera check only |
+| Microphone | 16 kHz mono float, 0.975 s windows | Siren Alert: YAMNet (MediaPipe `AudioClassifier`, `assets/yamnet.tflite`, 4,126,810 B) |
+
+- **Front and back at once [UNVERIFIED on the 8a].** The app reads `CameraManager.concurrentCameraIds` once and logs `cameras: concurrent pair=…`. With a front+back pair it binds both through CameraX's concurrent mode; without one, or if that bind fails, it runs one camera at a time (`Cameras.plan`: front 21:00–04:59 or after 90 min driving, back otherwise). Rebinds always go through `unbindAll()`: CameraX 1.7.0 throws on `unbind(useCase)` in concurrent mode and keeps that mode until `unbindAll`.
+- **Capture frame rate [UNVERIFIED on the 8a].** Each analysis sets `CONTROL_AE_TARGET_FPS_RANGE` (`Camera2Interop`) to the first camera of that facing's lowest `CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES` entry (by top, then bottom) with a top of at least 10 (back) or 5 (front), and logs `cameras: facing N fps [lo, hi]` (`null`: none matched, the default stays). Check the logged ranges, and whether the concurrent pair still binds with a fixed range (a refusal logs `full power cameras refused` and drops to one at a time).
+- **Resolutions are requests.** CameraX picks the closest size the sensor offers. The first frame after each bind logs `front|back frame WxH rot N`. In a service the rotation follows the display at bind time, so check it with the Pixel mounted [UNVERIFIED].
+- **Thermal.** `PowerManager` thermal status changes are logged as `thermal N` (the 20-min thermal run reads them). MODERATE (2) turns Vision off; SEVERE (3) turns off all camera and sound AI. The accelerometer and the crash rule never step down.
+
 ## Car
 
 - **Model:** Toyota Aqua NHP10, 1NZ-FXE hybrid, 2014–2017.
@@ -178,6 +192,7 @@ Collected from the player at `<player-lan-ip>` with `logcat`, `dumpsys`, `pm` an
 | Stock home | `com.android.launcher3` (with `com.imotor.launcher3` quickstep) |
 | Media session owner seen | `com.carletter.car` |
 | Google Maps (`com.google.android.apps.maps`) | Google's own UI, which no other app can restyle. To match the cockpit: Maps › profile › Settings › Theme › Always in dark theme (one tap on the player) |
+| YouTube (`com.google.android.youtube`) | Cinema, parked only. Picture-in-picture is turned off with `adb shell appops set com.google.android.youtube PICTURE_IN_PICTURE ignore` (run during the in-car session), so the video can't float over the cockpit when the car brings it back [UNVERIFIED until run] |
 
 **Memory and start.** 0.6.1: 159 MB PSS (map). 0.7.0 with the speech model loaded: 153 to 169 MB PSS (native heap about 132 to 142 MB is the Vosk model), above the 120 MB budget, with about 700 MB still available on the player. Cold start (`am start -W`): 0.6.1 918 to 1062 ms; 0.7.0 923 to 1047 ms.
 
