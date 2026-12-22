@@ -21,6 +21,7 @@ for l in open(sys.argv[1]).read().splitlines()[int(sys.argv[2]):]:
 S = [o["snap"] for o in R if o.get("t") == "snap"]; P = [o["p"] for o in R if o.get("t") == "places"]; A = [o for o in R if o.get("t") == "acted"]
 def after(x): return [o["snap"] for o in R[R.index(x) + 1:] if o.get("t") == "snap"]
 def first(t): return next((i for i, o in enumerate(R) if o.get("t") == t), 10**9)
+D = [o.get("text") for o in R if o.get("t") == "said"]; T = lambda t: [o for o in R if o.get("t") == t]  # 1.0: said texts; lines of a type
 # eval: only this script's own literal checks, as check() evals them
 try: sys.exit(0 if eval(sys.argv[3]) else 1)
 except Exception as e: print("  logq:", type(e).__name__, e); sys.exit(1)
@@ -124,6 +125,84 @@ inject '{"t":"crash_cancel"}'; sleep 3
 check "crash: cancelled on the Pixel hides it, nothing sent back" "! crash_shown && ! logq $N 'any(o.get(\"t\") == \"crash_cancel\" for o in R)' && say | grep -q 'Crash call cancelled on the Pixel'"
 $A shell input keyevent KEYCODE_SLEEP; sleep 8; $A shell input keyevent KEYCODE_WAKEUP; sleep 3
 check "trip report: Smooth Landing, potholes and rain" "$A shell run-as com.iamuvin.copilot cat shared_prefs/aqua.xml | grep -qE 'Smooth Landing 85 over 2 stops, 1 pothole hit, [0-9]+ min of rain\.'"
+
+echo "== 1.0: remote, talk, messages"
+# Acts in two sets (LINK.md 1.0): home, a pinned or saved go, status, brief, lim, talk, mute at any speed; say, yt, welcome parked
+# only. Three fresh sessions, because car state leaks: the message chip, the 2 min message gate, a waiting destination.
+waitq() { local i; for i in $(seq $(($3 * 2))); do logq "$1" "$2" >/dev/null && return 0; sleep 0.5; done; logq "$1" "$2"; } # <from> <expr> <s>
+act() { inject "$("$PY" -I -c 'import json, sys; print(json.dumps({"t": "act", "a": sys.argv[1], "q": sys.argv[2]}))' "$1" "$2")"; } # wait 1.2 s+ before the next (ActGate)
+nsay() { say | grep -c "$1"; }
+front() { $A shell am force-stop com.google.android.apps.maps; $A shell am force-stop com.google.android.youtube; $A shell am start -n com.iamuvin.copilot/.MainActivity >/dev/null; sleep 1; }
+ui() { $A shell input swipe 600 300 600 300 50 >/dev/null; $A shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; $A shell cat /sdcard/ui.xml; }
+setup $SECRET; sleep 40 # moving at 50 km/h, past the briefing
+N=$(mark); act mute on; sleep 3
+check "mute on: acted ok, the next snap has mu true" "logq $N 'len(A) == 1 and A[0][\"ok\"] is True and after(A[0])[0][\"mu\"] is True'"
+C=$(nsay 'say: \[msg\]'); inject '{"t":"msg","id":"0a0a0a0a0a0a","from":"Nimal","app":"WhatsApp"}'; sleep 3; UI=$(ui)
+check "muted: a message is not spoken, but the route card shows it" "[ \$(nsay 'say: \\[msg\\]') -eq $C ] && grep -q 'text=\"Message from Nimal. Tap to read.\"' <<< \"\$UI\""
+N=$(mark); act mute off; sleep 3
+check "mute off: acted ok, the next snap has mu false" "logq $N 'len(A) == 1 and A[0][\"ok\"] is True and after(A[0])[0][\"mu\"] is False'"
+N=$(mark); act go "@6.92710,79.86120 Gym Two"; sleep 3
+check "moving: go @lat,lng Name acted ok, the next snap has d, dla and dlo" "logq $N 'len(A) == 1 and A[0][\"ok\"] is True and after(A[0])[0][\"d\"] == \"Gym Two\" and abs(after(A[0])[0][\"dla\"] - 6.9271) < 1e-6 and abs(after(A[0])[0][\"dlo\"] - 79.8612) < 1e-6'"
+for a in say yt welcome; do
+  q=hello; [ $a = yt ] && q=dQw4w9WgXcQ; [ $a = welcome ] && q=Kasun
+  N=$(mark); act $a $q; sleep 2.5
+  check "moving: $a refused with why moving" "logq $N 'len(A) == 1 and A[0] == {\"t\": \"acted\", \"a\": \"$a\", \"ok\": False, \"why\": \"moving\"}'"
+done
+N=$(mark); act talk "show me the car"; sleep 4
+check "moving: talk show me the car refused aloud (said), no spin" "logq $N 'A[0][\"ok\"] is True and D == [\"That\\x27s available when we\\x27re stopped.\"]' && ! say | grep -q 'Here.s the car'"
+echo 0 > "$L.speed"; N=$(mark)
+for i in $(seq 40); do logq $N 'any(x["s"] == "parked" for x in S)' && break; sleep 1; done; sleep 2
+N=$(mark); act talk "what time is it"; sleep 3
+check "parked: talk what time is it, said comes back and the time is spoken" "logq $N 'A[0][\"why\"] == \"Heard.\" and len(D) == 1 and D[0].startswith(\"It\\x27s \")' && say | grep -q \"say: It's \""
+N=$(mark); act welcome Kasun; sleep 6
+check "parked: welcome acted ok and queued as [welcome], the name never in logcat" "logq $N 'len(A) == 1 and A[0][\"ok\"] is True' && say | grep -q 'say: \[welcome\]' && ! $A logcat -d | grep -q Kasun"
+check "welcome: played as a length line, never the text" "$A logcat -d -s AquaOne:I | grep -qE 'say \[welcome\] [0-9]+ chars'"
+check "welcome: prefs hold no guests" "! $A shell run-as com.iamuvin.copilot cat shared_prefs/aqua.xml | grep -q guests"
+N=$(mark); act yt dQw4w9WgXcQ; sleep 4
+check "parked: yt with an id acted ok and a VIEW intent to YouTube started" "logq $N 'A == [{\"t\": \"acted\", \"a\": \"yt\", \"ok\": True, \"why\": \"Playing in the car.\"}]' && $A logcat -d | grep 'START u0' | grep 'android.intent.action.VIEW' | grep -qE 'vnd\.youtube|youtube\.com/watch|pkg=com\.google\.android\.youtube'"
+front
+N=$(mark); act yt "https://www.youtube.com/watch?v=dQw4w9WgXcQ"; sleep 3
+check "parked: yt with a URL refused" "logq $N 'len(A) == 1 and A[0][\"ok\"] is False and A[0][\"why\"] == \"That isn\\x27t a YouTube video id.\"'"
+
+# Part G: every intent in Intents.ALL that is safe on an emulator, talked with its first phrase (an arg intent's prefix + "gym"),
+# parked, in a session with no message yet ("read it" must answer, not wait on msg_text). Gemini's answer or the
+# no-match line (offline) means the phrase missed its intent.
+setup $SECRET; echo 0 > "$L.speed"; sleep 40
+SKIP=" settings spin phone_link cinema play pause next previous map map_close save_home hazard flood bump sign reply yes cancel sinhala english not_now "
+IL=$("$PY" -I - "$R/app/src/main/java/com/iamuvin/copilot/Intents.kt" <<'EOP'
+import re, sys
+for l in open(sys.argv[1]):
+    m = re.search(r'Intent\("(\w+)", listOf\("([^"]*)"', l)
+    if m: print(m.group(1), m.group(2) + ("gym" if "arg = true" in l else ""), sep="|")
+EOP
+)
+n=0
+while IFS='|' read -r id ph <&3; do
+  case "$SKIP" in *" $id "*) continue;; esac; n=$((n+1))
+  N=$(mark); act talk "$ph"
+  check "intent $id: talk \"$ph\" gets its own said reply within 8 s" "waitq $N 'len(D) >= 1 and D[0] != \"Paris, captain.\" and not D[0].startswith(\"I didn\\x27t get that\")' 8"
+  sleep 1.2; { [ "$id" = home ] || [ "$id" = go ]; } && front
+done 3<<< "$IL"
+check "intent suite: 20 or more intents parsed from Intents.kt and talked" "[ $n -ge 20 ]"
+
+# Part I, moving (the in-flight screen is still, so uiautomator can read the route card).
+setup $SECRET; sleep 40
+ID=0123456789ab; C=$(nsay 'say: \[msg\]')
+inject "{\"t\":\"msg\",\"id\":\"$ID\",\"from\":\"Kasun\",\"app\":\"WhatsApp\"}"
+for i in $(seq 10); do [ "$(nsay 'say: \[msg\]')" -gt $C ] && break; sleep 0.5; done; UI=$(ui)
+check "msg: announced within 5 s, the route card shows Message from Kasun" "[ \$(nsay 'say: \\[msg\\]') -eq $((C+1)) ] && grep -q 'text=\"Message from Kasun. Tap to read.\"' <<< \"\$UI\""
+N=$(mark); act talk "read it"
+check "read it: the car sends msg_read with the id" "waitq $N 'T(\"msg_read\") == [{\"t\": \"msg_read\", \"id\": \"$ID\"}]' 5"
+C=$(nsay 'say: \[msg\]'); inject "{\"t\":\"msg_text\",\"id\":\"$ID\",\"text\":\"on my way home\"}"; sleep 3
+check "msg_text: spoken, the text never in logcat" "[ \$(nsay 'say: \\[msg\\]') -eq $((C+1)) ] && ! $A logcat -d | grep -q 'on my way home'"
+N=$(mark); act talk "reply see you soon"; sleep 3
+check "reply: asks Send 'see you soon' to Kasun?, no msg_reply yet" "logq $N 'D == [\"Send \\x27see you soon\\x27 to Kasun?\"] and T(\"msg_reply\") == []'"
+N=$(mark); act talk yes; sleep 3
+check "yes: msg_reply with the id and the words" "logq $N 'T(\"msg_reply\") == [{\"t\": \"msg_reply\", \"id\": \"$ID\", \"text\": \"see you soon\"}]'"
+inject "{\"t\":\"msg_sent\",\"id\":\"$ID\",\"ok\":true}"; sleep 3
+check "msg_sent ok: Sent. spoken" "say | grep -q 'say: Sent\.'"
+C=$(nsay 'say: \[msg\]'); inject '{"t":"msg","id":"ba9876543210","from":"Kasun","app":"WhatsApp"}'; sleep 3
+check "a second message from Kasun within 2 min is not announced" "[ \$(nsay 'say: \\[msg\\]') -eq $C ]"
 
 echo "== The Pixel goes away"
 pkill -f fake_pixel.py; sleep 40
