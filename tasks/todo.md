@@ -2,6 +2,17 @@
 
 Work top to bottom. Each milestone ends with its Verify box.
 
+## Now: 1.0.0 final (brief 2026-12-22 night: smooth, connected, Pixel Vision)
+
+Contract: docs/LINK.md › "1.0.0 final". Anything not green by morning ships switched off (default off in System). Car 1.0.0 (33), Link 1.0.0 (8).
+- [ ] Part 1 link: ping 2 s / dead 6 s, backoff 0.5-1-2 s cap 2, Wi-Fi locks (LOW_LATENCY + HIGH_PERF fallback, released at ACC off), command ids (cid, last 64, ack, 3 retries in 5 s) + same act within 3 s runs once, "CarPlay has the Wi-Fi" + reconnect ≤ 2 s after, Connections row + cockpit dot (Pixel ms, Internet, Telegram, Live, BT audio, Wi-Fi band + speed)
+- [ ] Part 2 music + Captain: speech levels safety (interrupts) / navigation (waits, never dropped) / chat (dropped after 8 s, never in a call); focus once per burst, abandoned 400 ms after the last line; record "music ducks" vs "music pauses during speech"; music command paths (car → AVRCP sink, Link/Telegram → Pixel session via media); art crossfade 200 ms only
+- [ ] Part 3 smooth: main thread only draws; Choreographer jank % (> 34 ms frames) per minute in Diagnostics, target < 1% driving; no per-frame allocations; cold start < 1.5 s (tasks/coldstart.md)
+- [ ] Part 4 Pixel Vision: camera started from the Link screen (notification opens it); MediaPipe ObjectDetector EfficientDet-Lite0 int8 (car, bus, truck, motorcycle, bicycle, person, traffic light); IoU tracker, distance by class width, lane, closing speed; objs 15 Hz latest-wins; Captain Live rules (gap < 1.0 s for 5 s; car ahead pulls away while stopped; bike/person < 15 m; once per event, 30 s, silent in a call except safety); thermal MODERATE → no video + 10 Hz, SEVERE → vision off + "The Pixel is hot, vision paused"; live view parked only on 7016 (H.264 1280x720 30 fps 2.5 Mbps, KEY_LOW_LATENCY only if supported); Road View (board 11) only if docs/design/roadview-sprites/ arrives, else off
+- [ ] Part 5: Telegram outbox in order, items over 1 h dropped (except crash and safety); Live retry with 1-3 s jitter, "last sent" in Diagnostics; snapshot_keys PENDING removed only after Mini App PR #3 merges (Uvin's yes)
+- [ ] Part 6 self-test: System › Diagnostics › Run self-test + once after each car start parked; pass/fail with numbers; never blocks the cockpit
+- [ ] Part 7: unit tests (command ids, speech queue, objs staleness/interpolation, backoff, decoder fallback); fault drills (force-stop Link, hotspot off/on, Pixel airplane 10 s, force-stop car → link 5 s; BT off/on → music 10 s; internet back → Telegram 30 s); verify.sh green; release.sh 1.0.0; install tomorrow; report
+
 ## Now: 1.0.0 (brief 2026-12-22, from main f1a2a92 / 0.9.3)
 
 One public release: car vc 33, Link vc 8. Not published until every part passes. Rule changes (map 1 Hz moveCamera, Maps SDK library, video parked only): lessons.md 2026-12-22.
@@ -33,6 +44,7 @@ Order (each line done = its checks pass):
 - [ ] A4 tools/qa/buttons_e2e.sh: every control on both apps on the emulator; failures listed here and fixed; then on the real player and Pixel with screenshots
 - [ ] Reviews: multi-lens adversarial pass on the whole diff (correctness, driver safety, privacy/security, performance on the RK3326)
 - [ ] Emulator: link_e2e + new checks (go moving sets d + acted ok, say moving refused, talk handled, talk "show me the car" moving doesn't spin, mute sets mu, yt parked opens YouTube / moving refused), buttons, wake, live, hq
+  - [x] 2026-12-22: link_e2e § "1.0: remote, talk, messages" (44 new checks: go/say/yt/welcome by speed, talk said echo, mute mu + muted chip, yt intent and URL refusal, welcome privacy, Part G intent suite parsed from Intents.kt, Part I msg → read → reply → yes → sent, 2 min gate). link_e2e 85/85, live 10/10, hq 45/45 (no /welcome in it), wake 15/15. Buttons still open
 - [ ] Part F in-car session (Uvin): memory gate + cold start ×3; 10-min drive map follows; full screen; long-press pin; Cinema parked then auto-pause; Pixel Drive controls, Talk, share to car, Walk to car; 10 starts (link within 3 s of Wi-Fi, car-on notification within 5 s); Pixel 0.10 session (face, siren, camera check, 20-min thermal)
 - [ ] Final QA gate (Uvin's QA checklist, 2026-12-22), before release.sh:
   - [ ] Prompt injection: hostile corpus against the car's Gemini reply parser (only allowed intent ids run; never yes, save_home, reply, welcome; parked rules hold; length caps) and the look path (a sign's text is only spoken, never run as an intent)
