@@ -130,7 +130,7 @@ object SmartDest {
         val counts = places.mapValues { (_, p) -> near.count { Geo.metres(it.la, it.lo, p.first, p.second) <= NEAR_M } }
         val out = LinkedHashSet<String>()
         counts.filter { it.value > 0 }.keys
-            .sortedWith(compareByDescending<String> { counts.getValue(it) }.thenBy { it })
+            .sortedWith(compareByDescending<String> { counts.getValue(it) }.thenBy(String.CASE_INSENSITIVE_ORDER) { it })
             .forEach { out += it }
         listOf("home", "office").forEach { w -> places.keys.firstOrNull { it.equals(w, ignoreCase = true) }?.let { out += it } }
         out += places.keys.sortedWith(String.CASE_INSENSITIVE_ORDER)
@@ -144,13 +144,14 @@ object SmartDest {
 /** Offline answers (0.11): when Gemini says nothing in 3 s, Captain answers speed, ETA, parked spot and fuel cost from local data. */
 object Offline {
     private val KEYS = listOf(
+        // parked before eta: "how long have I been parked" is about the car, not the trip (review 2026-12-22).
         "speed" to listOf("how fast", "speed"),
-        "eta" to listOf("how long", "when will", "arrive", "eta", "time to"),
-        "parked" to listOf("where did i park", "where is the car", "parked"),
+        "parked" to listOf("where did i park", "where is the car", "parked", "park"),
+        "eta" to listOf("how long", "when will", "arriv", "eta", "time to"),
         "cost" to listOf("cost", "spent", "fuel cost", "today"),
-    ).map { (i, ks) -> i to ks.map { Regex("\\b" + Regex.escape(it) + "\\b") } }
+    ).map { (i, ks) -> i to ks.map { Regex("\\b" + Regex.escape(it)) } } // a leading boundary only: "costs" and "arriving" match, "beta" doesn't
 
-    /** "speed", "eta", "parked" or "cost" by whole-word keyword, first match in that order, else null. */
+    /** "speed", "parked", "eta" or "cost" by keyword at a word start, first match in that order, else null. */
     fun intent(q: String): String? {
         val t = q.lowercase()
         return KEYS.firstOrNull { (_, rs) -> rs.any { it.containsMatchIn(t) } }?.first

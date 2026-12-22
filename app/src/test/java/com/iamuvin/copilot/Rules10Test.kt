@@ -199,4 +199,13 @@ class Rules10Test {
         assertEquals("No signal, ask again later.", a(null, kmh = 42))
         assertEquals("No signal, ask again later.", a("weather"))
     }
+
+    // Review 2026-12-22: plurals and inflections match; a parked question is never an ETA.
+    @Test fun offlineReviewCases() {
+        assertEquals("cost", Offline.intent("what are my fuel costs"))
+        assertEquals("parked", Offline.intent("how long have I been parked?"))
+        assertEquals("parked", Offline.intent("how long ago did I park"))
+        assertEquals("eta", Offline.intent("when are we arriving"))
+        assertEquals(null, Offline.intent("tell me about beta blockers"))
+    }
 }

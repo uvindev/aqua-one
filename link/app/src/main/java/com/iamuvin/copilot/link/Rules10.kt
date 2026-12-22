@@ -83,7 +83,6 @@ object Share {
 object DriveActs {
     val ANY_SPEED = setOf("home", "status", "brief", "lim", "talk", "mute")
     val PARKED = setOf("say", "sp", "fuel", "done", "spin", "yt")
-    private val PIN = Regex("""^@(-?\d{1,2}(?:\.\d+)?),(-?\d{1,3}(?:\.\d+)?)(?: .*)?$""")
 
     /**
      * [a] with [q] while [driving]: ANY_SPEED always, PARKED only parked. `go` to "@lat,lng Name", "home" or a saved
@@ -96,10 +95,15 @@ object DriveActs {
         else -> false
     }
 
+    /** The car's rule exactly (Acts.allowed, review 2026-12-22): case-insensitive names, coordinates parsed as numbers. */
     private fun pinned(q: String, places: Set<String>): Boolean {
-        if (q == "home" || q in places) return true
-        val m = PIN.matchEntire(q) ?: return false
-        return m.groupValues[1].toDouble() in -90.0..90.0 && m.groupValues[2].toDouble() in -180.0..180.0
+        val t = q.lowercase()
+        if (t == "home" || places.any { it.lowercase() == t }) return true
+        if (!q.startsWith("@")) return false
+        val xy = q.drop(1).substringBefore(' ').split(',')
+        val la = xy.getOrNull(0)?.toDoubleOrNull() ?: return false
+        val lo = xy.getOrNull(1)?.toDoubleOrNull() ?: return false
+        return xy.size == 2 && la in -90.0..90.0 && lo in -180.0..180.0
     }
 }
 
@@ -115,7 +119,7 @@ object Mic {
 // ponytail: a preempted owner doesn't get the mic back when the higher one releases; the caller restarts it if it wants.
 class MicOwner {
     private var h = Mic.NONE
-    private var pre: Int? = null
+    private val pre = ArrayDeque<Int>() // every owner taken over, so two requests before a read never lose one (review)
 
     /** Who holds the mic now, [Mic.NONE] for nobody. */
     val holder: Int @Synchronized get() = h
@@ -123,7 +127,7 @@ class MicOwner {
     /** Granted when nobody holds it or [who] ranks at least as high; a higher [who] preempts the holder (see [preempted]). */
     @Synchronized fun request(who: Int): Boolean {
         if (h != Mic.NONE && who < h) return false
-        if (h != Mic.NONE && who > h) pre = h
+        if (h != Mic.NONE && who > h) pre.addLast(h)
         h = who
         return true
     }
@@ -131,8 +135,8 @@ class MicOwner {
     /** Frees the mic only if [who] holds it, so a preempted siren can't free the crash's mic. */
     @Synchronized fun release(who: Int) { if (h == who) h = Mic.NONE }
 
-    /** The owner the last [request] took the mic from, for the caller to stop; once, then null. */
-    @Synchronized fun preempted(): Int? = pre.also { pre = null }
+    /** The next owner a [request] took the mic from, for the caller to stop; each once, then null. */
+    @Synchronized fun preempted(): Int? = pre.removeFirstOrNull()
 }
 
 /** Leave-by (0.11): when to leave for a calendar event, and when to ask Routes (60 and 20 min before, at most twice per event). */
@@ -224,7 +228,7 @@ class Fatigue {
             val from = baseFrom ?: tMs.also { baseFrom = it }
             if (tMs - from < BASELINE_MS) yaws += y else baseline = median(yaws)
         }
-        if (kmh < MIN_KMH) { reset(); return null }
+        if (!(kmh >= MIN_KMH)) { reset(); return null } // NaN speed counts as slow
         val closed = leftOpen != null && rightOpen != null && leftOpen < CLOSED && rightOpen < CLOSED
         return eyes(tMs, closed) ?: look(tMs, y)
     }
@@ -313,7 +317,7 @@ class Ttc {
         while (hs.first().first < tMs - FIT_MS) hs.removeFirst()
         val ttc = ttc()
         if (ttc > REARM_S) armed = true
-        if (!armed || kmh < MIN_KMH || cx < CX_FROM || cx > CX_TO || h <= MIN_H || ttc <= 0.0 || ttc >= WARN_S) return false
+        if (!armed || !(kmh >= MIN_KMH) || cx < CX_FROM || cx > CX_TO || h <= MIN_H || ttc <= 0.0 || ttc >= WARN_S) return false
         armed = false
         return true
     }

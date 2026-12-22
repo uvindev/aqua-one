@@ -452,4 +452,17 @@ class Rules10Test {
         assertNull(s.feed(50, 1000))
         assertEquals(60, s.feed(60, 2000))
     }
+
+    // Review 2026-12-22: the Pixel matches the car's go rules, no lost preemption, NaN speed is slow.
+    @Test fun reviewFixes() {
+        assertTrue(DriveActs.enabled("go", "Home", true, setOf("Office")))
+        assertTrue(DriveActs.enabled("go", " office ", true, setOf("Office")))
+        assertTrue(DriveActs.enabled("go", "@+6.9,79.8 X", true, emptySet()))
+        assertFalse(DriveActs.enabled("go", "@6.9,79.8,1 X", true, emptySet()))
+        val m = MicOwner()
+        m.request(Mic.SIREN); m.request(Mic.TALK); m.request(Mic.CRASH)
+        assertEquals(Mic.SIREN, m.preempted()); assertEquals(Mic.TALK, m.preempted()); assertEquals(null, m.preempted())
+        val f = Fatigue()
+        for (t in 0L..40_000L step 100) assertEquals(null, f.feed(t, Float.NaN, true, 0.1f, 0.1f, 0f))
+    }
 }
