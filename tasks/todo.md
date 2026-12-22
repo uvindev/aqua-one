@@ -34,6 +34,11 @@ Order (each line done = its checks pass):
 - [ ] Reviews: multi-lens adversarial pass on the whole diff (correctness, driver safety, privacy/security, performance on the RK3326)
 - [ ] Emulator: link_e2e + new checks (go moving sets d + acted ok, say moving refused, talk handled, talk "show me the car" moving doesn't spin, mute sets mu, yt parked opens YouTube / moving refused), buttons, wake, live, hq
 - [ ] Part F in-car session (Uvin): memory gate + cold start ×3; 10-min drive map follows; full screen; long-press pin; Cinema parked then auto-pause; Pixel Drive controls, Talk, share to car, Walk to car; 10 starts (link within 3 s of Wi-Fi, car-on notification within 5 s); Pixel 0.10 session (face, siren, camera check, 20-min thermal)
+- [ ] Final QA gate (Uvin's QA checklist, 2026-12-22), before release.sh:
+  - [ ] Prompt injection: hostile corpus against the car's Gemini reply parser (only allowed intent ids run; never yes, save_home, reply, welcome; parked rules hold; length caps) and the look path (a sign's text is only spoken, never run as an intent)
+  - [ ] Statistical gates in the car session (counts fixed before testing): Guardian Eye ≥ 9/10 eye closures alerted and 0 alerts in 10 min of normal sitting; Siren ≥ 4/5 plays; signs ≥ 8/10 readings right; below a bar blocks the release
+  - [ ] Exploratory: adb shell monkey -p com.iamuvin.copilot (a few thousand events, emulator); every crash becomes a fix + a test
+  - [ ] Independent sign-off: the evaluator agent on the whole 1.0 diff (keys, agent-like Gemini intents)
 - [ ] Release 1.0.0: verify.sh + MobSF no new highs; release.sh asserts MAPS_SDK_KEY; pixel_setup.sh; player Check for update; report with every check and APK sizes before (car 51,162,313 B at 0.9.2; Link 279,907 B at 0.9.0) and after
 
 ## Now: 0.9 → 0.11, eight new features (brief 2026-12-21)
