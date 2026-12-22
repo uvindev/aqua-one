@@ -2,6 +2,28 @@
 
 Work top to bottom. Each milestone ends with its Verify box.
 
+## Now: 1.0.0 (brief 2026-12-22, from main f1a2a92 / 0.9.3)
+
+One public release: car vc 33, Link vc 8. Not published until every part passes. Rule changes (map 1 Hz moveCamera, Maps SDK library, video parked only): lessons.md 2026-12-22.
+
+Needs Uvin before the parts that use them:
+- [ ] Maps SDK key: new key, API restriction Maps SDK for Android only, Android restriction com.iamuvin.copilot + com.iamuvin.copilot.link with SHA-1 E4:56:AA:B6:FA:FA:11:88:72:0B:3E:65:D5:19:23:86:43:10:F2:AF; add `MAPS_SDK_KEY=…` to ~/.gradle/gradle.properties (Claude can't write there and must never see the value)
+- [ ] verify.sh: the SDK key is in every release APK's manifest by design, and the APK gitleaks scan flags `AIza…`. Allowlist that one key in the APK scan only (reason in lessons.md)? Uvin's call
+- [ ] Supabase project restored (Part E)
+- [ ] One in-car session, after the build (list under Part F)
+
+Order (each line done = its checks pass):
+- [ ] Cold start first (it fails today, 1.54 s): tasks/coldstart.md, one change at a time, measured on the player ×3, < 1.5 s
+- [ ] A1 `setFlight(label, at)` called from every path (chips, Navigate list, voice goTo, route card, Pixel go, Telegram/Mini App go); unit test per path; snap `d` at once; Routes field mask + polyline; chip = one tap + Go
+- [ ] Pure objects + JVM tests (fan-out): act split (C1), share parsing (C4), zoom by speed (B1), Cinema guard (B2), smart destination ranking (B3), fatigue, siren gate, time to contact, sign accept, leave-by time, thermal step-down, offline answers
+- [ ] Car integration (one thread): B1 live map (code-created MapView ~2 s after first frame, full screen by resizing, Re-centre, controls 64 dp, long-press pin parked), B2 Cinema + PiP off + moving guard, B3 smart chips, A2 removed static map, C1 car side (two act sets, 1/s), C2 talk/mute (talk gets the in-car moving gates), C7 eta/dm/dla/dlo/mu snap keys (PENDING in snapshot_keys.py), 0.11 Sinhala + offline answers, 0.10 alert/look handling
+- [ ] Link integration (one thread): one microphone owner (crash > talk/listen > siren), C1 Drive tab, C2 Talk, C3 Maps SDK map tab + search + recents, C4 share to car (redirects only for maps.app.goo.gl/goo.gl/google.com), C5 car-on notification actions (Talk opens the app if the service has no mic type), C6 Walk to car, C7 Live Update ETA, 0.10 Full Power + Guardian Eye + Siren + Vision + switches, 0.11 Leave-by
+- [ ] A4 tools/qa/buttons_e2e.sh: every control on both apps on the emulator; failures listed here and fixed; then on the real player and Pixel with screenshots
+- [ ] Reviews: multi-lens adversarial pass on the whole diff (correctness, driver safety, privacy/security, performance on the RK3326)
+- [ ] Emulator: link_e2e + new checks (go moving sets d + acted ok, say moving refused, talk handled, talk "show me the car" moving doesn't spin, mute sets mu, yt parked opens YouTube / moving refused), buttons, wake, live, hq
+- [ ] Part F in-car session (Uvin): memory gate + cold start ×3; 10-min drive map follows; full screen; long-press pin; Cinema parked then auto-pause; Pixel Drive controls, Talk, share to car, Walk to car; 10 starts (link within 3 s of Wi-Fi, car-on notification within 5 s); Pixel 0.10 session (face, siren, camera check, 20-min thermal)
+- [ ] Release 1.0.0: verify.sh + MobSF no new highs; release.sh asserts MAPS_SDK_KEY; pixel_setup.sh; player Check for update; report with every check and APK sizes before (car 51,162,313 B at 0.9.2; Link 279,907 B at 0.9.0) and after
+
 ## Now: 0.9 → 0.11, eight new features (brief 2026-12-21)
 
 Rules: no hardware, no OBD, free services only (Gemini free tier, Routes and Maps Static in the free calls, Open-Meteo non-commercial, Telegram, on-device ML). New libraries only in the Link app (CameraX 1.7.0, ML Kit face 16.1.7, object 17.0.2, text 16.0.1, MediaPipe tasks-audio 1.5.0 + bundled yamnet.tflite); the car app stays platform-only. LINK.md first, then pure rule objects with JVM tests, then wiring. One release per version through tools/release.sh after verify.sh and MobSF. APK sizes before: Link 261,635 B, car 51,142,033 B.
