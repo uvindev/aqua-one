@@ -464,3 +464,34 @@ object Diag {
         return b.toString().take(MAX)
     }
 }
+
+/**
+ * 0.10 test mode (Uvin, 2026-12-22): Guardian Eye, Siren and Vision checked while parked, never by driving badly. On
+ * only after start() while parked, with the car on, for at most [maxMs]; real movement or car off ends it. While on,
+ * the AI rules see [KMH], above every speed floor, and each alert says it is a test.
+ */
+class TestMode(private val maxMs: Long = 15 * 60_000L) {
+    private var since = 0L
+
+    /** Starts it; refused (false) while moving or with the car off. [now] is elapsedRealtime. */
+    @Synchronized fun start(now: Long, moving: Boolean, carOn: Boolean): Boolean {
+        if (moving || !carOn) return false
+        since = now
+        return true
+    }
+
+    @Synchronized fun stop() { since = 0L }
+
+    /** On right now; moving or car off also ends it for good (start() again to resume). */
+    @Synchronized fun on(now: Long, moving: Boolean, carOn: Boolean): Boolean {
+        if (since == 0L) return false
+        if (moving || !carOn || now - since >= maxMs) { since = 0L; return false }
+        return true
+    }
+
+    /** Whole minutes left, for Settings. */
+    @Synchronized fun minutesLeft(now: Long): Int = if (since == 0L) 0 else ((maxMs - (now - since) + 59_999) / 60_000).toInt().coerceAtLeast(0)
+
+    companion object { const val KMH = 40f } // above Fatigue (20), SirenGate (10) and Ttc (30)
+}
+

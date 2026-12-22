@@ -152,13 +152,15 @@ class Ai(private val svc: LinkService) : LifecycleOwner {
     }
 
     private fun granted(p: String) = svc.checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
-    private fun kmh() = Speed.kmh(LinkService.kmhNow())
+    // Test mode: the rules see TestMode.KMH (above every floor) while parked; never while really moving (it ends then).
+    private fun kmh() = if (LinkService.testOn()) TestMode.KMH else Speed.kmh(LinkService.kmhNow())
 
     /** One alert line to the car, the same k at most every 10 s. Never more than k and v leave the Pixel. Any thread. */
     private fun alert(k: String, v: Int? = null) {
         if (!gate.allow(k, SystemClock.elapsedRealtime())) return
-        svc.send(if (v == null) Wire.line("t" to "alert", "k" to k) else Wire.line("t" to "alert", "k" to k, "v" to v))
-        Log.i(LinkService.TAG, "alert $k")
+        val t = LinkService.testOn() // the car says "Test." first
+        svc.send(if (v == null) Wire.line("t" to "alert", "k" to k, "test" to t) else Wire.line("t" to "alert", "k" to k, "v" to v, "test" to t))
+        Log.i(LinkService.TAG, "alert $k${if (t) " (test)" else ""}")
     }
 
     // ---- cameras (main thread) ----

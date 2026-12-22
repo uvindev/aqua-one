@@ -15,6 +15,13 @@ class SetupActivity : Activity() {
         val gemini = intent.getStringExtra(LinkService.K_GEMINI)?.trim()?.takeIf { it.isNotEmpty() }
         val bot = intent.getStringExtra(LinkService.K_BOT)?.trim()?.takeIf { it.isNotEmpty() }
         val maps = intent.getStringExtra(LinkService.K_MAPS)?.trim()?.takeIf { it.isNotEmpty() }
+        // 0.10 test mode by adb: --ez test_mode true|false (same rules as the Settings row: parked, car on, 15 min).
+        if (intent.hasExtra("test_mode")) {
+            val ok = if (intent.getBooleanExtra("test_mode", false))
+                LinkService.test.start(android.os.SystemClock.elapsedRealtime(), LinkService.kmhNow() >= 5f, LinkService.carOn())
+            else { LinkService.test.stop(); true }
+            Log.i(LinkService.TAG, "test mode ${if (intent.getBooleanExtra("test_mode", false)) if (ok) "on" else "refused (moving or car off)" else "off"}")
+        }
         val app = applicationContext
         // A Keystore failure must not crash the process (and LinkService with it), and one failed key must not drop the other.
         fun store(what: String, block: () -> Unit) =

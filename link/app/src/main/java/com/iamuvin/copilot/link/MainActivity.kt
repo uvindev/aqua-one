@@ -899,6 +899,7 @@ class MainActivity : Activity() {
             if (LinkService.prefs(this).getBoolean(Ai.K_ROAD, false)) flip(Ai.K_VISION, false) else cameraCheck()
         }
         row(ai, "check", R.drawable.ic_check, "Camera check") { cameraCheck() }
+        row(ai, "test", R.drawable.ic_alert, "Test mode (parked)") { testMode() }
         col.addView(ai, lp(this, -1, -2, top = 14))
 
         // 1.0 Part I and 0.11: both run with no screen of their own; these are their only controls.
@@ -998,12 +999,23 @@ class MainActivity : Activity() {
         rowState("vision", if (road) "Back camera: collision warning and speed signs" else "Do the camera check first", false,
             if (road) on(Ai.K_VISION, false) else "Check ›")
         rowState("check", if (road) "Road visible" else "Parked only: aim the back camera at the road", road, "Open ›")
+        rowState("test", if (LinkService.testOn()) "On · ${LinkService.test.minutesLeft(SystemClock.elapsedRealtime())} min left · alerts say Test"
+            else "Parked, car on: the AI runs as if driving, for 15 min", false, if (LinkService.testOn()) "Stop" else "Start ›")
         val msgs = getSystemService(android.app.NotificationManager::class.java)
             .isNotificationListenerAccessGranted(android.content.ComponentName(this, MsgListener::class.java))
         rowState("msgs", if (msgs) "WhatsApp, Messages, Telegram: the sender, the text only when the car asks" else "Allow notification access",
             msgs, "Open ›")
         rowState("leave", if (granted(Manifest.permission.READ_CALENDAR)) "Telegram and a notification 60 and 20 min before an event with a place"
             else "Allow the calendar above", false, on(LeaveByReceiver.K_ON, true))
+    }
+
+    /** 0.10 test mode on or off (TestMode): refused while moving or with the car off. */
+    private fun testMode() {
+        // The speed is read per frame (Ai.kmh), so the running Full Power picks this up with no restart.
+        val msg = if (LinkService.testOn()) { LinkService.test.stop(); "Test mode off" }
+            else if (!LinkService.test.start(SystemClock.elapsedRealtime(), driving(), LinkService.carOn())) "Parked, with the car on, only"
+            else "Test mode on for 15 min: alerts say Test"
+        android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_SHORT).show()
     }
 
     private fun flip(k: String, def: Boolean) {

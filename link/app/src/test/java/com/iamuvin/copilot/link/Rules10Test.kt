@@ -584,4 +584,19 @@ class Rules10Test {
         assertTrue(g.allow("fatigue", 10_000))
         assertFalse(g.allow("fatigue", 19_999))
     }
+
+    // 0.10 test mode: parked and car on only; real movement, car off or 15 min end it.
+    @Test fun testMode() {
+        val m = TestMode()
+        assertFalse(m.start(0, moving = true, carOn = true))
+        assertFalse(m.start(0, moving = false, carOn = false))
+        assertTrue(m.start(1000, moving = false, carOn = true))
+        assertTrue(m.on(2000, moving = false, carOn = true))
+        assertEquals(15, m.minutesLeft(1000))
+        assertFalse(m.on(3000, moving = true, carOn = true)); assertFalse(m.on(4000, false, true)) // movement ends it for good
+        assertTrue(m.start(10_000, false, true))
+        assertTrue(m.on(10_000 + 15 * 60_000L - 1, false, true)); assertFalse(m.on(10_000 + 15 * 60_000L, false, true))
+        assertTrue(m.start(0, false, true)); assertFalse(m.on(1, false, carOn = false))
+        assertTrue(TestMode.KMH >= 30f)
+    }
 }

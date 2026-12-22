@@ -1017,6 +1017,11 @@ class LinkService : Service(), LocationListener, SensorEventListener {
         @Volatile private var kmhAt = 0L // elapsedRealtime of that fix
 
         /** The last fix speed in km/h, or -1 when the last fix with a speed is over 3 s old (as the black box reads it). */
+        /** 0.10 test mode (TestMode): parked checks of the AI. "Car on" = linked or inside the 60 s grace. */
+        val test = TestMode()
+        fun carOn() = connected || !flight.off(SystemClock.elapsedRealtime())
+        fun testOn() = test.on(SystemClock.elapsedRealtime(), kmhNow() >= 5f, carOn())
+
         fun kmhNow(): Float { val at = kmhAt; return if (at != 0L && SystemClock.elapsedRealtime() - at < 3000) kmh else -1f }
 
         @Volatile private var sink: ((String) -> Unit)? = null
