@@ -156,4 +156,12 @@ class MsgTest {
         assertEquals(i, Msg.id("com.whatsapp", "0|com.whatsapp|1|abc|10123"))
         assertNotEquals(i, Msg.id("com.whatsapp.w4b", "0|com.whatsapp|1|abc|10123"))
     }
+
+    // Review 2026-12-22.
+    @Test fun reviewFixes() {
+        assertEquals("Updating...", Msg.parse("com.whatsapp", "Amma", "Updating...", null, false, false, null)?.text)
+        assertEquals(null, Msg.parse("org.telegram.messenger", "Telegram", "Updating…", null, false, false, null))
+        assertEquals("hi", Msg.parse("com.whatsapp", "Kasun", "hi", null, false, false, "")?.text)
+        assertEquals("𝐍𝐢𝐦𝐚𝐥", Msg.speakable("𝐍𝐢𝐦𝐚𝐥"))
+    }
 }

@@ -123,4 +123,17 @@ class IntentsTest {
         assertTrue(g.none { it.endsWith(" ") })   // arg prefixes are not grammar phrases
         assertTrue(Intents.grammar(emptyList()).contains("go to home"))
     }
+
+    // Review 2026-12-22: places win over keywords, filler around a place, welcome back, overlapping keywords.
+    @Test fun reviewFixes() {
+        val places = setOf("cinema city", "gym", "k-zone", "home")
+        assertEquals("go", Intents.match("cinema city", places)!!.id)
+        assertEquals("cinema city", Intents.match("cinema city", places)!!.arg)
+        assertEquals("gym", Intents.match("take me to the gym please", places)!!.arg)
+        assertEquals("k-zone", Intents.match("take me to k-zone", places)!!.arg)
+        assertEquals("kasun", Intents.match("welcome back Kasun", places)!!.arg)
+        assertEquals("eta", Intents.match("what time will we arrive", places)!!.id)
+        assertEquals("eta", Intents.match("how long to drive home", places)!!.id)
+        assertEquals(null, Intents.match("close youtube", places)?.id?.takeIf { it == "cinema" })
+    }
 }

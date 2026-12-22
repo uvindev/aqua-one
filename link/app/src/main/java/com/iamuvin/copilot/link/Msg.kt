@@ -41,8 +41,9 @@ object Msg {
         val app = APPS[pkg] ?: return null
         val body = text?.trim().orEmpty()
         if (isGroupSummary || body.isEmpty()) return null
-        if (STATUS.any { it.matches(body.lowercase(Locale.ROOT)) }) return null
         val t = title?.trim().orEmpty()
+        // Only the app's own notes (no title, or titled with the app's name): a friend's "Updating..." is a message (review).
+        if ((t.isEmpty() || t.equals(app, true)) && STATUS.any { it.matches(body.lowercase(Locale.ROOT)) }) return null
         val group = isGroup || conversationTitle != null
         var sender = t
         var from = t
@@ -56,7 +57,7 @@ object Msg {
             g = g.replace(COUNT, "").trim(); sender = sender.trim()
             from = if (g.isEmpty() || sender.isEmpty() || g.equals(sender, true)) sender.ifEmpty { g } else "$sender in $g"
         }
-        if (selfName != null && sender.equals(selfName.trim(), true)) return null
+        if (!selfName.isNullOrBlank() && sender.equals(selfName.trim(), true)) return null
         return Parsed(app, cut(from, FROM_MAX), cut(body, MAX), group)
     }
 
@@ -89,7 +90,7 @@ object Msg {
             }
         }
         val s = b.toString().replace(Regex(" +"), " ").trim()
-        return if (s.any { it.isLetterOrDigit() }) s else "someone"
+        return if (s.codePoints().anyMatch { Character.isLetterOrDigit(it) }) s else "someone" // by code point: 𝐍𝐢𝐦𝐚𝐥 is letters
     }
 
     /** At most one announcement per sender (case-insensitive) per [gapMs]. */

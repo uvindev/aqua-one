@@ -91,4 +91,14 @@ class WelcomeTest {
         assertFalse(Welcome.isBack(listOf("Nimal"), "kasun"))
         assertFalse(Welcome.isBack(emptyList(), "kasun"))
     }
+
+    // Review 2026-12-22: no letters is no name; letters outside the basic plane; owner spaces; one minute.
+    @Test fun reviewFixes() {
+        assertEquals(null, Welcome.cleanName("\uD83D\uDC68\u200D\uD83D\uDC69"))
+        assertEquals(null, Welcome.cleanName("\u0301"))
+        assertEquals("\uD840\uDC00 Lee", Welcome.cleanName("\uD840\uDC00 Lee"))
+        val s = Welcome.script(9, " Uvin ", "kasun", null, null, null, null, "Office", 1, false)
+        assertTrue(s.contains("Captain Uvin and")); assertTrue(s.contains("is 1 minute."))
+        assertFalse(Welcome.script(9, null, "kasun", null, null, null, null, "Office", 0, false).contains("flight time"))
+    }
 }
