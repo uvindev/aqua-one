@@ -12,11 +12,17 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <!-- Added only when the app itself starts the service: Android forbids a microphone service from boot. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <!-- Full Power (0.10): Guardian Eye and Pixel Vision. Added only from the visible app, on the charger, with the car linked. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
+    <!-- A phone without a camera still links; Full Power then runs the siren only. -->
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
     <!-- To find the hotspot's address: the interface whose address isn't on the default network. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
-    <!-- next: the next event with a location within 3 h; only its start and a geocoded place leave the Pixel. -->
+    <!-- next: the next event with a location within 3 h; only its start and a geocoded place go to the car.
+         Leave-by (0.11): the title goes to the owner's Telegram and a notification, the address to Google Routes. -->
     <uses-permission android:name="android.permission.READ_CALENDAR" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- In flight, the notification is a Live Update (status bar chip). Install-time; the user can still turn it off. -->
@@ -40,6 +46,9 @@
         android:dataExtractionRules="@xml/no_backup"
         android:supportsRtl="false">
 
+        <!-- The Map tab's Maps SDK key, from the MAPS_SDK_KEY gradle property (build.gradle.kts); empty in a build without it. -->
+        <meta-data android:name="com.google.android.geo.API_KEY" android:value="${mapsKey}" />
+
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -61,6 +70,22 @@
             </intent-filter>
         </activity>
 
+        <!-- Share to car (C4): a Maps place or a YouTube link from any app's share sheet. Any app can send text here, so it
+             only ever becomes a go or yt act, which the car checks again (moving, allowlist). No window of its own. -->
+        <activity
+            android:name=".ShareActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
+
         <!-- Takes the gemini_key, maps_key and bot_token extras. Exported only to holders of DUMP (adb shell, the system),
              so no other app on the Pixel can plant a key. The launcher opens MainActivity, which ignores extras. -->
         <activity
@@ -72,10 +97,27 @@
             android:taskAffinity=""
             android:theme="@android:style/Theme.NoDisplay" />
 
+        <!-- The parked Camera check (0.10): a preview of the back camera and the "Road visible" tick. -->
+        <activity android:name=".CameraCheckActivity" android:exported="false" android:excludeFromRecents="true" />
+
         <service
             android:name=".LinkService"
             android:exported="false"
-            android:foregroundServiceType="location|microphone" />
+            android:foregroundServiceType="location|microphone|camera" />
+
+        <!-- Messages read aloud (1.0 Part I): only the system can bind it (the permission), after the user grants
+             notification access in Settings. -->
+        <service
+            android:name=".MsgListener"
+            android:exported="true"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
+        <!-- Leave-by (0.11): its own alarm and the app's own kick only. -->
+        <receiver android:name=".LeaveByReceiver" android:exported="false" />
 
         <receiver android:name=".BootReceiver" android:exported="true">
             <intent-filter>

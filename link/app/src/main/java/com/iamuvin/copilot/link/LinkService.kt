@@ -99,7 +99,7 @@ class LinkService : Service(), LocationListener, SensorEventListener {
     private lateinit var ioThread: HandlerThread
     private lateinit var io: Handler // sensor, location and battery callbacks, and every queued write
     private var serving = false // main thread
-    private var fgType = 0 // main thread: the foreground service types the last startForeground got
+    @Volatile var fgType = 0; private set // written on main: the last startForeground's types; notice() (io) and Ai read it
     @Volatile private var server: ServerSocket? = null
     private val lockout = Lockout()
     private val handshaking = AtomicBoolean(false) // at most one unauthenticated socket
@@ -112,11 +112,11 @@ class LinkService : Service(), LocationListener, SensorEventListener {
             prefs(this).edit().remove(K_CHAT).apply()
             io.post(::live)
         }
+        if (k in Ai.KEYS) main.post { ai.update() } // a Full Power switch or the Camera check's tick
     }
     @Volatile private var pairing = 0 // written under synchronized(this)
     @Volatile private var player: Player? = null
     private var wake: PowerManager.WakeLock? = null
-    private var recognizer: SpeechRecognizer? = null
 
     // io-thread state, reset on every connect.
     private var grav: FloatArray? = null
@@ -133,8 +133,6 @@ class LinkService : Service(), LocationListener, SensorEventListener {
     private val landing = Landing()
     private val crash = Crash()
     private val ring = Ring()
-    private var kmh = -1f // the last fix speed, km/h
-    private var kmhAt = 0L // elapsedRealtime of that fix
     @Volatile private var lat = Double.NaN // read on main for the crash message
     @Volatile private var lon = Double.NaN
     private var aStep = -1L // the 100 ms step the black box is filling
@@ -151,40 +149,70 @@ class LinkService : Service(), LocationListener, SensorEventListener {
     private var crashCsv = "" // the ring at the moment the rule fired: by the end of the countdown it holds only the stop
     private var crashSentAt = 0L // elapsedRealtime of a sent message, so a late cancel can follow it up
 
+    /** A line for the Drive tab and when it came (elapsedRealtime). */
+    class Note(val text: String, val at: Long)
+
     override fun onBind(intent: Intent?): IBinder? = null
+
+    /** Full Power (0.10): Guardian Eye, Siren Alert, Pixel Vision. Main thread. */
+    lateinit var ai: Ai; private set
 
     override fun onCreate() {
         super.onCreate()
         ioThread = HandlerThread("link-io").apply { start() }
         io = Handler(ioThread.looper)
         prefs(this).registerOnSharedPreferenceChangeListener(repaired)
-        Thread({ Vault.migrate(this) }, "link-vault").start() // Keystore can be slow: off the main thread
+        Thread({
+            Vault.migrate(this) // Keystore can be slow: off the main thread
+            // 1.0 dropped the Maps Static image: its cached picture of the car's surroundings and its quota keys go too.
+            java.io.File(cacheDir, "map.png").delete()
+            prefs(this).edit().remove("map_day").remove("map_n").remove("map_sig").apply()
+        }, "link-vault").start()
         sink = { send(it) }
+        ai = Ai(this)
         registerReceiver(hint, IntentFilter(TETHER_STATE_CHANGED).apply { addAction(Intent.ACTION_SCREEN_ON) }, RECEIVER_EXPORTED)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_DISMISSED && running) { liveDismissed = true; return START_STICKY }
         if (intent?.action == ACTION_CRASH_CANCEL && running) { crashCancel(fromCar = false); return START_STICKY }
+        // Talk, Home and Mute (C5 notification actions, and the Drive tab's Talk): one tap, any speed (DriveActs.ANY_SPEED).
+        if (intent?.action == ACTION_TALK && running) { talk(); return START_STICKY }
+        if (intent?.action == ACTION_HOME && running) { act("home"); return START_STICKY }
+        if (intent?.action == ACTION_MUTE && running) { act("mute", if (snap?.optBoolean("mu") == true) "off" else "on"); return START_STICKY }
         look.release() // opening the app always looks for the hotspot again: the fallback if a broadcast never comes
+        // Boot, every app open and a permission answer come through here: arms (or cancels) the Leave-by alarm, which a
+        // reboot clears and which waits for the Calendar permission. Idempotent: done checks are in prefs.
+        LeaveByReceiver.kick(this)
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CHANNEL, "Link", NotificationManager.IMPORTANCE_LOW))
         if (!running && Build.VERSION.SDK_INT >= 36) Log.i(TAG, "live updates allowed: ${nm.canPostPromotedNotifications()}")
-        // Microphone only from the app in the foreground (MainActivity); boot and sticky restarts get location only.
+        // Microphone and camera only from the app in the foreground (MainActivity); boot and sticky restarts get location only.
+        // Camera only when the app asks for Full Power (on the charger, not too hot): Android starts no camera service later.
         val loc = ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+        val micT = ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+        val camT = ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
         val mic = intent?.getBooleanExtra(EXTRA_MIC, false) == true &&
             checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-        val types = if (mic) intArrayOf(loc or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE, loc) else intArrayOf(loc)
-        // Already foreground with these types (every app open): no startForeground, which would repost the notification.
-        if (running && (fgType and types[0]) == types[0]) return START_STICKY
+        val cam = intent?.getBooleanExtra(EXTRA_CAM, false) == true &&
+            checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        // Best first; a refused type (permission just revoked) falls back to the next.
+        val types = listOfNotNull(if (mic && cam) loc or micT or camT else null, if (cam) loc or camT else null,
+            if (mic) loc or micT else null, loc).toIntArray()
+        // Exactly these types already (most app opens): no startForeground, which would repost the notification. Equality,
+        // not a subset: an app open off the charger calls it again without the camera, so Full Power's type goes with it.
+        if (running && fgType == types[0]) { ai.update(); return START_STICKY }
         val sh = shown // read on main while io may be writing it: the check below reposts if io moved on meanwhile
         val started = types.any { t ->
-            try { startForeground(ID, notice(sh), t); fgType = t; true } catch (e: Exception) {
+            // fgType first: notice() picks the Talk action's target (the service, or the app without a microphone type) from it.
+            try { fgType = t; startForeground(ID, notice(sh), t); true } catch (e: Exception) {
                 Log.w(TAG, "link foreground refused: ${e.javaClass.simpleName}") // location not granted yet
                 false
             }
         }
         if (!started) { stopSelf(); return START_NOT_STICKY }
+        camType = (fgType and camT) != 0
+        ai.update()
         io.post { if (shown != sh) nm.notify(ID, notice(shown)) }
         if (!serving) { serving = true; Thread(::serve, "link-accept").start() }
         running = true
@@ -203,7 +231,10 @@ class LinkService : Service(), LocationListener, SensorEventListener {
         player?.close()
         io.post(::stopSensors)
         ioThread.quitSafely()
-        main.post { recognizer?.destroy(); recognizer = null }
+        main.post { cutOff = null; stopHearing() } // no heard: the socket is closed
+        ai.destroy()
+        camType = false
+        talking = false // the posted stopHearing() runs with cutOff cleared, so Talk's cut never resets it: no stuck Listening…
         super.onDestroy()
     }
 
@@ -370,8 +401,9 @@ class LinkService : Service(), LocationListener, SensorEventListener {
                     "ping" -> p.write(Wire.line("t" to "pong"))
                     "listen" -> main.post(::listen)
                     "ask" -> ask(m)
+                    "look" -> ai.look(m.opt("id").takeIf { it != JSONObject.NULL }) // 0.10: one back frame to Gemini
                     // LINK.md › Car sync: in memory only, never logged (coordinates, the name, the plate).
-                    "snap" -> m.optJSONObject("snap")?.let { snap = it; io.post(::live) }
+                    "snap" -> m.optJSONObject("snap")?.let { snap = it; parked(it); io.post(::live) }
                     "places" -> m.optJSONArray("p")?.let { places = it }
                     "acted" -> acted = Acted(m.optString("a"), m.optBoolean("ok"),
                         m.optString("why").takeIf { m.has("why") && !m.isNull("why") }?.take(200), SystemClock.elapsedRealtime())
@@ -380,6 +412,18 @@ class LinkService : Service(), LocationListener, SensorEventListener {
                     // 0 = the car has no Telegram link any more: forget the chat, so a crash never goes to a dropped account.
                     "tg" -> m.optLong("chat").let { c -> prefs(this).edit().apply { if (c != 0L) putLong(K_CHAT, c) else remove(K_CHAT) }.apply() }
                     "crash_cancel" -> main.post { crashCancel(fromCar = true) }
+                    // What Captain said back to a talk (1.0), for the Drive tab. Memory only: it can repeat the driver's words.
+                    "said" -> if (!m.isNull("text")) said = Note(m.optString("text").take(400), SystemClock.elapsedRealtime())
+                    // Part I: a message's text only when the car asks. An unknown or expired id gets nothing: a JSON null would
+                    // be read as the word "null", and the car already says "The Pixel didn't send the message." after 8 s.
+                    "msg_read" -> m.optString("id").takeIf { MSG_ID.matches(it) }?.let { id ->
+                        MsgListener.read(id)?.let { send(Wire.line("t" to "msg_text", "id" to id, "text" to it)) }
+                    }
+                    // Only after the driver's spoken yes on the car. Into the notification's own RemoteInput; never logged.
+                    "msg_reply" -> m.optString("id").takeIf { MSG_ID.matches(it) }?.let { id ->
+                        val t = if (m.isNull("text")) "" else m.optString("text").filter { !it.isISOControl() }.trim().take(200)
+                        send(Wire.line("t" to "msg_sent", "id" to id, "ok" to (t.isNotEmpty() && MsgListener.reply(this, id, t))))
+                    }
                 } // unknown types are ignored (LINK.md)
             }
         } catch (e: IOException) {
@@ -393,6 +437,7 @@ class LinkService : Service(), LocationListener, SensorEventListener {
                     flight.gone(SystemClock.elapsedRealtime())
                     io.removeCallbacks(idle)
                     io.postDelayed(idle, Flight.OFF_AFTER)
+                    io.post(::live) // the car actions go with the link (C5); the flight itself waits the 60 s
                 }
             }
         }
@@ -407,23 +452,30 @@ class LinkService : Service(), LocationListener, SensorEventListener {
     // ---- the notification: plain while waiting or parked, a promoted Live Update (status bar chip) in flight ----
 
     /** What the notification shows; equal to the last one means no repost. */
-    private data class Shown(val flight: Boolean, val title: String, val text: String)
+    private data class Shown(val flight: Boolean, val title: String, val text: String, val chip: String = "", val linked: Boolean = false, val mu: Boolean = false)
     @Volatile private var shown = Shown(false, "Aqua One Link", "Ready for the car on port $PORT.") // written on io
     @Volatile private var liveDismissed = false // swiped away this flight: not promoted again until a new flight (session)
 
-    /** From the current snap only (Phase 1: no ETA yet, so the chip is the plane icon). Never n or p. io thread. */
+    /**
+     * From the current snap only. Never n or p. With the car's eta (C7) the chip reads "N min", recomputed at each snap,
+     * so the notification reposts once a minute at most, not every 5 s. io thread.
+     */
     private fun shown(): Shown {
         val s = snap
         val linked = connected || !flight.off(SystemClock.elapsedRealtime())
+        val mu = s?.optBoolean("mu") == true
         if (!Rules.inFlight(linked && s != null, s?.optString("s"), s?.has("pt") == true)) {
             val text = when { !linked -> "Ready for the car on port $PORT."; s?.optString("s") == "parked" -> "Linked · parked"; else -> "Linked to the car" }
-            return Shown(false, "Aqua One Link", text)
+            return Shown(false, "Aqua One Link", text, linked = connected, mu = mu)
         }
         val to = s?.optString("d")?.takeIf { it.isNotBlank() } // the planned destination, while its card waits
         val traffic = Rules.traffic(if (s?.has("tf") == true) s.optInt("tf", -1) else -1)
-        // Never an empty state (Live Update rules): traffic when the car has a route time, else a plain line.
-        val text = traffic?.replaceFirstChar { it.uppercase() } ?: if (to != null) "On the way" else "No destination set"
-        return Shown(true, if (to != null) "Flight to $to" else "In flight", text)
+        val eta = s?.optLong("eta", 0L) ?: 0L
+        val min = if (eta > 0) "${Rules.etaMin(eta, System.currentTimeMillis())} min" else null
+        // Never an empty state (Live Update rules): "<d> · N min" with an ETA, then traffic, else a plain line.
+        val text = listOfNotNull(min?.let { if (to != null) "$to · $it" else it }, traffic).joinToString(" · ").replaceFirstChar { it.uppercase() }
+            .ifEmpty { if (to != null) "On the way" else "No destination set" }
+        return Shown(true, if (to != null) "Flight to $to" else "In flight", text, min.orEmpty(), connected, mu)
     }
 
     /** Posts only when what it shows changed, so 5 s snaps don't repost. io thread. */
@@ -444,25 +496,47 @@ class LinkService : Service(), LocationListener, SensorEventListener {
             .setContentIntent(PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
+        // Car on (C5): Talk, Home and Mute, the three a notification shows. Talk needs the microphone service type;
+        // without it (started at boot) it opens the app, whose Talk button starts the service with the microphone.
+        if (sh.linked) {
+            val talk = if ((fgType and ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) != 0) service(5, ACTION_TALK)
+                else PendingIntent.getActivity(this, 5, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+            b.addAction(Notification.Action.Builder(Icon.createWithResource(this, R.drawable.ic_mic), "Talk", talk).build())
+                .addAction(Notification.Action.Builder(Icon.createWithResource(this, R.drawable.ic_home), "Home", service(6, ACTION_HOME)).build())
+                .addAction(Notification.Action.Builder(Icon.createWithResource(this, R.drawable.ic_speaker),
+                    if (sh.mu) "Unmute" else "Mute", service(7, ACTION_MUTE)).build())
+        }
         if (!sh.flight || liveDismissed) return b.build()
         if (Build.VERSION.SDK_INT < 36 || Build.VERSION.SDK_INT_FULL < Build.VERSION_CODES_FULL.BAKLAVA_1) return b.build()
         b.setRequestPromotedOngoing(true)
             .setColor(0xFF4C6FFF.toInt()) // selected blue, as the accent only: setColorized(true) would make it ineligible
             .setShowWhen(false)
-            .setShortCriticalText("") // icon-only chip until the car sends an ETA (Phase 2)
-            .setDeleteIntent(PendingIntent.getService(this, 2,
-                Intent(this, LinkService::class.java).setAction(ACTION_DISMISSED), PendingIntent.FLAG_IMMUTABLE))
-            .addAction(Notification.Action.Builder(Icon.createWithResource(this, R.drawable.ic_map), "Open Google Maps",
-                PendingIntent.getActivity(this, 1, Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-                    .setPackage(MAPS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE)).build())
+            // "N min" from the car's eta, in text: a ticking chronometer would move every second (rule 5). Else icon only.
+            .setShortCriticalText(sh.chip)
+            .setDeleteIntent(service(2, ACTION_DISMISSED))
+        // Linked, the three car actions above fill the row; in the 60 s grace, Maps is the one action.
+        if (!sh.linked) b.addAction(Notification.Action.Builder(Icon.createWithResource(this, R.drawable.ic_map), "Open Google Maps",
+            PendingIntent.getActivity(this, 1, Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                .setPackage(MAPS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE)).build())
         return b.build().also { if (!it.hasPromotableCharacteristics()) Log.w(TAG, "live: not promotable") }
+    }
+
+    private fun service(code: Int, action: String) =
+        PendingIntent.getService(this, code, Intent(this, LinkService::class.java).setAction(action), PendingIntent.FLAG_IMMUTABLE)
+
+    /** C6 Find my car: the car's spot each time it reports parked, kept after car off. Only on a change (snaps come every 5 s). */
+    private fun parked(s: JSONObject) {
+        if (!s.has("pt") || !s.has("la") || !s.has("lo")) return
+        val at = String.format(java.util.Locale.US, "%.5f,%.5f", s.optDouble("la"), s.optDouble("lo"))
+        val p = prefs(this)
+        if (p.getString(K_CAR_AT, null) != at) p.edit().putString(K_CAR_AT, at).apply()
     }
 
     /** Peer input, before and after auth. Throwable: org.json recurses, so deep nesting is a StackOverflowError. */
     private fun parse(line: String) = if (!Wire.shallow(line)) null else try { JSONObject(line) } catch (e: Throwable) { null }
 
-    /** Queued on the io thread: never a socket write on the main thread. A failed write drops the player. */
-    private fun send(line: String) = io.post {
+    /** Queued on the io thread: never a socket write on the main thread. A failed write drops the player. Any thread. */
+    fun send(line: String) = io.post {
         val p = player ?: return@post
         try { p.write(line) } catch (e: IOException) { p.close() }
     }
@@ -480,29 +554,59 @@ class LinkService : Service(), LocationListener, SensorEventListener {
         val id = m.opt("id").takeIf { it != JSONObject.NULL }
         val q = m.optString("q")
         val ctx = m.optString("ctx")
+        // 1.0: the car's intent ids, one comma list (Gemini then answers as JSON), and its Captain language. Both optional:
+        // an older car sends neither. An array is read too.
+        val ids = (m.optJSONArray("ids")?.let { a -> (0 until a.length()).mapNotNull { a.opt(it) as? String } }
+            ?: m.optString("ids").split(',').map { it.trim() }).filter { it.isNotEmpty() }.takeIf { it.isNotEmpty() }
+        val lang = m.optString("lang").takeIf { it.isNotEmpty() }
         Thread({
-            val (text, err) = Gemini.ask(Vault.get(this, K_GEMINI)?.let { String(it) }, q, ctx)
-            // Sealing grows a line by a third: 800 characters keeps even non-Latin text under the car's 4 KB cap.
-            send(Wire.line("t" to "answer", "id" to id, "text" to text?.take(800), "err" to err))
+            val (text, err) = Gemini.ask(Vault.get(this, K_GEMINI)?.let { String(it) }, q, ctx, ids, lang)
+            answer(id, text, err)
         }, "link-ask").start()
     }
 
-    // ---- listen: main thread only (SpeechRecognizer's rule) ----
+    /** answer {id, text, err} for an ask or a look. Sealing grows a line by a third: 800 characters keeps even non-Latin text under the car's 4 KB cap. */
+    fun answer(id: Any?, text: String?, err: String?) = send(Wire.line("t" to "answer", "id" to id, "text" to text?.take(800), "err" to err))
 
-    private fun listen() {
-        main.removeCallbacks(crashListenNext) // the car's listen first; done() hands the mic back to the crash "cancel"
-        carListening = true
-        recognizer?.destroy() // a new listen replaces one still running
+    // ---- the microphone: main thread only (SpeechRecognizer's rule), one owner (MicOwner) ----
+    // A crash countdown's "cancel" over Talk and the car's listen (both TALK), over the siren classifier (0.10).
+
+    val mic = MicOwner() // Ai takes it as Mic.SIREN
+    private var recognizer: SpeechRecognizer? = null
+    private var cutOff: (() -> Unit)? = null // tells the running recogniser's caller it was stopped, so a car listen still gets its heard
+
+    /** The mic for [who]. Whoever held it (preempted, or the same rank replaced) is stopped; there is only one recogniser. */
+    private fun takeMic(who: Int): Boolean {
+        if (!mic.request(who)) return false
+        // A preempted siren stops its recorder now; every other preempted owner used the recogniser stopped below.
+        while (true) { if ((mic.preempted() ?: break) == Mic.SIREN) ai.preempted() }
+        stopHearing()
+        return true
+    }
+
+    private fun stopHearing() {
+        val r = recognizer ?: return
         recognizer = null
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED ||
-            !SpeechRecognizer.isRecognitionAvailable(this)) { heard(null); return }
-        // On-device only: the network recognizer would send cabin audio to a server.
-        if (!SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) { heard(null); return }
+        r.destroy()
+        cutOff.also { cutOff = null }?.invoke()
+    }
+
+    private fun canHear() = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED &&
+        SpeechRecognizer.isOnDeviceRecognitionAvailable(this) // on-device only: the network recogniser would send cabin audio to a server
+
+    /** One listen. [done] gets the results, or null on an error; [cut] runs instead when someone else stops it. */
+    private fun hear(max: Int, cut: (() -> Unit)?, done: (List<String>?) -> Unit) {
         val r = SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
-        recognizer = r
+        recognizer = r; cutOff = cut
+        fun end(said: List<String>?) {
+            if (recognizer !== r) return // stopped or replaced: its cut ran
+            recognizer = null; cutOff = null
+            r.destroy()
+            done(said)
+        }
         r.setRecognitionListener(object : RecognitionListener {
-            override fun onResults(b: Bundle?) = done(r, b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull())
-            override fun onError(error: Int) = done(r, null)
+            override fun onResults(b: Bundle?) = end(b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION))
+            override fun onError(error: Int) = end(null)
             override fun onReadyForSpeech(p: Bundle?) {}
             override fun onBeginningOfSpeech() {}
             override fun onRmsChanged(rms: Float) {}
@@ -513,17 +617,31 @@ class LinkService : Service(), LocationListener, SensorEventListener {
         })
         r.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1))
+            .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, max))
     }
 
-    private fun done(r: SpeechRecognizer, text: String?) {
-        if (recognizer !== r) return // replaced; its successor answers
-        carListening = false
-        r.destroy()
-        recognizer = null
-        heard(text?.takeIf { it.isNotBlank() })
-        if (crashEnd > 0L) main.postDelayed(crashListenNext, 500) // a car listen replaced the crash "cancel" listener
+    /** The car's listen. Refused (heard null) while a crash countdown holds the mic: the car listens for "cancel" itself. */
+    private fun listen() {
+        if (!canHear() || !takeMic(Mic.TALK)) { heard(null); return }
+        hear(1, cut = { heard(null) }) { said -> freeMic(Mic.TALK); heard(said?.firstOrNull()?.takeIf { it.isNotBlank() }) }
     }
+
+    /** C2 Talk: the driver's words to the car as act talk, which treats them as said in the car. Never logged. */
+    private fun talk() {
+        val why = when { !connected -> "Not linked to the car"; !canHear() -> "No on-device speech or microphone"; !takeMic(Mic.TALK) -> "Microphone busy"; else -> null }
+        if (why != null) { talkNote = Note(why, SystemClock.elapsedRealtime()); return }
+        talking = true
+        hear(1, cut = { talking = false }) { said ->
+            talking = false
+            freeMic(Mic.TALK)
+            val t = said?.firstOrNull()?.trim()?.take(200)
+            talkNote = Note(if (t.isNullOrEmpty()) "Didn't catch that" else "\u201c$t\u201d", SystemClock.elapsedRealtime())
+            if (!t.isNullOrEmpty()) act("talk", t)
+        }
+    }
+
+    /** Gives the mic back, then lets the siren classifier take it again if Full Power still wants it. Main thread. */
+    private fun freeMic(who: Int) { mic.release(who); ai.update() }
 
     private fun heard(text: String?) = send(Wire.line("t" to "heard", "text" to text?.take(200)))
 
@@ -542,6 +660,7 @@ class LinkService : Service(), LocationListener, SensorEventListener {
         io.removeCallbacks(calendarTick)
         io.post(calendarTick)
         startFixes()
+        main.post { ai.car(true) } // Full Power runs only with the car on
         val sm = getSystemService(SensorManager::class.java)
         sm.unregisterListener(this)
         fun on(type: Int, us: Int) = sm.getDefaultSensor(type)?.let { sm.registerListener(this, it, us, io) }
@@ -581,9 +700,11 @@ class LinkService : Service(), LocationListener, SensorEventListener {
         unregisterBattery()
         wake?.let { if (it.isHeld) it.release() }
         wake = null
+        main.post { ai.car(false) }
     }
 
     private var batteryOn = false
+    private var plugged: Boolean? = null // io thread
     private val battery = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
             val level = i.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
@@ -591,6 +712,7 @@ class LinkService : Service(), LocationListener, SensorEventListener {
             if (level < 0 || scale <= 0) return
             val pct = level * 100 / scale
             val chg = i.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
+            if (chg != plugged) { plugged = chg; main.post { ai.update() } } // Full Power starts and stops with the charger
             val now = System.currentTimeMillis()
             val key = "$pct/$chg"
             // ponytail: a change inside the minute waits for the next change, fine for a slow-moving battery level.
@@ -727,6 +849,7 @@ class LinkService : Service(), LocationListener, SensorEventListener {
     private fun crashStart(g: Float, kmhBefore: Float, csv: String) {
         if (crashEnd != 0L) return // one at a time: a countdown or a send is running
         crashEnd = SystemClock.elapsedRealtime() + CRASH_MS
+        takeMic(Mic.CRASH) // held for the whole countdown: a Talk or a car listen running now stops (the car gets heard null)
         crashG = g; crashKmh = kmhBefore; crashWall = System.currentTimeMillis(); crashLat = lat; crashLon = lon; crashCsv = csv
         // Not tied to the link's lock: the player may die in the crash, and sensors stop 60 s after its socket goes.
         crashWake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "aqua:crash")
@@ -833,40 +956,18 @@ class LinkService : Service(), LocationListener, SensorEventListener {
 
     /** "Cancel" by voice on the Pixel, on-device, again until the countdown ends. Needs the microphone service type. */
     private val crashListenNext = Runnable { crashListen() }
-    private var carListening = false // main thread: a listen for the car is open, so the crash listener waits for done()
     private fun crashListen() {
-        if (crashEnd <= 0L || carListening || (fgType and ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) == 0 ||
-            checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED ||
-            !SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) return
-        recognizer?.destroy()
-        val r = SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
-        recognizer = r
-        fun again(said: List<String>?) {
-            if (recognizer !== r) return
-            r.destroy(); recognizer = null
+        if (crashEnd <= 0L || mic.holder != Mic.CRASH || (fgType and ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) == 0 || !canHear()) return
+        hear(3, null) { said ->
             // The word alone, not inside a sentence: the car's own line contains "cancel".
             if (said?.any { it.trim().trimEnd('.', '!').equals("cancel", ignoreCase = true) } == true) crashCancel(fromCar = false)
             else main.postDelayed(crashListenNext, 500)
         }
-        r.setRecognitionListener(object : RecognitionListener {
-            override fun onResults(b: Bundle?) = again(b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION))
-            override fun onError(error: Int) = again(null)
-            override fun onReadyForSpeech(p: Bundle?) {}
-            override fun onBeginningOfSpeech() {}
-            override fun onRmsChanged(rms: Float) {}
-            override fun onBufferReceived(b: ByteArray?) {}
-            override fun onEndOfSpeech() {}
-            override fun onPartialResults(b: Bundle?) {}
-            override fun onEvent(type: Int, b: Bundle?) {}
-        })
-        r.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3))
     }
 
     private fun stopCrashListen() {
         main.removeCallbacks(crashListenNext)
-        recognizer?.destroy(); recognizer = null
+        if (mic.holder == Mic.CRASH) { stopHearing(); freeMic(Mic.CRASH) }
     }
 
     companion object {
@@ -880,6 +981,8 @@ class LinkService : Service(), LocationListener, SensorEventListener {
         const val K_MAPS = "maps_key"
         const val K_BOT_SENT = "bot_sent"
         const val K_CHAT = "tg_chat" // the owner's Telegram chat, from the car's tg
+        const val K_CAR_AT = "car_at" // "lat,lng" where the car last parked (C6 Walk to car); private prefs, never logged
+        private const val K_RECENT = "recent" // the last 10 pinned go's sent from the Pixel (C3), "@lat,lng Name"
         private const val CRASH_CHANNEL = "crash"
         private const val CRASH_ID = 7015
         private const val CRASH_MS = 60_000L
@@ -887,6 +990,7 @@ class LinkService : Service(), LocationListener, SensorEventListener {
         private const val CAR_LINE_MS = 15_000L // the car's countdown line has been said by then
         private const val ACTION_CRASH_CANCEL = "com.iamuvin.copilot.link.CRASH_CANCEL"
         @Volatile var running = false // MainActivity's status line
+        @Volatile var camType = false // the camera service type is held: Full Power can run (Settings, MainActivity)
         @Volatile var connected = false
         @Volatile var hotspot = false // the hotspot interface was found on the last look
         @Volatile var fixAcc = -1f // the last fix's accuracy in metres while fixes run, else -1
@@ -899,32 +1003,78 @@ class LinkService : Service(), LocationListener, SensorEventListener {
         @Volatile var places: JSONArray? = null
         @Volatile var acted: Acted? = null
         class Acted(val a: String, val ok: Boolean, val why: String?, val at: Long)
+        @Volatile var said: Note? = null // the car's reply to the last talk
+        @Volatile var talkNote: Note? = null // what the Pixel heard, or why it couldn't listen
+        @Volatile var talking = false
+
+        // In the companion so MainActivity's driving() can read the Pixel's own speed before the car's first snap.
+        @Volatile private var kmh = -1f // the last fix speed, km/h; written on io, read by the AI threads too
+        @Volatile private var kmhAt = 0L // elapsedRealtime of that fix
+
+        /** The last fix speed in km/h, or -1 when the last fix with a speed is over 3 s old (as the black box reads it). */
+        fun kmhNow(): Float { val at = kmhAt; return if (at != 0L && SystemClock.elapsedRealtime() - at < 3000) kmh else -1f }
 
         @Volatile private var sink: ((String) -> Unit)? = null
+        private val MSG_ID = Regex("^[0-9a-f]{12}$")
 
-        /** A control on the Pixel: act {a, q} to the car. False when there is no link (nothing sent). */
+        /** A line to the car if the service runs (queued on io; dropped with no player). For MsgListener. */
+        fun toCar(line: String) { sink?.invoke(line) }
+        private var actAt = 0L // under the companion's lock
+
+        /**
+         * A control on the Pixel: act {a, q} to the car, at most one a second (LINK.md › 1.0; the car gates too).
+         * False when nothing was sent: no link, or inside the second (a refused act doesn't move the window).
+         */
         fun act(a: String, q: String = ""): Boolean {
             val s = sink ?: return false
             if (!connected) return false
+            synchronized(this) {
+                val now = SystemClock.elapsedRealtime()
+                if (actAt != 0L && now - actAt < 1000) return false
+                actAt = now
+            }
             s(Wire.line("t" to "act", "a" to a, "q" to q))
             return true
         }
 
+        /** act go, and a pinned one ("@lat,lng Name") goes into the recent list. */
+        fun go(c: Context, q: String): Boolean {
+            if (!act("go", q)) return false
+            if (q.startsWith("@")) synchronized(this) {
+                val p = prefs(c)
+                val list = recents(c)
+                p.edit().putString(K_RECENT, JSONArray(Rules.recent(list, q, 10)).toString()).apply()
+            }
+            return true
+        }
+
+        fun recents(c: Context): List<String> = try {
+            JSONArray(prefs(c).getString(K_RECENT, "[]")).let { a -> (0 until a.length()).map { a.getString(it) } }
+        } catch (e: Exception) { emptyList() }
+
+        /** Start Talk in the service (one path with the notification's action). */
+        fun talk(c: Context) = c.startService(Intent(c, LinkService::class.java).setAction(ACTION_TALK))
+
         fun prefs(c: Context) = c.getSharedPreferences("link", MODE_PRIVATE)
 
         private const val EXTRA_MIC = "mic"
+        private const val EXTRA_CAM = "cam"
         private const val ACTION_DISMISSED = "com.iamuvin.copilot.link.LIVE_DISMISSED"
+        private const val ACTION_TALK = "com.iamuvin.copilot.link.TALK"
+        private const val ACTION_HOME = "com.iamuvin.copilot.link.HOME"
+        private const val ACTION_MUTE = "com.iamuvin.copilot.link.MUTE"
         private const val MAPS = "com.google.android.apps.maps"
         // AOSP tethering's sticky broadcast (TetheringManager, a system API, so no public constant). Not in the SDK's
         // broadcast list: [UNVERIFIED on the 8a] until `dumpsys activity broadcasts` shows it after a hotspot toggle.
         private const val TETHER_STATE_CHANGED = "android.net.conn.TETHER_STATE_CHANGED"
 
-        /** [mic] only from the app in the foreground: Android refuses a microphone service started from the background. */
         /**
+         * [mic] and [cam] only from the app in the foreground: Android refuses those service types from the background.
          * A running service gets a plain startService: onStartCommand may then return without startForeground (nothing
          * to repost), which startForegroundService would punish with a ForegroundServiceDidNotStartInTimeException.
          */
-        fun start(c: Context, mic: Boolean = false) = Intent(c, LinkService::class.java).putExtra(EXTRA_MIC, mic).let {
+        fun start(c: Context, mic: Boolean = false, cam: Boolean = false) = Intent(c, LinkService::class.java)
+            .putExtra(EXTRA_MIC, mic).putExtra(EXTRA_CAM, cam).let {
             if (running) c.startService(it) else c.startForegroundService(it)
         }
     }

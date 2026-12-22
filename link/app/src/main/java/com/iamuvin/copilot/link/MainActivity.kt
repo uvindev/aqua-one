@@ -3,12 +3,12 @@ package com.iamuvin.copilot.link
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.location.Location
+import android.location.Address
+import android.location.Geocoder
 import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
@@ -18,26 +18,31 @@ import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
-import android.util.Log
+import android.text.InputFilter
+import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowInsetsController
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import com.google.android.gms.maps.CameraUpdateFactory
+import com.google.android.gms.maps.GoogleMap
+import com.google.android.gms.maps.GoogleMapOptions
+import com.google.android.gms.maps.MapView
+import com.google.android.gms.maps.model.BitmapDescriptorFactory
+import com.google.android.gms.maps.model.LatLng
+import com.google.android.gms.maps.model.Marker
+import com.google.android.gms.maps.model.MarkerOptions
 import org.json.JSONObject
-import java.io.File
-import java.io.IOException
-import java.net.HttpURLConnection
-import java.net.URL
-import java.net.URLEncoder
-import java.security.MessageDigest
-import java.time.LocalDate
 import java.util.Locale
 import com.iamuvin.copilot.link.Ui.dp
 import com.iamuvin.copilot.link.Ui.lp
@@ -45,9 +50,9 @@ import com.iamuvin.copilot.link.Ui.set
 import com.iamuvin.copilot.link.Ui.text
 
 /**
- * The Pixel app in the day look (docs/design/Link*.dc.html): Home, Map, Car and Settings tabs, rendered from the car's
- * snap (LinkService, memory only) once a second. Controls send act and grey out while the car drives or there's no
- * link; the car's own 5 km/h check is the one that counts. Ignores intent extras (SetupActivity takes them).
+ * The Pixel app in the day look (docs/design/Link*.dc.html): Drive, Map, Car and Settings tabs, rendered from the car's
+ * snap (LinkService, memory only) once a second. Every control is enabled by DriveActs.enabled, a mirror of the car's
+ * rules; the car's own check is the one that counts. Ignores intent extras (SetupActivity takes them).
  */
 class MainActivity : Activity() {
     private val main = Handler(Looper.getMainLooper())
@@ -57,23 +62,26 @@ class MainActivity : Activity() {
     private var tab = 0
     private val pages = arrayOfNulls<View>(4)
     private val tabs = arrayOfNulls<ImageView>(4)
+    private var started = false
     private var resumed = false
+    private var mapState: Bundle? = null // the MapView's own saved state, until it is created
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         tab = savedInstanceState?.getInt("tab") ?: 0
+        mapState = savedInstanceState?.getBundle("map")
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = Ui.ground() }
         val content = FrameLayout(this)
         root.addView(content, lp(this, -1, 0, 1f))
-        pages[0] = home(); pages[1] = map(); pages[2] = car(); pages[3] = settings()
+        pages[0] = drive(); pages[1] = map(); pages[2] = car(); pages[3] = settings()
         pages.forEach { content.addView(it, FrameLayout.LayoutParams(-1, -1)) }
         val bar = LinearLayout(this).apply {
             background = android.graphics.drawable.LayerDrawable(arrayOf(Ui.shape(this@MainActivity, Ui.LINE, 0), Ui.shape(this@MainActivity, 0xFFFFFFFF.toInt(), 0)))
                 .apply { setLayerInset(1, 0, dp(this@MainActivity, 1), 0, 0) } // the 1 dp top border
             setPadding(dp(this@MainActivity, 24), dp(this@MainActivity, 4), dp(this@MainActivity, 24), dp(this@MainActivity, 4))
         }
-        val names = arrayOf("Home", "Map", "Car", "Settings")
-        intArrayOf(R.drawable.ic_home, R.drawable.ic_map, R.drawable.ic_car, R.drawable.ic_settings).forEachIndexed { i, res ->
+        val names = arrayOf("Drive", "Map", "Car", "Settings")
+        intArrayOf(R.drawable.ic_plane, R.drawable.ic_map, R.drawable.ic_car, R.drawable.ic_settings).forEachIndexed { i, res ->
             val b = FrameLayout(this).apply { contentDescription = names[i]; Ui.press(this, 26); setOnClickListener { show(i) } }
             val ic = Ui.icon(this, res, Ui.ICON)
             b.addView(ic, FrameLayout.LayoutParams(dp(this, 24), dp(this, 24), Gravity.CENTER))
@@ -97,11 +105,19 @@ class MainActivity : Activity() {
         show(tab)
     }
 
-    override fun onSaveInstanceState(out: Bundle) { super.onSaveInstanceState(out); out.putInt("tab", tab) }
+    // The MapView's lifecycle by hand (no AndroidX lifecycle owner here); it exists only after the Map tab first shows.
+    override fun onSaveInstanceState(out: Bundle) {
+        super.onSaveInstanceState(out)
+        out.putInt("tab", tab)
+        mapView?.let { v -> out.putBundle("map", Bundle().also { v.onSaveInstanceState(it) }) }
+    }
+
+    override fun onStart() { super.onStart(); started = true; mapView?.onStart() }
 
     override fun onResume() {
         super.onResume()
         resumed = true
+        mapView?.onResume()
         startLink()
         main.post(tick)
     }
@@ -109,9 +125,13 @@ class MainActivity : Activity() {
     override fun onPause() {
         resumed = false
         main.removeCallbacks(tick)
-        mapHidden()
+        mapView?.onPause()
         super.onPause()
     }
+
+    override fun onStop() { started = false; mapView?.onStop(); super.onStop() }
+    override fun onDestroy() { cinema?.dismiss(); mapView?.onDestroy(); super.onDestroy() }
+    @Deprecated("Activity.onLowMemory") override fun onLowMemory() { super.onLowMemory(); mapView?.onLowMemory() }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         startLink()
@@ -122,36 +142,91 @@ class MainActivity : Activity() {
         tab = i
         pages.forEachIndexed { n, p -> p?.visibility = if (n == i) View.VISIBLE else View.GONE }
         tabs.forEachIndexed { n, t -> t?.imageTintList = android.content.res.ColorStateList.valueOf(if (n == i) Ui.INK else Ui.ICON) }
-        if (i != 1) mapHidden() // no Maps request while the tab is hidden
+        if (i == 1) makeMap() // Play services start only when the map is first wanted, never at app start
         refresh()
     }
 
-    /** The service needs foreground location to start. In the foreground, so it may add the microphone. */
+    /**
+     * The service needs foreground location to start. In the foreground, so it may add the microphone, and the camera
+     * when Full Power's conditions hold (0.10): Android won't add either later from the background.
+     */
     private fun startLink() {
-        if (granted(Manifest.permission.ACCESS_FINE_LOCATION)) LinkService.start(this, mic = true)
+        if (granted(Manifest.permission.ACCESS_FINE_LOCATION)) LinkService.start(this, mic = true, cam = fullWanted())
     }
+
+    /** Full Power's own conditions (on the charger, below SEVERE) with the camera allowed. The car link is checked by the service. */
+    private fun fullWanted() = granted(Manifest.permission.CAMERA) && Ai.plugged(this) &&
+        Thermal.fullPower(true, getSystemService(PowerManager::class.java).currentThermalStatus)
+
+    private var fullAt = 0L
 
     private fun refresh() {
-        when (tab) { 0 -> homeRefresh(); 1 -> mapRefresh(); 2 -> carRefresh(); 3 -> settingsRefresh() }
+        // Plugged in (or out) with the app open: ask the service again, at most every 10 s, to add (or drop) the camera type.
+        val now = SystemClock.elapsedRealtime()
+        if (resumed && now - fullAt >= 10_000) { fullAt = now; if (fullWanted() != LinkService.camType) startLink() }
+        gate()
+        when (tab) { 0 -> driveRefresh(); 1 -> mapRefresh(); 2 -> carRefresh(); 3 -> settingsRefresh() }
     }
 
-    // ---- shared: the car's state ----
+    // ---- shared: the car's state, and the one gate for every control ----
 
     private val snap: JSONObject? get() = LinkService.snap
     private fun str(j: JSONObject?, k: String) = j?.takeIf { it.has(k) && !it.isNull(k) }?.optString(k)?.takeIf { it.isNotBlank() }
-    private fun driving() = snap?.optString("s") == "driving"
-    /** LINK.md › Car sync: controls work only with a link, a snap, and the car parked. */
-    private fun controls() = LinkService.connected && snap != null && !driving()
+    // No snap yet (since the process started, or since a re-pair): the Pixel's own fix speed, so typing stays parked only (rule 5).
+    private fun driving() = snap?.let { it.optString("s") == "driving" } ?: (LinkService.kmhNow() >= 5f)
 
-    private var sentAt = 0L
-    private fun act(a: String, q: String = "") {
-        if (!controls()) return
-        if (LinkService.act(a, q)) { sentAt = SystemClock.elapsedRealtime(); set(note, "Sent to the car"); note.visibility = View.VISIBLE }
+    /** The saved places as the car sent them (`places`, Home first as "home"): (name, lat, lng). */
+    private fun places(): List<Triple<String, Double, Double>> {
+        val arr = LinkService.places ?: return emptyList()
+        return (0 until arr.length()).mapNotNull { i ->
+            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+            val n = o.optString("n").takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val la = o.optDouble("la", Double.NaN); val lo = o.optDouble("lo", Double.NaN)
+            if (la.isNaN() || lo.isNaN()) null else Triple(n, la, lo)
+        }
+    }
+    private fun names() = places().map { it.first }.toSet()
+
+    /** A control and its rule; [link]: it sends an act, so it needs a link and a snap too. */
+    private class Gate(val v: View, val link: Boolean, val on: () -> Boolean)
+    private val gates = ArrayList<Gate>()
+    private fun <T : View> gated(v: T, link: Boolean = true, on: () -> Boolean): T = v.also { gates += Gate(it, link, on) }
+    private fun act(a: String, q: String = "") = DriveActs.enabled(a, q, driving(), names())
+
+    /** Every second: grey what the car would refuse, and close any keyboard once the car moves (rule 5, both devices). */
+    private fun gate() {
+        val linked = LinkService.connected && snap != null
+        for (g in gates) {
+            val e = (!g.link || linked) && g.on()
+            if (g.v.isEnabled != e) { g.v.isEnabled = e; g.v.alpha = if (e) 1f else 0.35f }
+            if (!e && g.v is EditText && g.v.hasFocus()) {
+                g.v.clearFocus()
+                getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(g.v.windowToken, 0)
+            }
+        }
+        if (driving()) cinema?.dismiss()
     }
 
-    /** The acted answer for 10 s: "moving" reads "Parked only", else the car's own line. */
-    private fun actedLine(): String? {
+    private var sentAt = 0L
+    private var flash: LinkService.Note? = null // a local line: why nothing was sent
+
+    /** Sends act [a] if the gate allows it now; the car answers acted. */
+    private fun send(a: String, q: String = "", go: Boolean = false) {
+        if (!act(a, q)) return
+        if (if (go) LinkService.go(this, q) else LinkService.act(a, q)) sentAt = SystemClock.elapsedRealtime()
+        else flash = LinkService.Note(if (LinkService.connected) "One at a time: try again" else "Not linked to the car", SystemClock.elapsedRealtime())
+        refresh()
+    }
+
+    /** The line under the Talk button: listening, Captain's reply (15 s), what was heard, the acted answer (10 s). */
+    private fun noteLine(): String? {
         val now = SystemClock.elapsedRealtime()
+        fun fresh(n: LinkService.Note?, ms: Long) = n?.takeIf { now - it.at < ms }
+        if (LinkService.talking) return "Listening…"
+        val said = fresh(LinkService.said, 15_000)
+        val heard = fresh(LinkService.talkNote, 8000)
+        val local = fresh(flash, 5000)
+        listOfNotNull(said, heard, local).maxByOrNull { it.at }?.let { return if (it === said) "Captain: ${it.text}" else it.text }
         val r = LinkService.acted?.takeIf { it.at >= sentAt && now - it.at < 10_000 }
             ?: return if (sentAt != 0L && now - sentAt < 5000) "Sent to the car" else null
         return if (!r.ok && r.why == "moving") "Parked only" else r.why ?: if (r.ok) "Done" else "The car didn't do it"
@@ -191,7 +266,38 @@ class MainActivity : Activity() {
         layoutParams = lp(this@MainActivity, -1, h)
     }
 
-    // ---- Home ----
+    /** An 88 dp button with an icon over its label: big enough to hit without looking long (driver first). */
+    private fun big(res: Int, label: String, onClick: () -> Unit) = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        gravity = Gravity.CENTER
+        background = Ui.shape(this@MainActivity, Ui.BUTTON, 22, Ui.LINE); Ui.soft(this, 3); Ui.press(this, 22)
+        contentDescription = label
+        addView(Ui.icon(this@MainActivity, res, Ui.INK, 26))
+        addView(text(this@MainActivity, 13f, 600, s = label).apply { gravity = Gravity.CENTER; maxLines = 1; ellipsize = TextUtils.TruncateAt.END },
+            lp(this@MainActivity, -2, -2, top = 6))
+        setOnClickListener { onClick() }
+    }
+
+    /** One row of equal [views], 88 dp high, 10 dp apart. */
+    private fun row(col: LinearLayout, vararg views: View, top: Int = 10) {
+        val r = LinearLayout(this)
+        views.forEachIndexed { i, v -> r.addView(v, lp(this, 0, 88, 1f).apply { if (i > 0) marginStart = dp(this@MainActivity, 10) }) }
+        col.addView(r, lp(this, -1, -2, top = top))
+    }
+
+    /** A one-line field. Typing is parked only on both devices (rule 5): its gate disables it and closes the keyboard. */
+    private fun field(hint: String, max: Int) = EditText(this).apply {
+        this.hint = hint
+        setSingleLine(); imeOptions = EditorInfo.IME_ACTION_DONE
+        filters = arrayOf<InputFilter>(InputFilter.LengthFilter(max))
+        typeface = Ui.font(this@MainActivity, 500); textSize = 16f; setTextColor(Ui.INK); setHintTextColor(Ui.INK3)
+        background = Ui.shape(this@MainActivity, 0xFFFFFFFF.toInt(), 18, Ui.LINE)
+        setPadding(dp(this@MainActivity, 16), 0, dp(this@MainActivity, 16), 0)
+    }
+
+    private fun label(col: LinearLayout, s: String) = col.addView(text(this, 13f, 600, Ui.INK2, s = s), lp(this, -2, -2, top = 18))
+
+    // ---- Drive (C1, C2, C6) ----
 
     private lateinit var homeTitle: TextView
     private lateinit var homeStatus: TextView
@@ -206,16 +312,21 @@ class MainActivity : Activity() {
     private lateinit var linkPill: TextView
     private lateinit var linkDot: FrameLayout
     private lateinit var linkCheck: ImageView
-    private lateinit var quick: LinearLayout
     private lateinit var note: TextView
+    private lateinit var talkLabel: TextView
+    private lateinit var muteLabel: TextView
+    private val chips = ArrayList<Pair<LinearLayout, TextView>>()
+    private var chipNames = arrayOfNulls<String>(4)
+    private lateinit var walk: View
     private lateinit var where: TextView
     private lateinit var whereNote: TextView
     private lateinit var limit: TextView
     private lateinit var limitNote: TextView
     private lateinit var limitUp: View
     private lateinit var limitDown: View
+    private var cinema: AlertDialog? = null
 
-    private fun home(): View {
+    private fun drive(): View {
         val (sv, col) = page()
         homeTitle = text(this, 17f, 700, s = "Aqua One")
         homeStatus = text(this, 12f, color = Ui.INK2, tnum = true)
@@ -228,8 +339,55 @@ class MainActivity : Activity() {
         }
         val av = FrameLayout(this).apply { addView(avatar, FrameLayout.LayoutParams(dp(this@MainActivity, 40), dp(this@MainActivity, 40), Gravity.CENTER)) }
         header(col, homeTitle, homeStatus, av)
-        col.addView(carImage(196), lp(this, -1, 196, top = 14))
 
+        // Talk (C2): the Pixel's on-device recogniser, then act talk; the car answers as if it were said in the car.
+        val talk = gated(big(R.drawable.ic_mic, "Talk to Captain") {
+            if (!granted(Manifest.permission.RECORD_AUDIO)) ask(Manifest.permission.RECORD_AUDIO) else LinkService.talk(this)
+        }) { act("talk") && !LinkService.talking }
+        talkLabel = (talk.getChildAt(1) as TextView).apply { textSize = 16f }
+        col.addView(talk, lp(this, -1, 88, top = 14))
+        note = text(this, 13f, 500, Ui.INK2).apply { gravity = Gravity.CENTER; maxLines = 4; visibility = View.GONE }
+        col.addView(note, lp(this, -1, -2, top = 10))
+
+        val mute = gated(big(R.drawable.ic_speaker, "Mute Captain") { send("mute", if (snap?.optBoolean("mu") == true) "off" else "on") }) { act("mute") }
+        muteLabel = mute.getChildAt(1) as TextView
+        row(col, gated(big(R.drawable.ic_home, "Home") { send("home") }) { act("home") },
+            gated(big(R.drawable.ic_speaker, "Briefing") { send("brief") }) { act("brief") })
+        row(col, gated(big(R.drawable.ic_check, "Status") { send("status") }) { act("status") }, mute)
+
+        // The first four saved places by the car's order, after Home (the Home button above is that one): go by name, any speed.
+        repeat(4) { i ->
+            val c = big(R.drawable.ic_pin, "") { chipNames[i]?.let { send("go", it, go = true) } }
+            chips += c to (c.getChildAt(1) as TextView)
+            gated(c) { chipNames[i]?.let { act("go", it) } == true }
+        }
+        row(col, chips[0].first, chips[1].first)
+        row(col, chips[2].first, chips[3].first)
+
+        // C6 Find my car: walking directions to where the car last parked, kept after car off. Parked only.
+        walk = gated(big(R.drawable.ic_car, "Walk to car") { walkToCar() }, link = false) { !driving() }
+        col.addView(walk, lp(this, -1, 88, top = 10))
+
+        label(col, "Parked only")
+        row(col, gated(big(R.drawable.ic_map, "Search") { show(1); search.requestFocus() }, link = false) { !driving() },
+            gated(big(R.drawable.ic_send, "Cinema") { cinema() }) { act("yt", "x") },
+            gated(big(R.drawable.ic_spin, "Spin") { send("spin") }) { act("spin") }, top = 8)
+        // Save place: the car's sp ("lat,lng,Name") at the car's own position.
+        val placeName = gated(field("Name this place", 24)) { act("sp", "x") }
+        val save = gated(big(R.drawable.ic_pin, "Save place") { savePlace(placeName) }) { act("sp", "x") }
+        fieldRow(col, placeName, save)
+        // No keyboard learning of guest names: the name is sent once (act welcome), the field cleared, nothing kept.
+        val guest = gated(field("A guest's name", 30).apply {
+            imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO // a guest's name is never saved by autofill either
+        }) { act("welcome", "x") }
+        val welcome = gated(big(R.drawable.ic_player, "Welcome") {
+            val n = guest.text.toString().trim()
+            if (n.isNotEmpty()) { send("welcome", n); guest.setText("") }
+        }) { act("welcome", "x") }
+        fieldRow(col, guest, welcome)
+
+        // The Pixel and the link, and where the car is.
         val row1 = LinearLayout(this)
         val bat = Ui.card(this)
         val batTop = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
@@ -268,20 +426,7 @@ class MainActivity : Activity() {
         linkDot.addView(linkCheck, FrameLayout.LayoutParams(dp(this, 14), dp(this, 14), Gravity.CENTER))
         link.addView(linkDot, FrameLayout.LayoutParams(dp(this, 24), dp(this, 24), Gravity.END or Gravity.BOTTOM).apply { setMargins(0, 0, dp(this@MainActivity, 14), dp(this@MainActivity, 14)) })
         row1.addView(link, lp(this, 0, 150, 1f).apply { marginStart = dp(this@MainActivity, 12) })
-        col.addView(row1, lp(this, -1, -2, top = 14))
-
-        quick = LinearLayout(this)
-        listOf(Triple(R.drawable.ic_home, "Home", "home"), Triple(R.drawable.ic_mic, "Captain", "status"),
-            Triple(R.drawable.ic_speaker, "Briefing", "brief"), Triple(R.drawable.ic_spin, "Spin", "spin")).forEach { (res, label, a) ->
-            val c = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
-            val desc = when (a) { "home" -> "Take me home"; "status" -> "Ask Captain Aqua for the status"; "brief" -> "Read the briefing"; else -> "Spin the car" }
-            c.addView(Ui.round(this, res, 64, 24, desc = desc).apply { setOnClickListener { act(a) } })
-            c.addView(text(this, 11f, color = Ui.INK2, s = label), lp(this, -2, -2, top = 6))
-            quick.addView(c, lp(this, 0, -2, 1f))
-        }
-        col.addView(quick, lp(this, -1, -2, top = 16))
-        note = text(this, 13f, 500, Ui.INK2).apply { gravity = Gravity.CENTER; maxLines = 4; visibility = View.GONE }
-        col.addView(note, lp(this, -1, -2, top = 10))
+        col.addView(row1, lp(this, -1, -2, top = 18))
 
         val row2 = LinearLayout(this)
         val loc = Ui.card(this)
@@ -304,8 +449,9 @@ class MainActivity : Activity() {
         scol.addView(limitNote)
         sp.addView(scol, lp(this, 0, -1, 1f))
         val btns = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER }
-        limitUp = Ui.round(this, R.drawable.ic_up, 48, 18, radius = 14, desc = "Raise the alert").apply { setOnClickListener { stepLimit(true) } }
-        limitDown = Ui.round(this, R.drawable.ic_down, 48, 18, radius = 14, desc = "Lower the alert").apply { setOnClickListener { stepLimit(false) } }
+        fun lim(up: Boolean) = snap?.optInt("sl", -1)?.takeIf { it > 0 }?.let { Rules.step(it, up) }
+        limitUp = gated(Ui.round(this, R.drawable.ic_up, 48, 18, radius = 14, desc = "Raise the alert").apply { setOnClickListener { lim(true)?.let { send("lim", "$it") } } }) { lim(true) != null && act("lim") }
+        limitDown = gated(Ui.round(this, R.drawable.ic_down, 48, 18, radius = 14, desc = "Lower the alert").apply { setOnClickListener { lim(false)?.let { send("lim", "$it") } } }) { lim(false) != null && act("lim") }
         btns.addView(limitUp); btns.addView(limitDown, lp(this, 48, 48, top = 6))
         sp.addView(btns, lp(this, -2, -1))
         row2.addView(sp, lp(this, 0, 150, 1f).apply { marginStart = dp(this@MainActivity, 12) })
@@ -313,15 +459,44 @@ class MainActivity : Activity() {
         return sv
     }
 
-    private fun stepLimit(up: Boolean) {
-        val sl = snap?.optInt("sl", -1) ?: -1
-        if (sl > 0) Rules.step(sl, up)?.let { act("lim", it.toString()) }
+    private fun fieldRow(col: LinearLayout, f: EditText, b: View) {
+        val r = LinearLayout(this)
+        r.addView(f, lp(this, 0, 88, 1f))
+        r.addView(b, lp(this, 120, 88).apply { marginStart = dp(this@MainActivity, 10) })
+        col.addView(r, lp(this, -1, -2, top = 10))
+    }
+
+    private fun savePlace(f: EditText) {
+        val s = snap
+        val la = s?.optDouble("la", Double.NaN) ?: Double.NaN
+        val lo = s?.optDouble("lo", Double.NaN) ?: Double.NaN
+        val q = if (la.isNaN() || lo.isNaN()) null else Rules.spQ(la, lo, f.text.toString())
+        if (q == null) { flash = LinkService.Note(if (la.isNaN()) "The car has no position yet" else "Type a name (not Home)", SystemClock.elapsedRealtime()); refresh(); return }
+        send("sp", q)
+        f.setText("")
+    }
+
+    /** Cinema: a pasted YouTube link becomes act yt with its id (the car opens the YouTube app, parked only). */
+    private fun cinema() {
+        val f = field("Paste a YouTube link", 300)
+        cinema = AlertDialog.Builder(this).setTitle("Cinema in the car").setView(FrameLayout(this).apply {
+            setPadding(dp(this@MainActivity, 20), dp(this@MainActivity, 8), dp(this@MainActivity, 20), 0)
+            addView(f, FrameLayout.LayoutParams(-1, dp(this@MainActivity, 56)))
+        }).setPositiveButton("Play in the car") { _, _ ->
+            val yt = Share.parse(f.text.toString()) as? Share.YouTube
+            if (yt != null) send("yt", yt.id) else { flash = LinkService.Note("Not a YouTube link", SystemClock.elapsedRealtime()); refresh() }
+        }.setNegativeButton(R.string.cancel, null).setOnDismissListener { cinema = null }.show()
+    }
+
+    private fun walkToCar() {
+        val at = LinkService.prefs(this).getString(LinkService.K_CAR_AT, null) ?: return
+        open(Intent(Intent.ACTION_VIEW, Uri.parse("google.navigation:q=$at&mode=w")).setPackage(MAPS))
     }
 
     private fun initials(n: String) = n.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }.take(2)
         .joinToString("") { it.substring(0, it.offsetByCodePoints(0, 1)).uppercase(Locale.ROOT) }
 
-    private fun homeRefresh() {
+    private fun driveRefresh() {
         val s = snap
         val linked = LinkService.connected
         set(homeTitle, str(s, "c") ?: "Aqua One")
@@ -335,6 +510,22 @@ class MainActivity : Activity() {
         })
         val n = str(s, "n")
         if (n != null) { set(avatar, initials(n)); avatar.contentDescription = n; avatar.visibility = View.VISIBLE } else avatar.visibility = View.INVISIBLE
+
+        set(talkLabel, if (LinkService.talking) "Listening…" else "Talk to Captain")
+        val line = noteLine()
+        if (line != null) { set(note, line); note.visibility = View.VISIBLE } else note.visibility = View.GONE
+        set(muteLabel, if (s?.optBoolean("mu") == true) "Unmute Captain" else "Mute Captain")
+        val pl = places().map { it.first }.filter { !it.equals("home", ignoreCase = true) }
+        chips.forEachIndexed { i, (c, t) ->
+            val name = pl.getOrNull(i)
+            chipNames[i] = name
+            c.visibility = if (name != null) View.VISIBLE else View.INVISIBLE
+            set(t, name?.replaceFirstChar { it.titlecase(Locale.UK) } ?: "")
+            c.contentDescription = name?.let { "Go to $it" } ?: ""
+        }
+        (chips[0].first.parent as View).visibility = if (pl.isEmpty()) View.GONE else View.VISIBLE
+        (chips[2].first.parent as View).visibility = if (pl.size <= 2) View.GONE else View.VISIBLE
+        walk.visibility = if (LinkService.prefs(this).contains(LinkService.K_CAR_AT)) View.VISIBLE else View.GONE
 
         // The Pixel's own battery: the sticky broadcast, no receiver kept.
         registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED), RECEIVER_NOT_EXPORTED)?.let { b ->
@@ -362,12 +553,6 @@ class MainActivity : Activity() {
             linkCheck.visibility = if (linked) View.VISIBLE else View.GONE
         }
 
-        val on = controls()
-        quick.alpha = if (on) 1f else 0.35f
-        for (i in 0 until quick.childCount) (quick.getChildAt(i) as ViewGroup).getChildAt(0).isEnabled = on
-        val line = actedLine()
-        if (line != null) { set(note, line); note.visibility = View.VISIBLE } else note.visibility = View.GONE
-
         set(where, place ?: "—")
         val pt = s?.optLong("pt", 0L) ?: 0L
         set(whereNote, when {
@@ -379,199 +564,190 @@ class MainActivity : Activity() {
         val sl = s?.optInt("sl", -1) ?: -1
         set(limit, if (sl > 0) sl.toString() else "—")
         set(limitNote, if (sl > 0 && s?.optInt("lm", -1) == sl) "Road limit" else if (sl > 0) "Your alert" else "")
-        val up = on && sl > 0 && Rules.step(sl, true) != null
-        val down = on && sl > 0 && Rules.step(sl, false) != null
-        limitUp.isEnabled = up; limitUp.alpha = if (up) 1f else 0.35f
-        limitDown.isEnabled = down; limitDown.alpha = if (down) 1f else 0.35f
     }
 
-    // ---- Map: Maps Static, only while the tab shows ----
+    // ---- Map (C3): one Maps SDK MapView, made in code on the first visit ----
 
-    private lateinit var mapImg: ImageView
+    private lateinit var mapFrame: FrameLayout
     private lateinit var mapNote: TextView
     private lateinit var mapTop: LinearLayout
     private lateinit var mapCount: TextView
+    private lateinit var pick: LinearLayout
+    private lateinit var pickName: TextView
+    private var pickQ: String? = null
     private lateinit var sheetTitle: TextView
     private lateinit var sheetSub: TextView
-    private lateinit var sheetEta: TextView
-    private lateinit var sheetTraffic: TextView
-    private lateinit var sheetCar: TextView
+    private lateinit var search: EditText
+    private lateinit var results: LinearLayout
+    private lateinit var recents: LinearLayout
+    private var recentsShown: List<String>? = null
+    private var mapView: MapView? = null
+    private var gmap: GoogleMap? = null
+    private var carMarker: Marker? = null
+    private val placeMarkers = ArrayList<Marker>()
+    private var markersFor = ""
+    private var follow = true // the camera follows the car until a finger moves the map; a tap on the car resumes it
 
     private fun map(): View {
-        val f = FrameLayout(this).apply { setBackgroundColor(0xFFE9ECEF.toInt()) }
-        mapImg = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; contentDescription = "Map around the car" }
-        f.addView(mapImg, FrameLayout.LayoutParams(-1, -1))
-        mapNote = text(this, 14f, 500, Ui.INK3).apply { gravity = Gravity.CENTER; setPadding(dp(this@MainActivity, 32), 0, dp(this@MainActivity, 32), dp(this@MainActivity, 200)) }
-        f.addView(mapNote, FrameLayout.LayoutParams(-1, -1))
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        mapFrame = FrameLayout(this).apply { setBackgroundColor(0xFFE9ECEF.toInt()) }
+        mapNote = text(this, 14f, 500, Ui.INK3).apply { gravity = Gravity.CENTER; setPadding(dp(this@MainActivity, 32), 0, dp(this@MainActivity, 32), 0) }
+        mapFrame.addView(mapNote, FrameLayout.LayoutParams(-1, -1))
         mapTop = LinearLayout(this).apply { gravity = Gravity.CENTER_HORIZONTAL }
         mapCount = text(this, 14f, 600, tnum = true).apply {
             gravity = Gravity.CENTER; setPadding(dp(this@MainActivity, 20), 0, dp(this@MainActivity, 20), 0)
             background = Ui.shape(this@MainActivity, 0xFFFFFFFF.toInt(), 22); Ui.soft(this, 6)
         }
         mapTop.addView(mapCount, lp(this, -2, 44))
-        f.addView(mapTop, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
+        mapFrame.addView(mapTop, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
+        // A tapped marker's sheet: its name and Go (a pinned go: one tap at any speed).
+        pick = Ui.card(this, vertical = false).apply { gravity = Gravity.CENTER_VERTICAL; visibility = View.GONE }
+        pickName = text(this, 17f, 700).apply { maxLines = 2 }
+        pick.addView(pickName, lp(this, 0, -2, 1f))
+        pick.addView(gated(Ui.pill(this, "Go", 56, 16f).apply { setOnClickListener { pickQ?.let { send("go", it, go = true) }; pick.visibility = View.GONE } })
+            { pickQ?.let { act("go", it) } == true }, lp(this, 96, 56))
+        mapFrame.addView(pick, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { setMargins(dp(this@MainActivity, 16), 0, dp(this@MainActivity, 16), dp(this@MainActivity, 16)) })
+        col.addView(mapFrame, lp(this, -1, 0, 1.2f))
 
-        val sheet = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = Ui.shape(this@MainActivity, 0xFFFFFFFF.toInt(), 28); Ui.soft(this, 12)
-            setPadding(dp(this@MainActivity, 20), dp(this@MainActivity, 20), dp(this@MainActivity, 20), dp(this@MainActivity, 20))
+        val (sv, panel) = page()
+        sheetTitle = text(this, 20f, 700).apply { maxLines = 2 }
+        sheetSub = text(this, 13f, color = Ui.INK2, tnum = true)
+        panel.addView(sheetTitle, lp(this, -1, -2, top = 8)); panel.addView(sheetSub, lp(this, -1, -2, top = 2))
+        // Search (parked only: it's typing): Android's Geocoder, then a pinned go for the picked result.
+        search = gated(field("Search a place", 80), link = false) { !driving() }
+        search.setOnEditorActionListener { _, _, _ -> find(); true }
+        val find = gated(big(R.drawable.ic_map, "Search") { find() }, link = false) { !driving() }
+        fieldRow(panel, search, find)
+        results = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        panel.addView(results)
+        label(panel, "Recent")
+        recents = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        panel.addView(recents)
+        col.addView(sv, lp(this, -1, 0, 1f))
+        return col
+    }
+
+    /** The API key is a build input (MAPS_SDK_KEY); without it there is no map, only a note. */
+    private val hasMapsKey by lazy { // fixed for the install: read once, not every second in Settings
+        try {
+            packageManager.getApplicationInfo(packageName, PackageManager.ApplicationInfoFlags.of(PackageManager.GET_META_DATA.toLong()))
+                .metaData?.getString("com.google.android.geo.API_KEY").orEmpty().isNotBlank()
+        } catch (e: PackageManager.NameNotFoundException) { false }
+    }
+
+    private fun makeMap() {
+        if (mapView != null) return
+        if (!hasMapsKey) { set(mapNote, "This build has no Maps key (MAPS_SDK_KEY, see LINK.md)"); return }
+        // Satellite with road names (Uvin, 2026-12-21), no toolbar: nothing here opens another app by surprise.
+        val v = MapView(this, GoogleMapOptions().mapType(GoogleMap.MAP_TYPE_HYBRID).mapToolbarEnabled(false).zoomControlsEnabled(false))
+        mapFrame.addView(v, 0, FrameLayout.LayoutParams(-1, -1))
+        v.onCreate(mapState); mapState = null
+        if (started) v.onStart()
+        if (resumed) v.onResume()
+        mapView = v
+        v.getMapAsync { g ->
+            gmap = g
+            g.setOnCameraMoveStartedListener { if (it == GoogleMap.OnCameraMoveStartedListener.REASON_GESTURE) follow = false }
+            // true: no default info window and no animated camera move (rule 5 map exception: moveCamera only).
+            g.setOnMarkerClickListener { m ->
+                if (m == carMarker) { follow = true; g.moveCamera(CameraUpdateFactory.newLatLng(m.position)); pick.visibility = View.GONE }
+                else { pickQ = Rules.goQ(m.position.latitude, m.position.longitude, m.title); set(pickName, m.title.orEmpty()); pick.visibility = View.VISIBLE; gate() }
+                true
+            }
+            g.setOnMapClickListener { pick.visibility = View.GONE }
+            markersFor = ""
+            mapRefresh()
         }
-        val top = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        val tcol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        sheetTitle = text(this, 22f, 700).apply { maxLines = 2 }
-        sheetSub = text(this, 13f, color = Ui.INK2)
-        tcol.addView(sheetTitle); tcol.addView(sheetSub, lp(this, -2, -2, top = 2))
-        top.addView(tcol, lp(this, 0, -2, 1f))
-        sheetEta = text(this, 16f, 700, tnum = true).apply { gravity = Gravity.CENTER; background = Ui.shape(this@MainActivity, Ui.BUTTON, 32, Ui.LINE) }
-        top.addView(sheetEta, lp(this, 64, 64))
-        sheet.addView(top)
-        fun row(label: String): TextView {
-            val r = LinearLayout(this)
-            r.addView(text(this, 13f, color = Ui.INK3, s = label), lp(this, 0, -2, 1f))
-            val v = text(this, 13f, 600, tnum = true)
-            r.addView(v)
-            sheet.addView(r, lp(this, -1, -2, top = 10))
-            return v
-        }
-        sheetTraffic = row("Traffic delay")
-        sheetCar = row("Car")
-        f.addView(sheet, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { setMargins(dp(this@MainActivity, 16), 0, dp(this@MainActivity, 16), dp(this@MainActivity, 16)) })
-        return FrameLayout(this).apply { addView(f, FrameLayout.LayoutParams(-1, -1)) }
     }
 
     private fun mapRefresh() {
         val s = snap
-        val n = LinkService.places?.length() ?: 0
-        set(mapCount, if (n == 1) "1 saved place" else "$n saved places")
+        val pl = places()
+        set(mapCount, if (pl.size == 1) "1 saved place" else "${pl.size} saved places")
         val d = str(s, "d")
         set(sheetTitle, d ?: "No destination")
-        set(sheetSub, if (d != null) "Destination on the car" else "Set one in the car or from Telegram")
         val tf = if (s?.has("tf") == true) s.optInt("tf", -1) else -1
-        set(sheetEta, if (tf > 0) "+$tf\nmin" else "—")
-        set(sheetTraffic, when { tf < 0 -> "—"; tf == 0 -> "None"; else -> "+$tf min" })
-        set(sheetCar, when { !LinkService.connected -> "No link"; s == null -> "Linked"; driving() -> "In flight"; else -> "Parked" })
-        if (resumed) mapTick()
-    }
-
-    private var mapBmp: Bitmap? = null
-    private var mapLa = 0.0; private var mapLo = 0.0; private var mapPlaces = ""
-    private var mapBusy = false
-    private var mapAt = 0L
-    @Volatile private var mapConn: HttpURLConnection? = null
-    @Volatile private var mapGen = 0 // a fetch started before the tab hid is dropped; read by the worker too
-
-    /** Main thread, while the Map tab shows. A new image only when the car moved 200 m or the places changed. */
-    private fun mapTick() {
-        if (mapBusy || mapImg.width == 0) return
-        val s = snap
+        val eta = s?.optLong("eta", 0L) ?: 0L
+        set(sheetSub, listOfNotNull(
+            when { !LinkService.connected -> "No link"; s == null -> "Linked"; driving() -> "In flight"; else -> "Parked" },
+            if (d != null && eta > 0) "${Rules.etaMin(eta, System.currentTimeMillis())} min" else null,
+            Rules.traffic(tf)).joinToString(" · "))
+        recentsRefresh()
+        for (box in listOf(results, recents)) for (i in 0 until box.childCount) { // their Go buttons: tag = the go's q
+            val go = (box.getChildAt(i) as? ViewGroup)?.getChildAt(1) ?: continue // a plain note row has none
+            val e = LinkService.connected && snap != null && act("go", go.tag as String)
+            go.isEnabled = e; go.alpha = if (e) 1f else 0.35f
+        }
+        val g = gmap ?: return
+        // In flight: no pinch, twist or tilt (two-finger work while driving); a one-finger drag still pans.
+        val still = s?.optString("s") != "driving"
+        g.uiSettings.let { if (it.isZoomGesturesEnabled != still) { it.isZoomGesturesEnabled = still; it.isRotateGesturesEnabled = still; it.isTiltGesturesEnabled = still } }
         val la = s?.optDouble("la", Double.NaN) ?: Double.NaN
         val lo = s?.optDouble("lo", Double.NaN) ?: Double.NaN
-        val car = !la.isNaN() && !lo.isNaN()
-        val pl = LinkService.places?.toString().orEmpty()
-        if (!car && pl.length <= 2) { if (mapBmp == null) set(mapNote, "Waiting for the car's position"); return }
-        if (!Vault.has(this, LinkService.K_MAPS)) { if (mapBmp == null) set(mapNote, "The map needs the maps key (adb, see LINK.md)"); return }
-        if (mapBmp != null && pl == mapPlaces && (!car || moved(la, lo) < 200f)) return
-        val w = (mapImg.width / resources.displayMetrics.density).toInt().coerceIn(100, 640)
-        val h = (mapImg.height / resources.displayMetrics.density).toInt().coerceIn(100, 640)
-        val url = mapUrl(if (car) la else null, lo, w, h)
-        // The cached file is reused after a restart when the rounded spot and the places still match (prefs hold a hash, no coordinates).
-        val sig = sha(String.format(Locale.US, "%.3f,%.3f|%s|%dx%d|hybrid", la, lo, pl, w, h)) // the map type too: no stale street map
-        val file = File(cacheDir, "map.png")
-        val gen = ++mapGen
-        if (mapBmp == null && file.exists() && LinkService.prefs(this).getString("map_sig", null) == sig) {
-            mapBusy = true
-            Thread({
-                val b = BitmapFactory.decodeFile(file.path)
-                runOnUiThread { mapBusy = false; if (b != null && gen == mapGen) mapShow(b, la, lo, pl) }
-            }, "link-map").start()
-            return
-        }
-        val now = SystemClock.elapsedRealtime()
-        if (mapAt != 0L && now - mapAt < 60_000) return
-        val p = LinkService.prefs(this)
-        val today = LocalDate.now().toString()
-        val n = Rules.mapsTake(p.getString("map_day", null), p.getInt("map_n", 0), today) ?: return // 50 a day, or refused today
-        p.edit().putString("map_day", today).putInt("map_n", n).apply()
-        mapBusy = true; mapAt = now
-        val app = applicationContext
-        Thread({
-            var bmp: Bitmap? = null
-            val key = Vault.get(app, LinkService.K_MAPS)?.let { String(it) } // the Keystore, off the main thread
-            if (key != null && gen == mapGen) { // hidden during the Keystore unwrap: no request
-                var c: HttpURLConnection? = null
-                try {
-                    c = URL(url + "&key=" + URLEncoder.encode(key, "UTF-8")).openConnection() as HttpURLConnection
-                    mapConn = c
-                    if (gen != mapGen) throw IOException("hidden") // hidden before mapConn was set, so mapHidden couldn't cut it
-                    c.connectTimeout = 3000; c.readTimeout = 3000
-                    // The key is restricted to this package and the release signing certificate (LINK.md › Map tab).
-                    c.setRequestProperty("X-Android-Package", app.packageName)
-                    certSha1()?.let { c.setRequestProperty("X-Android-Cert", it) }
-                    val code = c.responseCode
-                    if (code == 200) {
-                        val bytes = c.inputStream.use { it.readBytes() }
-                        bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                        if (bmp != null) { file.writeBytes(bytes); p.edit().putString("map_sig", sig).apply() }
-                    } else {
-                        Log.i(LinkService.TAG, "map: HTTP $code") // the code only: the URL holds the key and coordinates
-                        if (code == 403 || code == 429) p.edit().putString("map_day", today).putInt("map_n", Rules.MAPS_A_DAY).apply() // not again today
-                    }
-                } catch (e: IOException) {
-                    Log.i(LinkService.TAG, "map skipped: ${e.javaClass.simpleName}") // offline or hidden: keep what's shown
-                } finally {
-                    c?.disconnect(); mapConn = null
-                }
-            }
-            runOnUiThread { mapBusy = false; bmp?.let { if (gen == mapGen) mapShow(it, la, lo, pl) } }
-        }, "link-map").start()
-    }
-
-    private fun mapShow(b: Bitmap, la: Double, lo: Double, pl: String) {
-        mapBmp = b; mapLa = la; mapLo = lo; mapPlaces = pl
-        mapImg.setImageBitmap(b)
-        set(mapNote, "")
-    }
-
-    /** The tab hid or the app paused: cut a request in flight, so no network runs while hidden. */
-    private fun mapHidden() {
-        mapGen++
-        mapConn?.let { c -> Thread({ c.disconnect() }, "link-map-stop").start() }
-    }
-
-    private fun moved(la: Double, lo: Double): Float {
-        val r = FloatArray(1)
-        Location.distanceBetween(mapLa, mapLo, la, lo, r)
-        return r[0]
-    }
-
-    /** Day style; the car as a black marker, each place a white marker with its first letter (Static Maps labels are one A-Z or 0-9). */
-    private fun mapUrl(la: Double?, lo: Double, w: Int, h: Int): String {
-        // Satellite with road names (Uvin, 2026-12-21). JPEG: a satellite PNG is several times the bytes, on mobile data.
-        val b = StringBuilder("https://maps.googleapis.com/maps/api/staticmap?scale=2&format=jpg&maptype=hybrid&size=${w}x$h")
-        if (la != null) b.append(String.format(Locale.US, "&center=%.5f,%.5f&zoom=16", la, lo))
-        listOf("feature:poi|visibility:off", "feature:transit|visibility:off").forEach { b.append("&style=").append(enc(it)) } // roads, not shops
-        LinkService.places?.let { arr ->
-            for (i in 0 until minOf(arr.length(), 20)) {
-                val o = arr.optJSONObject(i) ?: continue
-                val pla = o.optDouble("la", Double.NaN); val plo = o.optDouble("lo", Double.NaN)
-                if (pla.isNaN() || plo.isNaN()) continue
-                val c = o.optString("n").firstOrNull()?.uppercaseChar()?.takeIf { it in 'A'..'Z' || it in '0'..'9' }
-                b.append("&markers=").append(enc(String.format(Locale.US, "size:mid|color:0xffffff|%s%.5f,%.5f", c?.let { "label:$it|" } ?: "", pla, plo)))
+        if (!la.isNaN() && !lo.isNaN()) {
+            val at = LatLng(la, lo)
+            val m = carMarker
+            // At most once a second (this tick), and only when the car moved: the 1 Hz redraw lessons.md 2026-12-22 allows.
+            if (m == null) {
+                carMarker = g.addMarker(MarkerOptions().position(at).title("The car").icon(BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_AZURE)))
+                g.moveCamera(CameraUpdateFactory.newLatLngZoom(at, 15f))
+            } else if (m.position != at) {
+                m.position = at
+                if (follow) g.moveCamera(CameraUpdateFactory.newLatLng(at))
             }
         }
-        if (la != null) b.append("&markers=").append(enc(String.format(Locale.US, "size:mid|color:0x111418|%.5f,%.5f", la, lo)))
-        return b.toString()
+        val key = LinkService.places?.toString().orEmpty()
+        if (key != markersFor) { // rebuilt only when the car's places change
+            markersFor = key
+            placeMarkers.forEach { it.remove() }; placeMarkers.clear()
+            for ((n, pla, plo) in pl) g.addMarker(MarkerOptions().position(LatLng(pla, plo)).title(n.replaceFirstChar { it.titlecase(Locale.UK) }))?.let { placeMarkers += it }
+            if (carMarker == null) pl.firstOrNull()?.let { g.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(it.second, it.third), 13f)) }
+        }
+        set(mapNote, if (carMarker == null && pl.isEmpty()) "Waiting for the car's position" else "")
     }
 
-    private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
-    private fun sha(s: String) = MessageDigest.getInstance("SHA-256").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
+    /** A row with a label and a Go button whose tag is the go's q (mapRefresh greys it by DriveActs). */
+    private fun goRow(label: String, q: String) = LinearLayout(this).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        addView(text(this@MainActivity, 14f, 500, s = label).apply { maxLines = 2 }, lp(this@MainActivity, 0, -2, 1f))
+        addView(Ui.pill(this@MainActivity, "Go", 52, 15f).apply { tag = q; setOnClickListener { send("go", q, go = true) } },
+            lp(this@MainActivity, 88, 52).apply { marginStart = dp(this@MainActivity, 10) })
+        setPadding(0, dp(this@MainActivity, 6), 0, dp(this@MainActivity, 6))
+    }
 
-    /** The signing certificate's SHA-1, upper-case hex without colons, as Google's Android key restriction expects. */
-    private fun certSha1(): String? = try {
-        packageManager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong()))
-            .signingInfo?.apkContentsSigners?.firstOrNull()
-            ?.let { MessageDigest.getInstance("SHA-1").digest(it.toByteArray()).joinToString("") { b -> "%02X".format(b) } }
-    } catch (e: PackageManager.NameNotFoundException) { null }
+    private fun recentsRefresh() {
+        val list = LinkService.recents(this)
+        if (list == recentsShown) return
+        recentsShown = list
+        recents.removeAllViews()
+        if (list.isEmpty()) recents.addView(text(this, 13f, color = Ui.INK3, s = "Places you send to the car show here"), lp(this, -2, -2, top = 6))
+        else list.forEach { recents.addView(goRow(Rules.goName(it).ifEmpty { "Pinned place" }, it)) }
+    }
+
+    /** Geocoder (Android's, on the Pixel), 5 results; parked only. Its callback runs on a binder thread. */
+    private fun find() {
+        val t = search.text.toString().trim()
+        if (t.isEmpty() || driving()) return
+        getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(search.windowToken, 0)
+        results.removeAllViews()
+        if (!Geocoder.isPresent()) { results.addView(text(this, 13f, color = Ui.INK3, s = "No geocoder on this phone")); return }
+        Geocoder(this).getFromLocationName(t, 5, object : Geocoder.GeocodeListener {
+            override fun onGeocode(list: MutableList<Address>) = runOnUiThread { showResults(list) }
+            override fun onError(msg: String?) = runOnUiThread { showResults(emptyList()) } // offline, most likely
+        })
+    }
+
+    private fun showResults(list: List<Address>) {
+        if (isDestroyed) return
+        results.removeAllViews()
+        if (list.isEmpty()) { results.addView(text(this, 13f, color = Ui.INK3, s = "Nothing found (offline?)"), lp(this, -2, -2, top = 6)); return }
+        for (a in list) {
+            val line = a.getAddressLine(0) ?: a.featureName ?: continue
+            val name = a.featureName?.takeIf { it.isNotBlank() && !it.all(Char::isDigit) } ?: line
+            results.addView(goRow(line.take(80), Rules.goQ(a.latitude, a.longitude, name)))
+        }
+        mapRefresh()
+    }
 
     // ---- Car systems ----
 
@@ -695,6 +871,7 @@ class MainActivity : Activity() {
         row(list, "hotspot", R.drawable.ic_wifi, "Hotspot always on") { hotspotSettings() }
         row(list, "charge", R.drawable.ic_bolt, "Charging limit 80%") { open(Intent(Intent.ACTION_POWER_USAGE_SUMMARY)) }
         row(list, "mic", R.drawable.ic_mic, "Microphone") { ask(Manifest.permission.RECORD_AUDIO) }
+        row(list, "cam", R.drawable.ic_shield, "Camera") { ask(Manifest.permission.CAMERA) }
         row(list, "cal", R.drawable.ic_pin, "Calendar") { ask(Manifest.permission.READ_CALENDAR) }
         col.addView(list, lp(this, -1, -2, top = 14))
 
@@ -705,8 +882,27 @@ class MainActivity : Activity() {
         }
         row(keys, "gemini", R.drawable.ic_key, "Captain Aqua key", null)
         row(keys, "bot", R.drawable.ic_send, "Telegram bot token", null)
-        row(keys, "maps", R.drawable.ic_map, "Maps key", null)
+        row(keys, "maps", R.drawable.ic_map, "Maps SDK key", null)
         col.addView(keys, lp(this, -1, -2, top = 14))
+
+        // 0.10: the AI on the charger. Switches are prefs; LinkService hears the change and Ai.update() follows.
+        val ai = Ui.card(this).apply { setPadding(dp(this@MainActivity, 16), dp(this@MainActivity, 16), dp(this@MainActivity, 16), dp(this@MainActivity, 4)) }
+        ai.addView(text(this, 15f, 600, s = "Full Power"), lp(this, -2, -2).apply { bottomMargin = dp(this@MainActivity, 8) })
+        row(ai, "full", R.drawable.ic_bolt, "Full Power", null)
+        row(ai, "eye", R.drawable.ic_shield, "Guardian Eye") { flip(Ai.K_EYE, true) }
+        row(ai, "siren", R.drawable.ic_speaker, "Siren Alert") { flip(Ai.K_SIREN, true) }
+        row(ai, "vision", R.drawable.ic_car, "Pixel Vision") {
+            if (LinkService.prefs(this).getBoolean(Ai.K_ROAD, false)) flip(Ai.K_VISION, false) else cameraCheck()
+        }
+        row(ai, "check", R.drawable.ic_check, "Camera check") { cameraCheck() }
+        col.addView(ai, lp(this, -1, -2, top = 14))
+
+        // 1.0 Part I and 0.11: both run with no screen of their own; these are their only controls.
+        val more = Ui.card(this).apply { setPadding(dp(this@MainActivity, 16), dp(this@MainActivity, 16), dp(this@MainActivity, 16), dp(this@MainActivity, 4)) }
+        more.addView(text(this, 15f, 600, s = "Messages and Leave-by"), lp(this, -2, -2).apply { bottomMargin = dp(this@MainActivity, 8) })
+        row(more, "msgs", R.drawable.ic_send, "Messages to the car") { open(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+        row(more, "leave", R.drawable.ic_car, "Leave-by") { flip(LeaveByReceiver.K_ON, true); LeaveByReceiver.kick(this) }
+        col.addView(more, lp(this, -1, -2, top = 14))
 
         val foot = Ui.card(this, vertical = false).apply { gravity = Gravity.CENTER_VERTICAL }
         val fcol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -768,13 +964,54 @@ class MainActivity : Activity() {
         rowState("hotspot", if (LinkService.hotspot) "On now · keep \"Turn off automatically\" off" else "Turn on, and \"Turn off automatically\" off", LinkService.hotspot, "Open ›")
         rowState("charge", "Kinder to the battery in heat", false, "Open ›") // not readable by an app: never counted
         rowState("mic", "Optional: the car listens through the Pixel", granted(Manifest.permission.RECORD_AUDIO), "Optional")
-        rowState("cal", "Optional: the next event's place for the car", granted(Manifest.permission.READ_CALENDAR), "Optional")
+        rowState("cal", "Optional: the next event's place for the car, and Leave-by", granted(Manifest.permission.READ_CALENDAR), "Optional")
+        rowState("cam", "Optional: Guardian Eye and Pixel Vision", granted(Manifest.permission.CAMERA), "Optional")
+        aiRefresh()
         val plate = str(snap, "p")
         rowState("pair", if (!paired) "Not paired" else "Aqua One" + (plate?.let { " · $it" } ?: ""), false, "Pair again ›")
         fun key(id: String, k: String, sub: String) = rowState(id, if (Vault.has(this, k)) sub else "Not set · by adb only", Vault.has(this, k), "")
         key("gemini", LinkService.K_GEMINI, "Saved in the Keystore")
         key("bot", LinkService.K_BOT, if (LinkService.prefs(this).getBoolean(LinkService.K_BOT_SENT, false)) "Sent to the car" else "Saved, goes to the car on the next link")
-        key("maps", LinkService.K_MAPS, "Saved in the Keystore")
+        val maps = hasMapsKey // a build input now (MAPS_SDK_KEY), not an adb extra
+        rowState("maps", if (maps) "In this build, for the Map tab" else "Not in this build: MAPS_SDK_KEY", maps, "")
+    }
+
+    private fun aiRefresh() {
+        val p = LinkService.prefs(this)
+        val heat = getSystemService(PowerManager::class.java).currentThermalStatus
+        val road = p.getBoolean(Ai.K_ROAD, false)
+        rowState("full", when {
+            Ai.state.isNotEmpty() -> Ai.state
+            !granted(Manifest.permission.CAMERA) && !granted(Manifest.permission.RECORD_AUDIO) -> "Allow the camera or microphone above"
+            !Ai.plugged(this) -> "Runs on the charger while the car is linked"
+            !Thermal.fullPower(true, heat) -> "Paused: the Pixel is too hot"
+            !LinkService.connected -> "Waits for the car"
+            else -> "Open Aqua One Link to start Full Power"
+        }, Ai.state.isNotEmpty(), "")
+        fun on(k: String, def: Boolean) = if (p.getBoolean(k, def)) "On" else "Off"
+        rowState("eye", "Front camera: eyes and head at speed. Never stored or sent", false, on(Ai.K_EYE, true))
+        rowState("siren", "Hears sirens at speed. Never recorded", false, on(Ai.K_SIREN, true))
+        rowState("vision", if (road) "Back camera: collision warning and speed signs" else "Do the camera check first", false,
+            if (road) on(Ai.K_VISION, false) else "Check ›")
+        rowState("check", if (road) "Road visible" else "Parked only: aim the back camera at the road", road, "Open ›")
+        val msgs = getSystemService(android.app.NotificationManager::class.java)
+            .isNotificationListenerAccessGranted(android.content.ComponentName(this, MsgListener::class.java))
+        rowState("msgs", if (msgs) "WhatsApp, Messages, Telegram: the sender, the text only when the car asks" else "Allow notification access",
+            msgs, "Open ›")
+        rowState("leave", if (granted(Manifest.permission.READ_CALENDAR)) "Telegram and a notification 60 and 20 min before an event with a place"
+            else "Allow the calendar above", false, on(LeaveByReceiver.K_ON, true))
+    }
+
+    private fun flip(k: String, def: Boolean) {
+        val p = LinkService.prefs(this)
+        p.edit().putBoolean(k, !p.getBoolean(k, def)).apply()
+        refresh()
+    }
+
+    /** Parked only: the preview moves (rule 5). The check itself closes once the car drives. */
+    private fun cameraCheck() {
+        if (driving()) { Toast.makeText(this, "Parked only", Toast.LENGTH_SHORT).show(); return }
+        open(Intent(this, CameraCheckActivity::class.java))
     }
 
     /** One permission at a time, in the order Android needs: precise location, then all the time, then the rest. */
@@ -804,5 +1041,5 @@ class MainActivity : Activity() {
     private fun unrestricted() =
         open(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
 
-    private companion object { const val OK = 0; const val BAD = 1; const val OFF = 2 }
+    private companion object { const val OK = 0; const val BAD = 1; const val OFF = 2; const val MAPS = "com.google.android.apps.maps" }
 }

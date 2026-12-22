@@ -82,7 +82,8 @@ object Share {
  */
 object DriveActs {
     val ANY_SPEED = setOf("home", "status", "brief", "lim", "talk", "mute")
-    val PARKED = setOf("say", "sp", "fuel", "done", "spin", "yt")
+    // welcome: LINK.md › 1.0 lists it as parked (the name was typed); without it the Drive tab's guest box never enables.
+    val PARKED = setOf("say", "sp", "fuel", "done", "spin", "yt", "welcome")
 
     /**
      * [a] with [q] while [driving]: ANY_SPEED always, PARKED only parked. `go` to "@lat,lng Name", "home" or a saved
@@ -152,6 +153,20 @@ object LeaveBy {
     /** 60 or 20 when [now] is in [start − N min, start − N min + 5 min) and N is not in [done], else null. */
     fun due(startMs: Long, now: Long, done: Set<Int>): Int? =
         CHECKS_MIN.firstOrNull { n -> n !in done && now - (startMs - n * 60_000L) in 0 until CHECK_WINDOW_MS }
+
+    const val TICK_MS = 15 * 60_000L // the calendar scan while nothing is near
+    const val EXACT_MS = 6 * 60_000L // an inexact alarm fires up to 3/4 of its delay late: 6 min out, it still lands in the 5 min window
+
+    /**
+     * The next alarm (wall clock) for the check minutes in [checks] (start − N min, not done). Over [EXACT_MS] away: half the
+     * way there (at most [TICK_MS]), so even 3/4 late it lands before the minute; within it: the minute itself. Never
+     * under a minute from [now], so a stale minute can't spin.
+     */
+    fun wake(checks: List<Long>, now: Long): Long {
+        val t = checks.filter { it > now }.minOrNull() ?: return now + TICK_MS
+        val at = if (t - now <= EXACT_MS) t else now + minOf(TICK_MS, (t - now) / 2)
+        return maxOf(at, now + 60_000L)
+    }
 
     /** "Leave by 08:15 for Dentist at 09:00 (40 min)", 24-hour clock in [zone]. */
     fun line(title: String, leaveMs: Long, startMs: Long, driveMin: Int, zone: ZoneId): String =
@@ -260,7 +275,8 @@ class Fatigue {
         return "distract"
     }
 
-    private fun reset() { closedSince = null; longFired = false; awaySince = null; awayFired = false }
+    /** The below-speed reset; public so Ai can apply it to a frame it skips unread below [MIN_KMH] (no face model run). */
+    fun reset() { closedSince = null; longFired = false; awaySince = null; awayFired = false }
 
     private fun median(v: List<Float>): Float {
         val s = v.sorted()
@@ -283,7 +299,8 @@ class Fatigue {
 }
 
 /** Siren Alert (0.10): YAMNet siren score in two windows in a row at speed, not paused (Captain listening), then a cooldown. */
-class SirenGate(private val threshold: Float = 0.5f, private val minKmh: Float = 10f, private val cooldownMs: Long = 60_000L) {
+// minKmh is public: Ai skips the classifier below it.
+class SirenGate(private val threshold: Float = 0.5f, val minKmh: Float = 10f, private val cooldownMs: Long = 60_000L) {
     private var prevHot = false
     private var lastFire: Long? = null
 
@@ -298,6 +315,9 @@ class SirenGate(private val threshold: Float = 0.5f, private val minKmh: Float =
         prevHot = false // the next alert needs a fresh pair
         return true
     }
+
+    /** A skipped (slow) stretch breaks the pair: one hot window before it and one after must not fire (review 2026-12-22). */
+    fun reset() { prevHot = false }
 }
 
 /**
@@ -372,5 +392,21 @@ class Signs {
         val LIMITS = setOf(40, 50, 60, 70, 80, 100)
         const val PAIR_MS = 3000L
         const val REPEAT_MS = 30_000L
+    }
+}
+
+/**
+ * The same alert `k` at most every 10 s from the Pixel (LINK.md › alert), the car's AlertGate mirrored. Synchronized:
+ * Guardian Eye, Vision and the siren feed it from their own threads. Per k only, so a fatigue 2 inside 10 s of a fatigue 1 waits.
+ */
+class AlertGate(private val gapMs: Long = 10_000L) {
+    private val last = HashMap<String, Long>()
+
+    /** True (and the clock restarts) when [k] was never allowed or last allowed [gapMs] or more ago; a refusal leaves the clock alone. */
+    @Synchronized fun allow(k: String, now: Long): Boolean {
+        val l = last[k]
+        if (l != null && now - l < gapMs) return false
+        last[k] = now
+        return true
     }
 }

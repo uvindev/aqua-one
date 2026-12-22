@@ -92,7 +92,7 @@ class Rules10Test {
 
     @Test fun driveActSets() {
         assertEquals(setOf("home", "status", "brief", "lim", "talk", "mute"), DriveActs.ANY_SPEED)
-        assertEquals(setOf("say", "sp", "fuel", "done", "spin", "yt"), DriveActs.PARKED)
+        assertEquals(setOf("say", "sp", "fuel", "done", "spin", "yt", "welcome"), DriveActs.PARKED)
         for (a in DriveActs.ANY_SPEED) { assertTrue(DriveActs.enabled(a, "", true, emptySet())); assertTrue(DriveActs.enabled(a, "", false, emptySet())) }
         for (a in DriveActs.PARKED) { assertFalse(DriveActs.enabled(a, "x", true, emptySet())); assertTrue(DriveActs.enabled(a, "x", false, emptySet())) }
         assertFalse(DriveActs.enabled("reboot", "", false, emptySet()))
@@ -151,6 +151,22 @@ class Rules10Test {
         assertNull(LeaveBy.due(s, s - 15 * m, emptySet()))
         assertNull(LeaveBy.due(s, s - 20 * m, setOf(60, 20)))
         assertNull(LeaveBy.due(s, s, emptySet()))
+    }
+
+    @Test fun leaveByWake() {
+        val m = 60_000L
+        val now = 1_000_000_000L
+        assertEquals(now + 15 * m, LeaveBy.wake(emptyList(), now))
+        assertEquals(now + 15 * m, LeaveBy.wake(listOf(now - m), now)) // a past minute is not waited for
+        assertEquals(now + 15 * m, LeaveBy.wake(listOf(now + 120 * m), now)) // far: the 15 min tick
+        assertEquals(now + 10 * m, LeaveBy.wake(listOf(now + 20 * m), now)) // half way
+        assertEquals(now + 6 * m, LeaveBy.wake(listOf(now + 6 * m), now)) // near: the minute itself
+        assertEquals(now + m, LeaveBy.wake(listOf(now + 10_000L), now)) // never under a minute
+        assertEquals(now + 5 * m, LeaveBy.wake(listOf(now + 40 * m, now + 5 * m), now)) // the earliest
+        // Half way, even fired 3/4 late, never passes the minute: now + 1.75 × (t − now) / 2 < t.
+        val t = now + 14 * m
+        val w = LeaveBy.wake(listOf(t), now)
+        assertTrue(w + (w - now) * 3 / 4 < t)
     }
 
     @Test fun leaveByLine() {
@@ -464,5 +480,16 @@ class Rules10Test {
         assertEquals(Mic.SIREN, m.preempted()); assertEquals(Mic.TALK, m.preempted()); assertEquals(null, m.preempted())
         val f = Fatigue()
         for (t in 0L..40_000L step 100) assertEquals(null, f.feed(t, Float.NaN, true, 0.1f, 0.1f, 0f))
+    }
+
+    // ---- Alert gate (0.10)
+
+    @Test fun alertGateTenSecondsPerKind() {
+        val g = AlertGate()
+        assertTrue(g.allow("fatigue", 0))
+        assertFalse(g.allow("fatigue", 9_999)) // refused: the clock stays at 0
+        assertTrue(g.allow("siren", 5_000)) // another kind has its own clock
+        assertTrue(g.allow("fatigue", 10_000))
+        assertFalse(g.allow("fatigue", 19_999))
     }
 }

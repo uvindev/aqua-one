@@ -1,5 +1,7 @@
 package com.iamuvin.copilot.link
 
+import java.util.Locale
+
 /** Car sync rules from docs/LINK.md that need no Android, so the JVM tests cover them. */
 object Rules {
     /** The speed alert steps (LINK.md › Car sync). */
@@ -8,12 +10,35 @@ object Rules {
     /** The next step above [sl] (or below it when [up] is false), or null at the end. [sl] may be a road limit off the steps, like 60. */
     fun step(sl: Int, up: Boolean): Int? = if (up) LIMITS.firstOrNull { it > sl } else LIMITS.lastOrNull { it < sl }
 
-    const val MAPS_A_DAY = 50
+    /**
+     * A pinned go, "@lat,lng Name" (LINK.md › 1.0): one tap at any speed. Locale.US, as the car's parser needs a dot.
+     * The name loses brackets (the car's 32-bracket line limit) and line breaks, and is cut to 40 characters.
+     */
+    fun goQ(la: Double, lo: Double, name: String?): String {
+        val n = name?.let(::clean).orEmpty()
+        return String.format(Locale.US, "@%.5f,%.5f", la, lo) + if (n.isEmpty()) "" else " $n"
+    }
 
-    /** The Maps Static count after one more image today, or null when today's quota is used. A new [today] starts again. */
-    fun mapsTake(day: String?, n: Int, today: String): Int? {
-        val used = if (day == today) n else 0
-        return if (used >= MAPS_A_DAY) null else used + 1
+    /** Save place: the car's sp wants "lat,lng,Name". Null for a blank name or "home": sp from the Pixel is unconfirmed on the car and would replace Home. */
+    fun spQ(la: Double, lo: Double, name: String): String? {
+        val n = clean(name)
+        if (n.isEmpty() || n.equals("home", ignoreCase = true)) return null
+        return String.format(Locale.US, "%.5f,%.5f,%s", la, lo, n)
+    }
+
+    /** The name part of a go: after the coordinates of "@lat,lng Name", else the whole text. */
+    fun goName(q: String) = if (q.startsWith("@")) q.substringAfter(' ', "") else q
+
+    /** Recent destinations: [q] first, no repeat, at most [max]. */
+    fun recent(list: List<String>, q: String, max: Int) = (listOf(q) + list.filter { it != q }).take(max)
+
+    /** Whole minutes to [etaS] (unix s) from [nowMs], rounded up, never negative: the chip reads "1 min" until arrival. */
+    fun etaMin(etaS: Long, nowMs: Long) = ((etaS * 1000 - nowMs + 59_999) / 60_000).coerceAtLeast(0).toInt()
+
+    private fun clean(s: String): String {
+        val t = s.map { c -> when (c) { '[', '{' -> '('; ']', '}' -> ')'; else -> if (c.isISOControl()) ' ' else c } }.joinToString("")
+        val trimmed = t.trim().replace(Regex("\\s+"), " ")
+        return if (trimmed.codePointCount(0, trimmed.length) <= 40) trimmed else trimmed.substring(0, trimmed.offsetByCodePoints(0, 40)).trim()
     }
 
     /**

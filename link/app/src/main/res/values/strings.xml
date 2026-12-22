@@ -9,4 +9,5 @@
     <string name="paired">Paired with the car</string>
     <string name="pair_failed">Couldn\'t store the pairing. Try again.</string>
     <string name="bad_link">Not a pairing link</string>
+    <string name="road_visible">Road visible</string>
 </resources>
