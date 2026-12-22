@@ -2167,10 +2167,15 @@ class MainActivity : Activity() {
         val via = Roads.road?.name?.let { " via $it" }.orEmpty()
         val traffic = when { trafficMin >= 10 -> ", with heavy traffic"; trafficMin >= 5 -> ", with moderate traffic"; else -> "" }
         val wx = weatherLine?.takeIf { System.currentTimeMillis() - prefs.getLong("wx_at", 0L) < 2 * 3600_000L }
+        // A tap (pass, chip, ETA ring) is the driver asking: without replying, the 60 s no-repeat rule dropped a second
+        // briefing for the same place, so the pass did nothing at all (buttons_e2e A4, 2026-12-22).
+        val r = replying
+        replying = true
         if (sinhala()) speak(Sinhala.SEAT_BELT, id = FLIGHT) // its own line, so the Sinhala voice says it
         speak(listOfNotNull(Sinhala.SEAT_BELT.takeIf { !sinhala() },
             mins?.let { "Flight time to $flightLabel is $it minutes$via$traffic." } ?: "We're cleared for $flightLabel.",
             wx).joinToString(" "), id = FLIGHT)
+        replying = r
     }
 
     private fun searchMaps(q: String) {
