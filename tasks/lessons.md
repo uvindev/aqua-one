@@ -134,3 +134,5 @@ Dependency security check (no versions bumped; each bump is Uvin's call):
 - **SQLCipher:** not adopted. There is no database. Trip files are covered by the data-at-rest item (docs/PRODUCTION.md §3).
 - **Crashlytics, OpenTelemetry:** not adopted. No crash or analytics SDK. ML Kit's own usage metrics to Google are the one exception (docs/PRODUCTION.md §1 PRIVACY). Crash capture replaces them: the car's uncaught-exception handler goes to Telegram today. Exit-reason capture is not committed yet.
 - **Gemini Nano:** not adopted. It is not on the Pixel 8a.
+- **Library: MediaPipe Tasks Vision 1.5.0 + EfficientDet-Lite0 int8 (Link app, 1.0.0 final).** Reason: ML Kit's object detector has only coarse categories (no car, bus, truck, motorcycle), so the collision warning and the objs stream need a COCO model; MediaPipe's ObjectDetector runs it on-device and shares the native framework with tasks-audio (YAMNet) already in the app. ML Kit object detection is removed; ML Kit face detection and text recognition stay. The release APK went from 79.1 MB to 69.2 MB.
+
