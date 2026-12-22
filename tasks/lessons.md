@@ -120,3 +120,17 @@ Dependency security check (no versions bumped; each bump is Uvin's call):
 - **Root cause:** CameraX 1.7.0 throws UnsupportedOperationException on `unbind(UseCase)` while the camera mode is concurrent, and only `unbindAll()` resets the mode; a single-camera bind also leaves the mode stuck, so the pair never came back.
 - **Rule:** with CameraX, always `unbindAll()` and rebind the wanted set; never unbind a single use case. Read the library's behaviour (javap on the jar) before trusting an API on a device we can't test on yet.
 
+## 2026-12-22 Production guide: not adopted
+
+- **Compose, Material 3, Navigation Compose:** not adopted. Rule 2 allows platform APIs only, and the RK3326 must cold-start in under 1.5 s. The car is one activity of Views.
+- **Hilt, Koin:** not adopted. Rule 1 (no DI), rule 2, and the 1.5 s cold start.
+- **Room, DataStore:** not adopted by our code. Prefs and `filesDir` cover the data (docs/PRODUCTION.md §3). Room and WorkManager are already in the Link APK, but only transitively (merged manifest).
+- **MVVM/MVI layers:** not adopted. Rule 1, and one activity of Views needs no layer between the view and its data.
+- **Multiple modules:** not adopted. Two apps with one module each. More modules mean more build and startup cost for no reuse.
+- **Ktor, Retrofit:** not adopted. Rule 2 says `HttpURLConnection` with 3 s timeouts, and the 1.5 s cold start.
+- **Baseline and startup profiles:** not adopted. A sideloaded app needs androidx.profileinstaller and a macrobenchmark module. The car app has neither. The Link APK already has profileinstaller transitively. Measure only if the car's cold start goes over 1.5 s after the Maps SDK.
+- **Passkeys, OAuth, token rotation:** not adopted. There are no user accounts; keys are QR-paired (link v3) or provisioned over adb.
+- **Play Integrity:** not adopted. Neither app is on Play.
+- **SQLCipher:** not adopted. There is no database. Trip files are covered by the data-at-rest item (docs/PRODUCTION.md §3).
+- **Crashlytics, OpenTelemetry:** not adopted. No crash or analytics SDK. ML Kit's own usage metrics to Google are the one exception (docs/PRODUCTION.md §1 PRIVACY). Crash capture replaces them: the car's uncaught-exception handler goes to Telegram today. Exit-reason capture is not committed yet.
+- **Gemini Nano:** not adopted. It is not on the Pixel 8a.
