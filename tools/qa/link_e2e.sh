@@ -70,8 +70,9 @@ setup $SECRET 429; sleep 40; $A shell input tap 937 45; sleep 8
 check "429: the built-in offline line, no retry" "say | grep -q 'flight computer is busy' && [ \$(grep -c '\"t\": \"ask\"' '$L') -eq 1 ]"
 
 echo "== Car sync: controls on the Pixel"
-N=$(mark); inject '{"t":"act","a":"lim","q":"70"}'; sleep 4
-check "moving: act lim 70 refused with why moving" "logq $N 'len(A) == 1 and A[0] == {\"t\": \"acted\", \"a\": \"lim\", \"ok\": False, \"why\": \"moving\"}'"
+# 1.0: lim is a one-tap act at any speed now; say (typed text) is in the parked set (LINK.md › Acts in two sets).
+N=$(mark); inject '{"t":"act","a":"say","q":"hello"}'; sleep 4
+check "moving: act say refused with why moving" "logq $N 'len(A) == 1 and A[0] == {\"t\": \"acted\", \"a\": \"say\", \"ok\": False, \"why\": \"moving\"}'"
 check "moving: the next snap still has sl 50" "logq $N 'after(A[0])[0][\"sl\"] == 50 and after(A[0])[0][\"s\"] == \"driving\"'"
 echo 0 > "$L.speed"; N=$(mark)
 for i in $(seq 40); do logq $N 'any(x["s"] == "parked" for x in S)' && break; sleep 1; done; sleep 2
