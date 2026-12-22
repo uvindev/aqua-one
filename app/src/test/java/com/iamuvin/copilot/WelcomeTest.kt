@@ -6,7 +6,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The guest welcome: exact wording, each missing piece, time of day, returning guests and name cleaning. */
+/** The guest welcome: exact wording, each missing piece, time of day and name cleaning. */
 class WelcomeTest {
     private val head = "Ladies and gentlemen, good afternoon. On behalf of Captain Uvin and the IAMUVIN Airlines crew, " +
         "a very warm welcome aboard to our first-class guest, Kasun Perera."
@@ -14,8 +14,8 @@ class WelcomeTest {
     private val tail = " Sit back, relax and enjoy the flight, Kasun Perera."
 
     private fun s(hour: Int = 14, owner: String? = "Uvin", guest: String = "kasun perera", flight: String? = "AQ 7014",
-                  place: String? = null, temp: Int? = null, sky: String? = null, dest: String? = null, mins: Int? = null,
-                  back: Boolean = false) = Welcome.script(hour, owner, guest, flight, place, temp, sky, dest, mins, back)
+                  place: String? = null, temp: Int? = null, sky: String? = null, dest: String? = null, mins: Int? = null) =
+        Welcome.script(hour, owner, guest, flight, place, temp, sky, dest, mins)
 
     @Test fun fullScript() {
         assertEquals(head + seat + " We're in Colombo, where it's 31 degrees and partly cloudy." +
@@ -52,8 +52,7 @@ class WelcomeTest {
         for ((h, part) in want) assertTrue("$h", s(hour = h).startsWith("Ladies and gentlemen, good $part. "))
     }
 
-    @Test fun welcomeBack() {
-        assertTrue(s(back = true).contains(", a very warm welcome back aboard to our first-class guest, Kasun Perera."))
+    @Test fun neverWelcomeBack() { // no guest is remembered across trips (Uvin, 2026-12-22)
         assertFalse(s().contains("back aboard"))
     }
 
@@ -80,25 +79,13 @@ class WelcomeTest {
         assertEquals("ශ්‍රී නිමල්", Welcome.cleanName("ශ්‍රී, නිමල්")) // joiner kept for the conjunct
     }
 
-    @Test fun rememberMovesToFrontAndKeepsTen() {
-        assertEquals(listOf("Kasun", "Nimal"), Welcome.remember(listOf("Nimal", "kasun"), "Kasun"))
-        val many = (1..12).map { "g$it" }
-        val r = Welcome.remember(many, "new")
-        assertEquals(10, r.size)
-        assertEquals("new", r[0])
-        assertEquals("g9", r[9])
-        assertTrue(Welcome.isBack(listOf("Nimal", "KASUN"), "kasun"))
-        assertFalse(Welcome.isBack(listOf("Nimal"), "kasun"))
-        assertFalse(Welcome.isBack(emptyList(), "kasun"))
-    }
-
     // Review 2026-12-22: no letters is no name; letters outside the basic plane; owner spaces; one minute.
     @Test fun reviewFixes() {
         assertEquals(null, Welcome.cleanName("\uD83D\uDC68\u200D\uD83D\uDC69"))
         assertEquals(null, Welcome.cleanName("\u0301"))
         assertEquals("\uD840\uDC00 Lee", Welcome.cleanName("\uD840\uDC00 Lee"))
-        val s = Welcome.script(9, " Uvin ", "kasun", null, null, null, null, "Office", 1, false)
+        val s = Welcome.script(9, " Uvin ", "kasun", null, null, null, null, "Office", 1)
         assertTrue(s.contains("Captain Uvin and")); assertTrue(s.contains("is 1 minute."))
-        assertFalse(Welcome.script(9, null, "kasun", null, null, null, null, "Office", 0, false).contains("flight time"))
+        assertFalse(Welcome.script(9, null, "kasun", null, null, null, null, "Office", 0).contains("flight time"))
     }
 }

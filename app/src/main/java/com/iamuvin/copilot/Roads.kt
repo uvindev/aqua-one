@@ -21,7 +21,8 @@ import kotlin.math.roundToInt
  * Calls run on their own thread with 3 s timeouts (CLAUDE.md rule 3); results land on [onUpdate] on that thread.
  */
 object Roads {
-    data class Road(val name: String?, val ref: String?, val limit: Int?, val at: Long)
+    /** [id]: the OpenStreetMap way, so a camera-read sign limit (0.10) clears when the road changes; null from TomTom. */
+    data class Road(val name: String?, val ref: String?, val limit: Int?, val at: Long, val id: Long? = null)
     data class Traffic(val kmh: Int, val freeKmh: Int, val closed: Boolean, val at: Long)
     /** A traffic incident ahead: TomTom iconCategory, description, metres away, road, delay in seconds. */
     data class Incident(val id: String, val category: Int, val text: String, val metres: Int, val road: String?, val delaySec: Int)
@@ -82,9 +83,11 @@ object Roads {
             val d = distanceToLine(la, lo, pts)
             if (best == null || d < best.first) best = d to w
         }
-        val tags = best?.second?.optJSONObject("tags") ?: return Road(null, null, null, System.currentTimeMillis())
+        val w = best?.second ?: return Road(null, null, null, System.currentTimeMillis())
+        val id = w.optLong("id").takeIf { it > 0 }
+        val tags = w.optJSONObject("tags") ?: return Road(null, null, null, System.currentTimeMillis(), id)
         return Road(tags.optString("name").ifBlank { null }, tags.optString("ref").ifBlank { null },
-            parseMaxspeed(tags.optString("maxspeed")), System.currentTimeMillis())
+            parseMaxspeed(tags.optString("maxspeed")), System.currentTimeMillis(), id)
     }
 
     // ---- Google Routes (traffic-aware ETA): the only live traffic that covers Sri Lanka -------------

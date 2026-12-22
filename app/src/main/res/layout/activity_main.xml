@@ -629,6 +629,7 @@
                                 <ImageButton android:id="@+id/appMusic" style="@style/AppBtn" android:contentDescription="Music" android:src="@drawable/ic_app_music" />
                                 <ImageButton android:id="@+id/appRadio" style="@style/AppBtn" android:contentDescription="Radio" android:src="@drawable/ic_app_radio" />
                                 <ImageButton android:id="@+id/appPhone" style="@style/AppBtn" android:contentDescription="Phone" android:src="@drawable/ic_app_phone" />
+                                <ImageButton android:id="@+id/appCinema" style="@style/AppBtn" android:contentDescription="Cinema" android:src="@drawable/ic_app_cinema" />
                             </LinearLayout>
                             <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
                                 <ImageButton android:id="@+id/appTelegram" style="@style/AppBtn" android:contentDescription="Telegram" android:src="@drawable/ic_app_telegram" />
@@ -702,10 +703,12 @@
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:layout_marginTop="8dp"
+                                android:baselineAligned="false"
                                 android:contentDescription="Destination"
                                 android:orientation="horizontal">
-                                <ImageButton android:id="@+id/destHome" style="@style/DestBtn" android:contentDescription="Home" android:src="@drawable/ic_dest_home" />
-                                <ImageButton android:id="@+id/destOffice" style="@style/DestBtn" android:contentDescription="Office" android:src="@drawable/ic_dest_office" />
+                                <!-- The two places most often reached around now (SmartDest, 1.0 B3): an icon for Home and Office, else the place's code -->
+                                <TextView android:id="@+id/destHome" style="@style/DestChip" android:contentDescription="Home" android:drawableTop="@drawable/ic_dest_home" />
+                                <TextView android:id="@+id/destOffice" style="@style/DestChip" android:contentDescription="Office" android:drawableTop="@drawable/ic_dest_office" />
                                 <ImageButton android:id="@+id/destFuel" style="@style/DestBtn" android:contentDescription="Fuel" android:src="@drawable/ic_dest_fuel" />
                                 <ImageButton android:id="@+id/destParked" style="@style/DestBtn" android:contentDescription="Parked car" android:src="@drawable/ic_dest_parked" />
                             </LinearLayout>
@@ -731,18 +734,14 @@
                                 <ImageButton android:id="@+id/mapOpen" android:layout_width="44dp" android:layout_height="44dp" android:background="@drawable/bg_map_btn" android:contentDescription="Open map" android:padding="12dp" android:scaleType="fitCenter" android:src="@drawable/ic_map_open" />
                                 <ImageButton android:id="@+id/mapCentre" android:layout_width="44dp" android:layout_height="44dp" android:layout_marginStart="8dp" android:background="@drawable/bg_map_btn" android:contentDescription="Centre on car" android:padding="12dp" android:scaleType="fitCenter" android:src="@drawable/ic_map_centre" />
                             </LinearLayout>
+                            <!-- The live map's slot: the one MapView (mapBox, below) is laid over it, never inflated here. -->
                             <FrameLayout
+                                android:id="@+id/mapSlot"
                                 android:layout_width="match_parent"
                                 android:layout_height="match_parent"
                                 android:layout_marginHorizontal="1dp"
                                 android:layout_marginBottom="1dp"
                                 android:background="#0D1A38">
-                                <ImageView
-                                    android:id="@+id/mapImg"
-                                    android:layout_width="match_parent"
-                                    android:layout_height="match_parent"
-                                    android:contentDescription="Map around the car"
-                                    android:scaleType="centerCrop" />
                                 <TextView
                                     android:id="@+id/mapNote"
                                     style="@style/Sub"
@@ -876,21 +875,8 @@
                                     <TextView android:id="@+id/fpDist" style="@style/Value" android:text="—" />
                                 </LinearLayout>
                             </LinearLayout>
-                        </LinearLayout>
-
-                        <!-- Cabin -->
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="0dp"
-                            android:layout_marginTop="14dp"
-                            android:layout_weight="1"
-                            android:background="@drawable/bg_glass"
-                            android:contentDescription="Cabin"
-                            android:gravity="center_vertical"
-                            android:orientation="vertical"
-                            android:paddingHorizontal="22dp"
-                            android:paddingVertical="18dp">
-                            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
+                            <!-- Was the Cabin card (1.0 B1: its slot is the live map now) -->
+                            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="10dp" android:orientation="horizontal">
                                 <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical">
                                     <TextView style="@style/Caps" android:text="Altitude" />
                                     <TextView android:id="@+id/cabAlt" style="@style/Value" android:text="—" />
@@ -904,10 +890,28 @@
                                     <TextView android:id="@+id/cabAir" style="@style/Value" android:text="Smooth" />
                                 </LinearLayout>
                             </LinearLayout>
+                        </LinearLayout>
+
+                        <!-- Live map in flight (1.0 B1), with Captain's caption under it -->
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="0dp"
+                            android:layout_marginTop="14dp"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_glass"
+                            android:contentDescription="Live map"
+                            android:orientation="vertical"
+                            android:padding="1dp">
+                            <FrameLayout
+                                android:id="@+id/mapSlotFlight"
+                                android:layout_width="match_parent"
+                                android:layout_height="0dp"
+                                android:layout_weight="1"
+                                android:background="#0D1A38" />
                             <LinearLayout
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
-                                android:layout_marginTop="14dp"
+                                android:layout_margin="10dp"
                                 android:background="@drawable/bg_tile_inner"
                                 android:orientation="horizontal"
                                 android:paddingHorizontal="14dp"
@@ -975,7 +979,60 @@
         </LinearLayout>
     </LinearLayout>
 
-    <!-- Settings sheet: limit chips, System, Stock apps, CarPlay, Parked car -->
+    <!--
+      The one live map (1.0 B1). MainActivity.placeMap lays this box over mapSlot (boarding), mapSlotFlight (in flight) or
+      the whole screen (full screen); the MapView is added in code after the greeting or 8 s after the first frame. Under the sheets and the
+      crash countdown. Controls are 64 dp; nothing here animates.
+    -->
+    <FrameLayout
+        android:id="@+id/mapBox"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:visibility="gone">
+        <TextView android:id="@+id/mapRecentre" style="@style/MapBtn" android:layout_width="wrap_content" android:layout_gravity="bottom|end" android:layout_margin="12dp" android:paddingHorizontal="20dp" android:text="Re-centre" android:visibility="gone" />
+        <FrameLayout
+            android:id="@+id/mapFullUi"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:visibility="gone">
+            <ImageButton android:id="@+id/mapBack" android:layout_width="64dp" android:layout_height="64dp" android:layout_margin="18dp" android:background="@drawable/bg_map_ctl" android:contentDescription="Back" android:padding="20dp" android:scaleType="fitCenter" android:src="@drawable/ic_close" android:tint="#FFFFFF" />
+            <TextView
+                android:id="@+id/mapSpeed"
+                android:layout_width="wrap_content"
+                android:layout_height="64dp"
+                android:layout_gravity="top|end"
+                android:layout_margin="18dp"
+                android:background="@drawable/bg_map_ctl"
+                android:fontFamily="@font/exo2_700"
+                android:fontFeatureSettings="tnum"
+                android:gravity="center"
+                android:minWidth="96dp"
+                android:paddingHorizontal="16dp"
+                android:text="—"
+                android:textColor="@color/text"
+                android:textSize="26sp" />
+            <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="center_vertical|end" android:layout_marginEnd="18dp" android:orientation="vertical">
+                <TextView android:id="@+id/mapZoomIn" style="@style/MapBtn" android:layout_width="108dp" android:text="+" android:textSize="30sp" android:contentDescription="Zoom in" />
+                <TextView android:id="@+id/mapZoomOut" style="@style/MapBtn" android:layout_width="108dp" android:layout_marginTop="12dp" android:text="−" android:textSize="30sp" android:contentDescription="Zoom out" />
+                <TextView android:id="@+id/mapCentreFull" style="@style/MapBtn" android:layout_width="108dp" android:layout_marginTop="12dp" android:text="Re-centre" android:textSize="15sp" />
+                <TextView android:id="@+id/mapType" style="@style/MapBtn" android:layout_width="108dp" android:layout_marginTop="12dp" android:text="Road" android:textSize="15sp" />
+            </LinearLayout>
+            <!-- Destination: name, ETA, km left, traffic; Go opens Google Maps, Clear ends the flight -->
+            <LinearLayout android:id="@+id/mapSheet" style="@style/MapSheet">
+                <TextView android:id="@+id/mapSheetText" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:ellipsize="end" android:fontFamily="@font/exo2_600" android:fontFeatureSettings="tnum" android:maxLines="2" android:textColor="@color/text" android:textSize="19sp" />
+                <TextView android:id="@+id/mapClear" style="@style/MapBtn" android:layout_width="wrap_content" android:layout_marginStart="12dp" android:background="@drawable/bg_btn_skip" android:paddingHorizontal="26dp" android:text="Clear" />
+                <TextView android:id="@+id/mapGo" style="@style/MapBtn" android:layout_width="wrap_content" android:layout_marginStart="12dp" android:background="@drawable/bg_btn_go" android:paddingHorizontal="34dp" android:text="Go" />
+            </LinearLayout>
+            <!-- A dropped pin (parked only): Go here, or Save place (a keyboard, so parked only) -->
+            <LinearLayout android:id="@+id/pinSheet" style="@style/MapSheet">
+                <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:fontFamily="@font/exo2_600" android:text="Dropped pin" android:textColor="@color/text" android:textSize="19sp" />
+                <TextView android:id="@+id/pinSave" style="@style/MapBtn" android:layout_width="wrap_content" android:layout_marginStart="12dp" android:background="@drawable/bg_btn_skip" android:paddingHorizontal="26dp" android:text="Save place" />
+                <TextView android:id="@+id/pinGo" style="@style/MapBtn" android:layout_width="wrap_content" android:layout_marginStart="12dp" android:background="@drawable/bg_btn_go" android:paddingHorizontal="34dp" android:text="Go here" />
+            </LinearLayout>
+        </FrameLayout>
+    </FrameLayout>
+
+    <!-- Settings sheet: limit chips, System, Stock apps, CarPlay, Parked car, Cinema (a guest is welcomed only from the Pixel app) -->
     <LinearLayout
         android:id="@+id/more"
         android:layout_width="match_parent"
@@ -1002,6 +1059,7 @@
             <TextView android:id="@+id/moreApps" style="@style/SheetItem" android:text="Stock apps" />
             <TextView android:id="@+id/moreCarPlay" style="@style/SheetItem" android:text="CarPlay" />
             <TextView android:id="@+id/moreParked" style="@style/SheetItem" android:text="Parked car" />
+            <TextView android:id="@+id/moreCinema" style="@style/SheetItem" android:text="Cinema" android:textSize="18sp" />
             <TextView android:id="@+id/moreTurb" style="@style/SheetItem" android:textSize="18sp" />
         </LinearLayout>
     </LinearLayout>

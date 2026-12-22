@@ -61,6 +61,7 @@ class SystemActivity : Activity() {
     @Volatile private var running = false
 
     private lateinit var voiceButton: TextView
+    private lateinit var langButton: TextView
     private lateinit var offlineVoice: TextView
     private lateinit var telegramButton: TextView
     private lateinit var notifyButton: TextView
@@ -85,6 +86,8 @@ class SystemActivity : Activity() {
         })
         voiceButton = action("Co-pilot voice: tap to hear the next one") { nextVoice() }
         left.addView(voiceButton)
+        langButton = action(langLabel()) { nextLang() }
+        left.addView(langButton)
         telegramButton = action(telegramLabel()) { telegramAction() }
         left.addView(telegramButton)
         left.addView(action("Get the bot token: @BotFather in Telegram") { botFather() })
@@ -341,6 +344,34 @@ class SystemActivity : Activity() {
             .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build())
         voiceButton.text = "Co-pilot voice ${vs.indexOf(v) + 1} of ${vs.size}${if (v.name in MainActivity.FEMALE_GB) ", female" else ""}"
         t.speak("Hello, I'm ${MainActivity.callSign(this)}. In 200 metres, turn left.", TextToSpeech.QUEUE_FLUSH, null, "sample")
+    }
+
+    private fun langLabel() = "Captain language: " + if (MainActivity.prefs(this).getString("lang", "en") == "si") "Sinhala" else "English"
+
+    /**
+     * Each tap flips English and Sinhala (0.11: Sinhala for the fixed safety lines, Sinhala.kt). Sinhala needs the
+     * player's Sinhala TTS voice; without one it says so and stays English.
+     */
+    private fun nextLang() {
+        val t = voiceTts ?: run {
+            voiceTts = TextToSpeech(this) { if (it == TextToSpeech.SUCCESS) nextLang() }
+            return
+        }
+        val p = MainActivity.prefs(this)
+        val si = Locale.forLanguageTag("si-LK")
+        val want = if (p.getString("lang", "en") == "si") "en" else "si"
+        t.setAudioAttributes(android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+            .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build())
+        if (want == "si" && t.isLanguageAvailable(si) < TextToSpeech.LANG_AVAILABLE) {
+            p.edit().putString("lang", "en").apply()
+            MainActivity.applyVoice(t, this)
+            t.speak("Sinhala voice not installed on the player.", TextToSpeech.QUEUE_FLUSH, null, "lang")
+        } else {
+            p.edit().putString("lang", want).apply()
+            if (want == "si") { t.setLanguage(si); t.speak(Sinhala.of(Sinhala.SEAT_BELT), TextToSpeech.QUEUE_FLUSH, null, "lang") }
+            else { MainActivity.applyVoice(t, this); t.speak("Captain speaks English.", TextToSpeech.QUEUE_FLUSH, null, "lang") }
+        }
+        langButton.text = langLabel()
     }
 
     // Diagnostics run from open until System is closed, so they keep logging while CarPlay covers the screen.

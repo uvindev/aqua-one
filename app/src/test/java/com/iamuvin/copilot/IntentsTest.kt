@@ -1,6 +1,7 @@
 package com.iamuvin.copilot
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -31,7 +32,8 @@ class IntentsTest {
 
     @Test fun idsAreUnique() {
         assertEquals(Intents.ids().size, Intents.ids().toSet().size)
-        assertTrue(Intents.ids().containsAll(listOf("home", "go", "reply", "welcome", "not_now", "cancel", "english")))
+        assertTrue(Intents.ids().containsAll(listOf("home", "go", "reply", "not_now", "cancel", "english")))
+        assertFalse("welcome" in Intents.ids()) // the Pixel's welcome act is the one way in (lessons.md 2026-12-22)
     }
 
     @Test fun onlyScreensAndVideoNeedParked() {
@@ -65,17 +67,11 @@ class IntentsTest {
     }
 
     @Test fun argIsNotFillerStripped() {
-        assertMatch("welcome", "kasun", "welcome my friend Kasun")
-        assertMatch("welcome", "kasun", "say welcome to Kasun")
-        assertMatch("welcome", "nimal perera", "welcome aboard Nimal Perera")
-        assertMatch("welcome", "kasun", "welcome kasun")
         assertMatch("reply", "on my way", "reply on my way")
         assertMatch("reply", "please call me", "hey captain reply please call me")
     }
 
     @Test fun prefixAloneIsNoArg() {
-        assertNull(m("welcome aboard"))   // never a guest called Aboard
-        assertNull(m("welcome my friend"))
         assertNull(m("reply"))
         assertNull(m("take me to the"))
     }
@@ -124,14 +120,13 @@ class IntentsTest {
         assertTrue(Intents.grammar(emptyList()).contains("go to home"))
     }
 
-    // Review 2026-12-22: places win over keywords, filler around a place, welcome back, overlapping keywords.
+    // Review 2026-12-22: places win over keywords, filler around a place, overlapping keywords.
     @Test fun reviewFixes() {
         val places = setOf("cinema city", "gym", "k-zone", "home")
         assertEquals("go", Intents.match("cinema city", places)!!.id)
         assertEquals("cinema city", Intents.match("cinema city", places)!!.arg)
         assertEquals("gym", Intents.match("take me to the gym please", places)!!.arg)
         assertEquals("k-zone", Intents.match("take me to k-zone", places)!!.arg)
-        assertEquals("kasun", Intents.match("welcome back Kasun", places)!!.arg)
         assertEquals("eta", Intents.match("what time will we arrive", places)!!.id)
         assertEquals("eta", Intents.match("how long to drive home", places)!!.id)
         assertEquals(null, Intents.match("close youtube", places)?.id?.takeIf { it == "cinema" })

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Cinema (1.0 B2): a screen with a play mark, in the app icons' 2 px white stroke. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:pathData="M5 5 h14 a2 2 0 0 1 2 2 v9 a2 2 0 0 1 -2 2 h-14 a2 2 0 0 1 -2 -2 v-9 a2 2 0 0 1 2 -2 z" android:strokeColor="#FFFFFF" android:strokeWidth="2" android:strokeLineJoin="round"/>
+    <path android:pathData="M10 8.5 v6 l5 -3 z" android:fillColor="#FFFFFF" android:strokeColor="#FFFFFF" android:strokeWidth="1.5" android:strokeLineJoin="round"/>
+    <path android:pathData="M8 21 h8" android:strokeColor="#FFFFFF" android:strokeWidth="2" android:strokeLineCap="round"/>
+</vector>

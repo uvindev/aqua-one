@@ -16,7 +16,10 @@ android {
         // The start of the build day (UTC): a wall clock before it is wrong (RTC lost), so trips wait for a fix or network time.
         // Maps SDK key (1.0 live map): SDK-only, restricted to our packages + release SHA-1; from ~/.gradle/gradle.properties,
         // never the repo. Empty when missing: the app builds and the map stays blank.
-        manifestPlaceholders["mapsKey"] = providers.gradleProperty("MAPS_SDK_KEY").getOrElse("")
+        val mapsKey = providers.gradleProperty("MAPS_SDK_KEY").getOrElse("")
+        manifestPlaceholders["mapsKey"] = mapsKey
+        // Only whether a key is there, never the key: verify.sh allows it in the manifest and nowhere else in the APK.
+        buildConfigField("boolean", "HAS_MAPS_KEY", (mapsKey.isNotBlank()).toString())
         buildConfigField("long", "BUILD_TIME", "${System.currentTimeMillis() / 86_400_000L * 86_400_000L}L")
     }
 

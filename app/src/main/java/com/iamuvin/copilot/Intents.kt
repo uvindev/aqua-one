@@ -55,7 +55,6 @@ object Intents {
         Intent("messages", listOf("read messages", "any messages"), listOf(listOf("messages"))),
         Intent("read_it", listOf("read it")),
         Intent("reply", listOf("reply "), arg = true),
-        Intent("welcome", listOf("welcome my friend ", "say welcome to ", "welcome aboard ", "welcome back ", "welcome "), arg = true),
         Intent("sign", listOf("what does that sign say")),
         Intent("sinhala", listOf("speak sinhala")),
         Intent("english", listOf("speak english")),
@@ -103,7 +102,7 @@ object Intents {
         exact[joined]?.let { return Match(it, null) }
         for (i in ALL) {
             if (!i.arg) continue
-            // Longest prefix first; one said with nothing after it ("welcome aboard") is no match, never a shorter prefix.
+            // Longest prefix first; one said with nothing after it ("reply") is no match, never a shorter prefix.
             for (p in i.phrases.map { normalise(it).split(" ") }.sortedByDescending { it.size }) {
                 if (n == p) break
                 if (n.size > p.size && n.subList(0, p.size) == p) {

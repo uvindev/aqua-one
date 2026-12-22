@@ -8,7 +8,7 @@ import kotlin.math.min
 /** Car sync for 1.0: which Pixel act runs at which speed, at most one a second. */
 object Acts {
     val ANY_SPEED = setOf("home", "status", "brief", "lim", "talk", "mute")
-    val PARKED = setOf("say", "sp", "fuel", "done", "spin", "yt")
+    val PARKED = setOf("say", "sp", "fuel", "done", "spin", "yt", "welcome") // welcome: its name was typed (LINK.md 1.0)
     private val YT_ID = Regex("[A-Za-z0-9_-]{11}")
 
     /** A go target: coordinates from "@lat,lng Name", or a free-text place with [la] and [lo] null. */
@@ -71,6 +71,32 @@ object LiveMapRules {
     fun zoom(kmh: Float): Float = when { kmh < NEAR_KMH -> 17f; kmh < MID_KMH -> 16f; else -> 15f }
     fun tilt(kmh: Float): Float = if (kmh >= TILT_KMH) 45f else 0f
     fun headingUp(kmh: Float): Boolean = kmh > HEADING_KMH
+
+    /**
+     * Google's encoded polyline (Routes `encodedPolyline`) to (lat, lng) points: 5-bit chunks of zig-zag deltas, 1e-5 degrees.
+     * A truncated or garbled tail is dropped, never thrown: the route line is decoration, the car must not crash on it.
+     */
+    fun decode(s: String): List<Pair<Double, Double>> {
+        val out = ArrayList<Pair<Double, Double>>()
+        var i = 0; var la = 0; var lo = 0
+        fun next(): Int? {
+            var r = 0; var shift = 0
+            while (i < s.length && shift < 32) {
+                val b = s[i++].code - 63
+                if (b !in 0..63) return null
+                r = r or ((b and 0x1f) shl shift)
+                shift += 5
+                if (b < 0x20) return if (r and 1 != 0) (r shr 1).inv() else r shr 1
+            }
+            return null
+        }
+        while (i < s.length) {
+            la += next() ?: break
+            lo += next() ?: break
+            out += la / 1e5 to lo / 1e5
+        }
+        return out
+    }
 
     /** A drag pauses following until [recentre] or [resumeMs] after the last drag. */
     class Follow(private val resumeMs: Long = 10_000L) {

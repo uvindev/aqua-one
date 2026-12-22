@@ -30,6 +30,7 @@ class Rules10Test {
     @Test fun allowedMatrix() {
         for (a in Acts.ANY_SPEED) { assertTrue(a, Acts.allowed(a, "", true, places)); assertTrue(a, Acts.allowed(a, "", false, places)) }
         for (a in Acts.PARKED) { assertFalse(a, Acts.allowed(a, "x", true, places)); assertTrue(a, Acts.allowed(a, "x", false, places)) }
+        assertTrue("welcome is a parked act (LINK.md 1.0)", "welcome" in Acts.PARKED)
         for (m in listOf(true, false)) {
             assertTrue(Acts.allowed("go", "@6.9,79.85 Fort", m, places))
             assertTrue(Acts.allowed("go", " OFFICE ", m, places))
@@ -76,6 +77,18 @@ class Rules10Test {
         assertEquals(45f, LiveMapRules.tilt(5f), 0f)
         assertFalse(LiveMapRules.headingUp(10f))
         assertTrue(LiveMapRules.headingUp(10.1f))
+    }
+
+    @Test fun decodePolyline() {
+        // Google's documented example (Encoded Polyline Algorithm Format).
+        val p = LiveMapRules.decode("_p~iF~ps|U_ulLnnqC_mqNvxq`@")
+        assertEquals(3, p.size)
+        assertEquals(38.5, p[0].first, 1e-9); assertEquals(-120.2, p[0].second, 1e-9)
+        assertEquals(40.7, p[1].first, 1e-9); assertEquals(-120.95, p[1].second, 1e-9)
+        assertEquals(43.252, p[2].first, 1e-9); assertEquals(-126.453, p[2].second, 1e-9)
+        assertEquals(2, LiveMapRules.decode("_p~iF~ps|U_ulLnnqC_mqN").size) // a truncated tail is dropped
+        assertEquals(0, LiveMapRules.decode("").size)
+        assertEquals(0, LiveMapRules.decode("  ").size) // below '?': garbage, no throw
     }
 
     @Test fun followPausesOnDrag() {
