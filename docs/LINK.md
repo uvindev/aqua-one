@@ -234,6 +234,25 @@ At 5 km/h or more the car refuses only the parked set, `acted {ok:false, why:"mo
 
 **Message privacy.** Message text crosses only the sealed link, and only when asked (`msg_read`). It is never logged, stored, put in a snap, sent to Telegram or Supabase. A reply goes only after a spoken "yes".
 
+## 1.0.0 final: a link that never feels dropped, music, Pixel Vision (brief 2026-12-22)
+
+**Liveness.** `ping` every 2 s both ways is replaced by: the car pings every 2 s with `ts` (car `elapsedRealtime` ms); the Pixel answers `pong {ts, px}` (`px` = Pixel `elapsedRealtime` ms). 6 s with no line from the other side = dead: close and reconnect. Round trip = now − ts; clock offset (Pixel − car) = px − (ts + now) / 2, smoothed over the last 8 pongs (the median). Reconnect backoff on the car: 0.5, 1, 2 s, capped at 2 s.
+
+**Command ids.** A command is `act` (Pixel → car) and `listen`, `ask`, `look`, `msg_read`, `msg_reply`, `crash_cancel`, `media` (car → Pixel). Each carries `cid` (16 hex chars, random). The receiver keeps the last 64 cids, runs each once, and always answers `{"t":"ack","cid"}` (a repeat gets the ack again, never a second run). The sender resends the same line (same cid) until acked: up to 3 times within 5 s, across a reconnect. On the car, the same `act` (a + q) from any source (Pixel, Telegram, Mini App) runs once within 3 s, so a Telegram tap and the same Pixel tap never both run.
+
+**Music (`media`).** Car → Pixel `media {cid, a: play|pause|next|previous}` when the command came from Telegram or the Mini App; the Pixel runs it on its own playing media session (`MediaSessionManager.getActiveSessions` through MsgListener's notification access). Car buttons and car voice use the player's Bluetooth sink MediaController (AVRCP), not this message.
+
+**Pixel status (`stat`).** Pixel → car every 5 s while Full Power runs: `stat {th, fps}` (thermal status 0–6, vision detector fps). For System › Diagnostics and the self-test only.
+
+**Objects (`objs`).** Pixel → car at up to 15 Hz while Pixel Vision runs, latest-wins (the writer drops an unsent `objs` when a newer one is ready; it never queues an old one):
+`{"t":"objs","ts":<Pixel elapsedRealtime ms>,"o":[{"id":int,"k":"car"|"bus"|"truck"|"moto"|"bike"|"person"|"light","d":metres,"x":metres (+ right),"v":closing m/s (+ nearer)}]}`, at most 12 objects, nearest first. Classes are only what the model has (COCO via EfficientDet-Lite0); a three-wheeler shows as whatever class matched. The car converts `ts` with the clock offset, never draws an object older than 300 ms, interpolates between messages, and shows "Vision paused" after 500 ms without `objs`.
+
+**Live camera view (port 7016), parked only.** A second socket, opened by the car only while parked (speed 0) and closed the moment speed goes above 0.
+- Handshake: exactly as 7014 (`hello`, `chal`, `auth`, `ok`, same proofs with the pairing secret), then the session key is `HMAC-SHA256(secret, "aqua-video-v1" ‖ nCar ‖ nPixel)`: a different label, so the two sockets never share a key.
+- Then binary frames both ways: a 4-byte big-endian length, then `iv (12) ‖ AES-256-GCM(ciphertext ‖ tag)`, AAD = direction byte (`0x01` Pixel → car, `0x02` car → Pixel) ‖ 8-byte big-endian counter (each side counts its own frames from 1, as on 7014). Plaintext: 1 type byte, 8-byte big-endian presentation time (µs), payload. Types: `0x01` codec config (SPS/PPS), `0x02` H.264 access unit, `0x03` keyframe request (car → Pixel, empty payload). A frame over 512 KB closes the socket.
+- Video: CameraX Preview surface → MediaCodec H.264, 1280×720, 30 fps, 2.5 Mbps, keyframe every 1 s, `KEY_MAX_B_FRAMES` 0. A keyframe is requested on every (re)connect and on any decode error.
+- The Pixel sends nothing while the snap says driving.
+
 ## Captain Aqua (Gemini, free tier)
 
 - **Request:** REST `generateContent` on `gemini-flash-latest`, with the key as the `x-goog-api-key` header and no `X-Android-*` headers. The key is bound to a service account and works only with the Gemini API. 3 s connect timeout, 10 s read timeout.
