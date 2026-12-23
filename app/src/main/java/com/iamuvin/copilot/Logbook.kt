@@ -125,6 +125,10 @@ object Logbook {
         return org.json.JSONArray().put((t.optDouble("m") / 100).roundToInt()).put(secs / 60).put(t.optInt("max")).put(avg)
             .put((t.optDouble("over", 0.0) / 60).roundToInt()).put(t.optDouble("hb", 0.0).toInt()).put(t.optDouble("ha", 0.0).toInt())
             .put(t.optLong("t1") / 1000)
+            // 0.9 flight report, read by the Mini App 1.0 (tripOk 8..10): Smooth Landing 0-100 or -1 (no stops scored),
+            // potholes hit, minutes of rain.
+            .put(t.optDouble("ln", 0.0).toInt().let { n -> if (n > 0) (t.optDouble("ls", 0.0) / n).roundToInt() else -1 })
+            .put(t.optDouble("ph", 0.0).toInt()).put((t.optDouble("rs", 0.0) / 60).roundToInt())
     }
 
     fun currentTripLine(c: Context): String? {

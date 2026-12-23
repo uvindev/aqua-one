@@ -8,10 +8,6 @@ start = src.index("private fun snapJson(")
 body = src[start:src.index("\n    }\n", start)]
 keys = set(re.findall(r'\bj\.put\("([a-z]+)"', body))
 META = {"v"}  # the format version: read by the page's loader, not rendered
-# Sent before the Mini App renders them, by Uvin's decision of 2026-12-20: vo (voice model ready) and ob (OBD state)
-# feed the Pixel's Car tab in 0.8.3; their Mini App rows come after 0.8.3. Remove each name once app.js reads it.
-PENDING = {"vo", "ob", "mu", "eta", "dm", "dla", "dlo"}  # mu: Captain muted (1.0 C2); eta, dm, dla, dlo: the route (C7), for the Pixel; Mini App rows come later
-META |= PENDING
 
 def show(ref):
     r = subprocess.run(["git", "show", f"{ref}:app/app.js"], capture_output=True, text=True)
