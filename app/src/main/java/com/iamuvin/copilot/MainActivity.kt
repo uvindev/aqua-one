@@ -390,7 +390,7 @@ class MainActivity : Activity() {
         findViewById<View>(R.id.mapZoomOut).setOnClickListener { zoomMap(-1f) }
         mapType.setOnClickListener { gmap?.let { g -> g.mapType = if (g.mapType == GoogleMap.MAP_TYPE_HYBRID) GoogleMap.MAP_TYPE_NORMAL else GoogleMap.MAP_TYPE_HYBRID; showMapType() } }
         findViewById<View>(R.id.mapGo).setOnClickListener { flightQ?.let { navigate(it, flightLabel) } }
-        listOf(R.id.mapClear, R.id.endTrip, R.id.endTripPass).forEach { findViewById<View>(it).setOnClickListener { endNav() } } // one tap, parked or moving
+        listOf(R.id.mapClear, R.id.endTrip, R.id.endTripPass).forEach { findViewById<View>(it).setOnClickListener { if (!endNav()) speak(MAPS_ON) } } // one tap, parked or moving
         findViewById<View>(R.id.pinGo).setOnClickListener { pinAt?.let { p -> hidePin(); navigate(String.format(Locale.US, "%.6f,%.6f", p.latitude, p.longitude), "Dropped pin") } }
         findViewById<View>(R.id.pinSave).setOnClickListener { pinAt?.let { p -> savePlace(p.latitude, p.longitude, "Save this place") } }
         mapState = savedInstanceState?.getBundle("map")
@@ -1759,7 +1759,7 @@ class MainActivity : Activity() {
             "yes" -> confirmReply()
             "map" -> if (openMap()) speak("Here's the map.")
             "map_close" -> { closeMap(); speak("Map closed.") }
-            "end_trip" -> { endNav(); speak("Trip ended.") }
+            "end_trip" -> speak(if (endNav()) "Trip ended." else MAPS_ON)
             "cinema" -> if (openCinema()) speak("Opening YouTube.")
             "parked" -> speak(Offline.answer("parked", null, null, null, parkedPlace(), parkedMinutes(), null))
             "where_am_i" -> speak(hereName()?.let { "We're near $it." } ?: Roads.road?.ref?.let { "We're on the $it." } ?: "I don't know where we are yet.")
@@ -1907,11 +1907,14 @@ class MainActivity : Activity() {
     /**
      * End trip (1.0.4): the End trip buttons, the full-screen map's Clear, "end trip" and the Pixel's act end. No flight,
      * no waiting route card, and Google Maps' navigation ended through its own Exit action (none: Maps is left alone).
+     * False when Maps was navigating and its Exit couldn't be sent: the caller says so instead of "Trip ended."
      */
-    private fun endNav() {
+    private fun endNav(): Boolean {
         bringBack.cancel()
         routeTo = null; pendingDest = null; clearFlight(); showTurn(); cockpit(); syncKey = null
-        CarListener.exitMaps()
+        val ended = CarListener.turn == null || CarListener.exitMaps()
+        Log.i(TAG, "end trip: maps ${if (ended) "ended or not navigating" else "still navigating (no Exit action)"}")
+        return ended
     }
 
     private fun openMaps() {
@@ -3747,7 +3750,7 @@ class MainActivity : Activity() {
             "yt" -> if (from != "the Pixel") no("That action isn't supported.") else Acts.ytId(q)?.let { if (openCinema(it)) ok("Playing in the car.") else no("YouTube didn't open on the car.") }
                 ?: no("That isn't a YouTube video id.")
             "welcome" -> if (from != "the Pixel") no("That action isn't supported.") else welcome(q)?.let { no(it) } ?: ok("The welcome is playing in the car.")
-            "end" -> if (from != "the Pixel") no("That action isn't supported.") else { endNav(); ok("Trip ended.") } // Telegram's /start list has no end
+            "end" -> if (from != "the Pixel") no("That action isn't supported.") else ok(if (endNav()) "Trip ended." else MAPS_ON) // Telegram's /start list has no end
             "fuel" -> ok(Logbook.fuel(this, q), "Fuel & Costs")
             "done" -> ok(Logbook.done(this, q), "Service & Reminders")
             "lim" -> q.toIntOrNull()?.takeIf { it in LIMITS }?.let { setLimit(it, spoken = false); ok("Limit set to $it on the car.") }
@@ -4597,6 +4600,8 @@ class MainActivity : Activity() {
     companion object {
         const val TAG = "AquaOne"
         const val MAPS = "com.google.android.apps.maps"
+        /** End trip's answer when Google Maps' navigation had no Exit action to end it (endNav). */
+        const val MAPS_ON = "Trip cleared. Google Maps is still navigating: end it in Maps."
         const val YOUTUBE = "com.google.android.youtube"
         const val MOVING_KMH = 5f
         const val GOOGLE_TTS = "com.google.android.tts"

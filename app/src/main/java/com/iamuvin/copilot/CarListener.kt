@@ -17,11 +17,15 @@ class CarListener : NotificationListenerService() {
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         diag?.invoke(sbn.packageName, sbn.notification.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString(), sbn.isOngoing)
         if (!fromMaps(sbn)) return
-        keepExit(sbn.notification)
+        keepExit(sbn)
+        // Once the navigation notification is known (the one with Exit), another ongoing Maps one (location sharing) isn't a turn.
+        if (exitKey != null && sbn.key != exitKey) return
         val e = sbn.notification.extras
         val t = listOfNotNull(e.getCharSequence(Notification.EXTRA_TITLE), e.getCharSequence(Notification.EXTRA_TEXT))
             .joinToString("  ").trim()
-        if (t.isEmpty() || t == turn) return
+        if (t.isEmpty()) return
+        turnKey = sbn.key
+        if (t == turn) return
         // Distance ticks every few seconds; only a new manoeuvre counts as Maps "changing".
         if (split(t).second != turn?.let { split(it).second }) mapsChangedAt = SystemClock.elapsedRealtime()
         turn = t
@@ -30,16 +34,23 @@ class CarListener : NotificationListenerService() {
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
         if (!fromMaps(sbn)) return
-        turn = null
-        exit = null
+        // Only the notification that carried them: another ongoing Maps notification going leaves the route alone.
+        if (sbn.key == exitKey) { exit = null; exitKey = null }
+        if (sbn.key != turnKey) return
+        turn = null; turnKey = null
         onChange?.invoke()
     }
 
-    /** End trip (1.0.4): the notification's Exit action, kept to end Google Maps' navigation; its titles logged when they change. */
-    private fun keepExit(n: Notification) {
+    /**
+     * End trip (1.0.4): the notification's Exit action, kept with its key to end Google Maps' navigation; its titles logged
+     * when they change. Set only by a notification that has Exit, cleared only when that one drops it or goes.
+     */
+    private fun keepExit(sbn: StatusBarNotification) {
+        val n = sbn.notification
         val titles = n.actions.orEmpty().map { it.title?.toString() }
         if (titles != seen) { seen = titles; Log.i(MainActivity.TAG, "maps actions: $titles") } // titles only: "Exit", never the route
-        exit = exitIndex(titles).takeIf { it >= 0 }?.let { n.actions[it].actionIntent }
+        val p = exitIndex(titles).takeIf { it >= 0 }?.let { n.actions[it].actionIntent }
+        if (p != null) { exit = p; exitKey = sbn.key } else if (sbn.key == exitKey) { exit = null; exitKey = null }
     }
     private var seen: List<String?>? = null
 
@@ -68,10 +79,12 @@ class CarListener : NotificationListenerService() {
         /** Ends Google Maps' navigation through its own Exit action; false when there is none (Maps is left alone). */
         fun exitMaps(): Boolean {
             val p = exit ?: return false
-            return try { p.send(); exit = null; Log.i(MainActivity.TAG, "maps: exit sent"); true }
-            catch (e: PendingIntent.CanceledException) { exit = null; false }
+            return try { p.send(); exit = null; exitKey = null; Log.i(MainActivity.TAG, "maps: exit sent"); true }
+            catch (e: PendingIntent.CanceledException) { exit = null; exitKey = null; false }
         }
         @Volatile private var exit: PendingIntent? = null
+        @Volatile private var exitKey: String? = null
+        @Volatile private var turnKey: String? = null
 
         @Volatile var turn: String? = null
         @Volatile var mapsChangedAt = 0L
