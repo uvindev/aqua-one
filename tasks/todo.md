@@ -2,6 +2,14 @@
 
 Work top to bottom. Each milestone ends with its Verify box.
 
+## Now: 1.0.0 install in the car at 09:30 (Uvin, 2026-12-23 08:31)
+
+- [x] Release candidates by 09:15 from what is green: commit 8108684, car 1.0.0 (33) and Link 1.0.0 (8), in app/build/rc-1.0.0/ with SHA256SUMS. Vision Live and Road View were green by 09:00 (car gate, link 129/0, live 10/0, wake 15/0, hq 45/0) and ship switched OFF; buttons_e2e was still running and the workflow was stopped (reviews paused).
+- [x] verify.sh: ok (gradle both apps, secrets grep, gitleaks tree/history/APKs, APK token scan, snapshot keys); MobSF paused by Uvin (Docker pointed at a dead socket for that run).
+- [x] Session sheet: tasks/session-1.0.0.md (pair, install -r, self-test, end).
+- [ ] Parked session: link and music, Telegram, speech queue, self-test. Vision Live and Road View stay off.
+- Paused until after the session: the GPU and stage-timing probe, the Vision Live reviews (and the buttons_e2e rerun), 1.1, MobSF, the release push. Then the plan as before; 1.1.0 ships to the player through release.sh and Check for update, to the Pixel over USB. No second car session with the Mac.
+
 ## Uvin's answers (2026-12-23) and scope freeze
 
 Scope freeze: nothing new goes in beyond 1.1 as briefed. New ideas go under "After 1.1" at the end of this file. Finish, test, release.
