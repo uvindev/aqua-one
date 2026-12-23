@@ -118,6 +118,9 @@ class Rules10Test {
         assertFalse(b.due(40_000, true))
         b.go(50_000); b.go(52_000)         // a second go restarts the clock
         assertFalse(b.due(54_000, true)); assertTrue(b.due(55_000, true))
+        b.go(60_000, fallback = false)     // a place as said: Maps may be asking which one, so only its navigation counts
+        assertFalse(b.due(68_000, false)); assertFalse(b.due(90_000, false))
+        assertTrue(b.due(91_000, true))
     }
 
     @Test fun mapsExitAction() {

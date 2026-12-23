@@ -130,19 +130,21 @@ class CinemaGuard(private val minKmh: Float = 8f, private val holdMs: Long = 300
 /**
  * After a go hands the route to Google Maps (1.0.4, Uvin's option A), the cockpit comes back to the front once: when Maps
  * shows its navigation notification, at least [minMs] after the go (an older route's ticks don't count sooner), or
- * [fallbackMs] after it, whichever comes first. A Maps the driver opened himself cancels it.
+ * [fallbackMs] after it, whichever comes first. The fallback is for exact coordinates only: a place as said may leave
+ * Maps asking which one, and the cockpit must not cover that question. Any app or screen the driver opens cancels it.
  */
 class BringBack(private val minMs: Long = 3000L, private val fallbackMs: Long = 8000L) {
     private var goAt: Long? = null
+    private var fallback = true
 
-    fun go(now: Long) { goAt = now }
+    fun go(now: Long, fallback: Boolean = true) { goAt = now; this.fallback = fallback }
     fun cancel() { goAt = null }
 
     /** True once per go: [mapsNav] is Maps' navigation notification being up now. */
     fun due(now: Long, mapsNav: Boolean): Boolean {
         val g = goAt ?: return false
         val age = now - g
-        if (age < minMs || (!mapsNav && age < fallbackMs)) return false
+        if (age < minMs || (!mapsNav && (!fallback || age < fallbackMs))) return false
         goAt = null
         return true
     }

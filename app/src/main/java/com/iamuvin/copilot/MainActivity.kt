@@ -494,6 +494,7 @@ class MainActivity : Activity() {
         if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED)
             try { startForegroundService(Intent(this, CopilotService::class.java)) } catch (e: Exception) { Log.w(TAG, "service: $e") }
         resumed = true; mapView?.onResume()
+        bringBack.cancel() // the driver came back himself
         if (prefs.getBoolean("jank_watch", true)) { frameAt = 0L; android.view.Choreographer.getInstance().run { removeFrameCallback(frames); postFrameCallback(frames) } }
         lockWifi()
         phoneLinkAt = 0L
@@ -1866,6 +1867,7 @@ class MainActivity : Activity() {
     // ---- Actions ----------------------------------------------------------------------------
 
     private fun start(i: Intent): Boolean = try {
+        bringBack.cancel() // an app the driver opens (YouTube, CarPlay, Maps) stays in front; navigate() goes again after its start
         startActivity(i); true
     } catch (e: ActivityNotFoundException) {
         false
@@ -1880,20 +1882,26 @@ class MainActivity : Activity() {
         routeAt = -300_000L // the first traffic check as soon as the car moves, not 5 min later
         routeSetAt = SystemClock.elapsedRealtime()
         routeMaps = false
+        val other = ownScreens > 0 && !resumed // System or Apps in front (a Pixel go): the singleTask cockpit's return would close it
         val i = Intent(Intent.ACTION_VIEW, Uri.parse("google.navigation:q=" + Uri.encode(q)))
         if (!start(Intent(i).setPackage(MAPS)) && !start(i)) { speak("Google Maps isn't available."); return }
-        // Maps routes behind the cockpit (1.0.4, option A): back to the front at 3 s with its navigation up, else at 8 s.
-        bringBack.go(SystemClock.elapsedRealtime())
+        // Maps routes behind the cockpit (1.0.4, option A): back to the front at 3 s with its navigation up, else at 8 s
+        // (exact coordinates only: a place as said may leave Maps asking which one).
+        if (!other) bringBack.go(SystemClock.elapsedRealtime(), fallback = routeTo != null)
         ui.removeCallbacks(backCheck); ui.postDelayed(backCheck, 3000); ui.postDelayed(backCheck, 8000)
     }
 
     private val bringBack = BringBack()
     private val backCheck = Runnable {
+        // Never over a call, and never with an Aqua One screen started (the cockpit, System, Apps): the singleTask start
+        // would finish System or Apps. Checked before due(), so the 8 s check still runs after a busy 3 s one.
+        if (callNow || ownScreens > 0) return@Runnable
         if (!bringBack.due(SystemClock.elapsedRealtime(), CarListener.turn != null)) return@Runnable
         // Android 11 lets this background start through only with "display over other apps" (lessons.md 2026-12-23): logged.
-        Log.i(TAG, "maps: cockpit back to the front (maps nav ${CarListener.turn != null}, resumed $resumed, overlay ${Settings.canDrawOverlays(this)})")
-        if (!resumed) startActivity(Intent(this, MainActivity::class.java)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_NO_ANIMATION)) // rule 5
+        Log.i(TAG, "maps: cockpit back to the front (maps nav ${CarListener.turn != null}, overlay ${Settings.canDrawOverlays(this)})")
+        // No window animation (rule 5), and no user-leave hint: Maps would take it as the cue for picture-in-picture.
+        startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or
+            Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_NO_ANIMATION or Intent.FLAG_ACTIVITY_NO_USER_ACTION))
     }
 
     /**
