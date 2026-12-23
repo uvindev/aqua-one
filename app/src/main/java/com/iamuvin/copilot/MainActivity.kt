@@ -2889,8 +2889,8 @@ class MainActivity : Activity() {
             if (link.send(PixelLink.placesLine(home, p.keys().asSequence().map { it to p.optString(it) }.toList()))) syncPlaces = pk
         }
         val tf = if (routeTo != null && trafficMin >= 0 && el - trafficAt < 15 * 60_000) trafficMin else -1
-        // lastLoc in the key: the first position goes at once, not up to 60 s later (the Pixel's Save place waits on it).
-        val key = "${kmh >= MOVING_KMH}|$speedKnown|${limit()}|${pendingDest != null}|$pendingLabel|$tf|$pk|${Ears.ready}|${muted()}|${lastLoc != null}"
+        // The position in the key (none, coarse, satellite): it goes at once, not up to 60 s later (the Pixel's map waits on it).
+        val key = "${kmh >= MOVING_KMH}|$speedKnown|${limit()}|${pendingDest != null}|$pendingLabel|$tf|$pk|${Ears.ready}|${muted()}|${lastLoc?.let(::satFix)}"
         if (key != syncKey || el - syncAt >= if (kmh >= MOVING_KMH) 5_000 else 60_000) {
             if (link.send(JSONObject().put("t", "snap").put("snap", snapJson()))) {
                 if (!snapPlaced && lastLoc != null) { snapPlaced = true; Log.i(TAG, "link: first snap with a position (${lastLoc?.provider})") }
@@ -3745,13 +3745,14 @@ class MainActivity : Activity() {
             "lim" -> q.toIntOrNull()?.takeIf { it in LIMITS }?.let { setLimit(it, spoken = false); ok("Limit set to $it on the car.") }
                 ?: no("The limit can be 50, 70, 120 or 150.")
             "sp" -> {
-                val (at, name) = placeFrom(q) ?: (null to "")
-                if (at == null || name.isEmpty()) no("Send a position and a name, for example the gym.")
+                val (sent, name) = placeFrom(q) ?: (null to "")
+                // The Pixel saves the car's own position: the fresh satellite fix itself (saveSpot's rule), never q's, which is the
+                // last snap's and may be a coarse or remembered one (onFix, startGps). The Mini App's q is a shared location.
+                val fix = if (from == "the Pixel") lastLoc?.takeIf { satFix(it) && SystemClock.elapsedRealtime() - fixAt < 30_000 } else null
+                val at = if (from == "the Pixel") fix?.let { "${it.latitude},${it.longitude}" } else sent
+                if (sent == null || name.isEmpty()) no("Send a position and a name, for example the gym.")
                 else if (!confirmed) askConfirm(j, "From the Mini App.") // a saved place can replace Home: always Uvin's own Confirm
-                // The Pixel saves at the car's own position (its snap): only with a fresh satellite fix, saveSpot's rule, so a
-                // coarse or remembered position (onFix, startGps) never becomes a place or Home.
-                else if (from == "the Pixel" && lastLoc?.takeIf { satFix(it) && SystemClock.elapsedRealtime() - fixAt < 30_000 } == null)
-                    no("Not saved: the car has no satellite fix yet, so the place could be far off. Try again once it has one.")
+                else if (at == null) no("Not saved: the car has no satellite fix yet, so the place could be far off. Try again once it has one.")
                 else if (name == "home") {
                     val line = if (prefs.contains("home")) "Home updated." else "Home saved."
                     prefs.edit().putString("home", at).apply(); refreshDests()
