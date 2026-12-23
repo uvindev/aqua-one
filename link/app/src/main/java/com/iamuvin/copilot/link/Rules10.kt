@@ -217,6 +217,8 @@ object Thermal {
     fun video(status: Int) = status < MODERATE
     /** Vision's detection gap: 67 ms (15 Hz), 100 ms (10 Hz) from MODERATE. */
     fun visionGapMs(status: Int) = if (status >= MODERATE) 100L else 67L
+    /** Vision Live's pass gap: 33 ms (30 passes/s), 50 ms ([slow]: 20/s, LiveRate); from MODERATE half that rate. */
+    fun liveGapMs(status: Int, slow: Boolean) = (if (slow) 50L else 33L) * (if (status >= MODERATE) 2 else 1)
 }
 
 /**

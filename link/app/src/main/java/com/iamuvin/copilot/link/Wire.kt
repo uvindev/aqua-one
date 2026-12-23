@@ -67,6 +67,8 @@ object Wire {
     /** Session key labels: 7014's line link and 7016's live camera view, so the two sockets never share a key. */
     const val LINK = "aqua-link-v3"
     const val VIDEO = "aqua-video-v1"
+    /** Pixel Vision Live's datagrams on UDP 7017 (LINK.md › Pixel Vision Live): K_objs, from the 7014 session's nonces. */
+    const val OBJS = "aqua-objs-v1"
 
     /** The session key, one for both ways: HMAC-SHA256(secret, [label] ‖ nCar's 16 bytes ‖ nPixel's 16 bytes). */
     fun sessionKey(secret: ByteArray, nCar: String, nPixel: String, label: String = LINK) =
@@ -111,6 +113,19 @@ object Wire {
         if (b.size < 12 + 16) null
         else String(gcm(Cipher.DECRYPT_MODE, key, b.copyOf(12), dir, ctr).doFinal(b, 12, b.size - 12), Charsets.UTF_8)
     } catch (e: IllegalArgumentException) { null } catch (e: GeneralSecurityException) { null }
+
+    /**
+     * One Vision Live datagram: seq (8 bytes, big-endian) ‖ AES-256-GCM(K_objs, iv = 4 zero bytes ‖ seq, aad = the 8 seq
+     * bytes, plaintext). The iv is the sequence number, so a seq must never repeat under one key (one per pass, from 1).
+     */
+    fun sealObjs(key: ByteArray, seq: Long, plain: String): ByteArray {
+        val s = ByteBuffer.allocate(8).putLong(seq).array()
+        val c = Cipher.getInstance("AES/GCM/NoPadding").apply {
+            init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, ByteArray(4) + s))
+            updateAAD(s)
+        }
+        return s + c.doFinal(plain.toByteArray())
+    }
 
     /** Live view (7016) frame types: codec config (SPS/PPS), an H.264 access unit, a keyframe request (car → Pixel). */
     const val CONFIG = 1

@@ -111,4 +111,34 @@ class CrashTest {
         val f = Crash().run(0, 40_000, ::crashKmh, { when (it) { 10_000L -> 5f; 10_100L -> Float.NaN; else -> 0.1f } })
         assertEquals(5f, f.single().g, 1e-6f)
     }
+
+    // Uvin's decision 2 (2026-12-23): crash_cancel carries the countdown's id.
+    private val id = 1_766_470_000_000L // a countdown's start, wall ms
+    private val now = 5_000_000L
+
+    @Test fun cancelForTheRunningCountdownStopsIt() {
+        assertEquals(CrashCancel.STOP, CrashCancel.what(id, id, 0L, 0L, now))
+        assertEquals(CrashCancel.IGNORE, CrashCancel.what(id - 1, id, 0L, 0L, now)) // an older countdown's cancel: acked, ignored
+        assertEquals(CrashCancel.IGNORE, CrashCancel.what(id, 0L, 0L, 0L, now)) // nothing running, nothing sent
+    }
+
+    @Test fun cancelAfterTheMessageIsAFalseAlarmOnceWithinTenMinutes() {
+        val sentAt = now - 60_000
+        assertEquals(CrashCancel.FALSE_ALARM, CrashCancel.what(id, 0L, id, sentAt, now))
+        assertEquals(CrashCancel.IGNORE, CrashCancel.what(id, 0L, id, now - CrashCancel.WINDOW_MS, now)) // 10 min on: over
+        assertEquals(CrashCancel.IGNORE, CrashCancel.what(id, 0L, 0L, 0L, now)) // followed up already: the second cancel posts nothing
+        assertEquals(CrashCancel.IGNORE, CrashCancel.what(id + 5, 0L, id, sentAt, now)) // another crash's id
+        // A newer countdown runs: an old message's cancel follows that message up, never stops the new countdown.
+        assertEquals(CrashCancel.FALSE_ALARM, CrashCancel.what(id, id + 90_000, id, sentAt, now))
+        assertEquals(CrashCancel.STOP, CrashCancel.what(id + 90_000, id + 90_000, id, sentAt, now))
+        assertEquals("False alarm, I'm OK", CrashCancel.TEXT)
+    }
+
+    @Test fun cancelWithoutIdWorksAsBefore() {
+        assertEquals(CrashCancel.STOP, CrashCancel.what(null, id, 0L, 0L, now)) // an older car: the running countdown
+        assertEquals(CrashCancel.STOP, CrashCancel.what(null, id, id - 1, now - 1000, now))
+        assertEquals(CrashCancel.FALSE_ALARM, CrashCancel.what(null, 0L, id, now - 1000, now))
+        assertEquals(CrashCancel.IGNORE, CrashCancel.what(null, 0L, id, now - CrashCancel.WINDOW_MS - 1, now))
+        assertEquals(CrashCancel.IGNORE, CrashCancel.what(null, 0L, 0L, 0L, now))
+    }
 }

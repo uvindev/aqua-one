@@ -49,7 +49,10 @@ import org.json.JSONObject
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.net.DatagramPacket
+import java.net.DatagramSocket
 import java.net.Inet4Address
+import java.net.InetSocketAddress
 import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
@@ -57,6 +60,7 @@ import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.util.concurrent.Semaphore
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.max
 import kotlin.math.sqrt
 
@@ -98,7 +102,15 @@ class LinkService : Service(), LocationListener, SensorEventListener {
             return Wire.open(k, Wire.FROM_CAR, ++got, line) ?: throw IOException("bad seal")
         }
 
-        fun close() = try { s.close() } catch (e: IOException) { }
+        // Pixel Vision Live (LINK.md › Pixel Vision Live), this 7014 session only: K_objs from its nonces, the car's
+        // vlive {tcp}, the pass counter (the datagram's seq and iv, from 1) and the 7017 socket.
+        @Volatile var objsKey: ByteArray? = null
+        @Volatile var vlive = false
+        @Volatile var tcp = false
+        val seq = AtomicLong(0)
+        @Volatile var udp: DatagramSocket? = null
+
+        fun close() { try { s.close() } catch (e: IOException) { }; udp?.close() }
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -156,6 +168,8 @@ class LinkService : Service(), LocationListener, SensorEventListener {
     private var crashLon = Double.NaN
     private var crashCsv = "" // the ring at the moment the rule fired: by the end of the countdown it holds only the stop
     private var crashSentAt = 0L // elapsedRealtime of a sent message, so a late cancel can follow it up
+    private var crashId = 0L // the running countdown's id (its start, wall ms: crashWall); 0 = none
+    private var crashSentId = 0L // the id of the message sent at crashSentAt; 0 once followed up
 
     /** A line for the Drive tab and when it came (elapsedRealtime). */
     class Note(val text: String, val at: Long)
@@ -430,6 +444,7 @@ class LinkService : Service(), LocationListener, SensorEventListener {
             }
             p.write(Wire.line("t" to "ok", "v" to 3, "device" to "Pixel 8a"))
             ok = true
+            if (link) p.objsKey = Wire.sessionKey(secret, nCar, nPixel, Wire.OBJS)
             return Wire.sessionKey(secret, nCar, nPixel, label)
         } finally {
             if (ok) lockout.good() else { lockout.bad(SystemClock.elapsedRealtime()); if (link) io.post(idle) } // GNSS off again, unless a car is on
@@ -481,6 +496,15 @@ class LinkService : Service(), LocationListener, SensorEventListener {
                         if (p.s.soTimeout != DEAD_MS && prefs(this).getBoolean(K_FAST, true)) { p.s.soTimeout = DEAD_MS; Log.i(TAG, "link: 1.0 liveness, dead after 6 s") }
                     }
                     "ack" -> { p.v10 = true; io.post { pending.remove(cid) } }
+                    // Pixel Vision Live: the car has it on. Only with ours on too (Settings › Vision, vlive()) do the two passes
+                    // run, to this session, and the 15 Hz objs stop; else nothing changes. tcp: objv on 7014 as well.
+                    "vlive" -> {
+                        val tcp = m.optBoolean("tcp")
+                        if (!p.vlive || p.tcp != tcp) Log.i(TAG, "vision live: car asks, ${if (tcp) "UDP and TCP" else "UDP"}" +
+                            if (prefs(this).getBoolean(Ai.K_LIVE, false)) "" else " (off here)")
+                        p.tcp = tcp
+                        if (!p.vlive) { p.vlive = true; main.post { ai.update() } }
+                    }
                     // Music (1.0.0 final): Telegram or the Mini App's command, on this phone's own player. Acked above either way.
                     "media" -> m.optString("a").takeIf { it in Music.CAR }?.let { a -> main.post { media(this, a) } }
                     "listen" -> main.post(::listen)
@@ -498,7 +522,8 @@ class LinkService : Service(), LocationListener, SensorEventListener {
                     // The owner's chat for Crash Call and Leave-by (LINK.md › tg). Not secret, but only from the sealed car.
                     // 0 = the car has no Telegram link any more: forget the chat, so a crash never goes to a dropped account.
                     "tg" -> m.optLong("chat").let { c -> prefs(this).edit().apply { if (c != 0L) putLong(K_CHAT, c) else remove(K_CHAT) }.apply() }
-                    "crash_cancel" -> main.post { crashCancel(fromCar = true) }
+                    // Uvin's decision 2 (2026-12-23): the countdown's id, so a late cancel never touches a newer one. None: an older car.
+                    "crash_cancel" -> (if (m.has("id") && !m.isNull("id")) m.optLong("id") else null).let { id -> main.post { crashCancel(fromCar = true, id) } }
                     // What Captain said back to a talk (1.0), for the Drive tab. Memory only: it can repeat the driver's words.
                     "said" -> if (!m.isNull("text")) said = Note(m.optString("text").take(400), SystemClock.elapsedRealtime())
                     // Part I: a message's text only when the car asks. An unknown or expired id gets nothing: a JSON null would
@@ -524,6 +549,7 @@ class LinkService : Service(), LocationListener, SensorEventListener {
                     flight.gone(SystemClock.elapsedRealtime())
                     io.removeCallbacks(idle)
                     io.postDelayed(idle, Flight.OFF_AFTER)
+                    if (p.vlive) main.post { ai.update() } // back to the 15 Hz camera until the next session's vlive
                     io.post(::live) // the car actions go with the link (C5); the flight itself waits the 60 s
                 }
             }
@@ -657,6 +683,33 @@ class LinkService : Service(), LocationListener, SensorEventListener {
         }
     }
 
+    /** The linked car asked for Vision Live on this session (vlive), with ours switched on. Any thread. */
+    fun vlive() = player?.vlive == true && prefs(this).getBoolean(Ai.K_LIVE, false)
+
+    private var udpFailed = false // logged once per failure run
+
+    /**
+     * One Vision Live pass (LINK.md › Pixel Vision Live): the next seq, sealed with K_objs, one datagram from the hotspot
+     * address (the 7014 socket's own) to the car's 7017; with the car's tcp ask, the same plaintext as objv on 7014
+     * (latest-wins, as objs). [o] is the `o` array. The detector's result thread only.
+     */
+    fun sendPass(tNs: Long, o: String) {
+        if (!vlive()) return
+        val p = player?.takeIf { it.vlive } ?: return
+        val k = p.objsKey ?: return
+        val seq = p.seq.incrementAndGet()
+        val plain = Live.plain(seq, tNs, o)
+        try {
+            val u = p.udp ?: (if (p.s.isClosed) return else DatagramSocket(InetSocketAddress(p.s.localAddress, 0)).also { p.udp = it })
+            val d = Wire.sealObjs(k, seq, plain)
+            u.send(DatagramPacket(d, d.size, p.s.inetAddress, OBJS_PORT))
+            if (udpFailed) { udpFailed = false; Log.i(TAG, "vision live: datagrams again") }
+        } catch (e: IOException) {
+            if (!udpFailed) { udpFailed = true; Log.i(TAG, "vision live: datagram not sent (${e.javaClass.simpleName})") }
+        }
+        if (p.tcp) sendObjs("{\"t\":\"objv\",\"p\":$plain}\n")
+    }
+
     // io thread: acts sent and not acked yet, kept across a reconnect for their 5 s (Resend).
     private class Pend(val line: String, val first: Long) { var last = first; var n = 0 }
     private val pending = LinkedHashMap<String, Pend>()
@@ -689,8 +742,13 @@ class LinkService : Service(), LocationListener, SensorEventListener {
     private val statTick = object : Runnable {
         override fun run() {
             val fps = ai.fps() // read every tick: the rate is over the last 5 s
-            if (Ai.state.isNotEmpty() && prefs(this@LinkService).getBoolean(K_STAT, true))
-                send(Wire.line("t" to "stat", "th" to getSystemService(PowerManager::class.java).currentThermalStatus, "fps" to fps))
+            val live = if (vlive()) ai.liveStat() else null // read every tick too: its window is the last 5 s
+            if (Ai.state.isNotEmpty() && prefs(this@LinkService).getBoolean(K_STAT, true)) {
+                val th = getSystemService(PowerManager::class.java).currentThermalStatus
+                // Vision Live adds cf, i50, i95, pps (LINK.md › Pixel status); pps 0 while it isn't running.
+                send(if (live == null) Wire.line("t" to "stat", "th" to th, "fps" to fps)
+                    else Wire.line("t" to "stat", "th" to th, "fps" to fps, "cf" to live[0], "i50" to live[1].toInt(), "i95" to live[2].toInt(), "pps" to live[3]))
+            }
             io.postDelayed(this, 5000)
         }
     }
@@ -1009,6 +1067,7 @@ class LinkService : Service(), LocationListener, SensorEventListener {
         crashEnd = SystemClock.elapsedRealtime() + CRASH_MS
         takeMic(Mic.CRASH) // held for the whole countdown: a Talk or a car listen running now stops (the car gets heard null)
         crashG = g; crashKmh = kmhBefore; crashWall = System.currentTimeMillis(); crashLat = lat; crashLon = lon; crashCsv = csv
+        crashId = crashWall
         // Not tied to the link's lock: the player may die in the crash, and sensors stop 60 s after its socket goes.
         crashWake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "aqua:crash")
             .apply { acquire(CRASH_MS + SEND_MS + 60_000L) }
@@ -1016,33 +1075,57 @@ class LinkService : Service(), LocationListener, SensorEventListener {
         nm.createNotificationChannel(NotificationChannel(CRASH_CHANNEL, "Crash Call", NotificationManager.IMPORTANCE_HIGH))
         nm.notify(CRASH_ID, crashNotice("Possible crash", "A Telegram message goes in 60 s unless you cancel.", counting = true))
         // ms: the time left, so the car counts to the same end instead of starting late and drifting.
-        send(Wire.line("t" to "crash", "g" to Math.round(g * 10) / 10.0, "kmh" to Math.round(kmhBefore), "ms" to CRASH_MS))
+        send(Wire.line("t" to "crash", "g" to Math.round(g * 10) / 10.0, "kmh" to Math.round(kmhBefore), "ms" to CRASH_MS, "id" to crashId))
         main.postDelayed(crashFire, CRASH_MS)
         // Linked, the car says a line with "cancel" in it: the Pixel's free-form recognizer would hear it and cancel itself.
         main.postDelayed(crashListenNext, if (player != null) CAR_LINE_MS else 0L)
         Log.i(TAG, "crash: countdown started") // never the place
     }
 
-    /** Cancelled here (notification, voice) or on the car; each side tells the other. main thread. */
-    private fun crashCancel(fromCar: Boolean) {
+    /**
+     * Cancelled here (notification, voice) or on the car ([id]: the countdown it means,
+     * null from an older car); each side tells the other. CrashCancel decides. main thread.
+     */
+    private fun crashCancel(fromCar: Boolean, id: Long? = null) {
         val now = SystemClock.elapsedRealtime()
-        if (crashEnd == 0L) { // over: if the message went in the last 10 min, tell the chat it was a false alarm
-            if (crashSentAt != 0L && now - crashSentAt < SEND_MS) {
-                crashSentAt = 0L
-                val token = Vault.get(this, K_BOT)?.let { String(it) }
-                val chat = prefs(this).getLong(K_CHAT, 0L)
-                Thread({ Tg.send(token, chat, "Crash call cancelled: the driver says they're all right.") }, "link-crash").start()
-            }
-            return
+        val current = if (crashEnd != 0L) crashId else 0L
+        // Here: null, as an older car's: the running countdown, else the message just sent (a tap that lands after the send).
+        when (CrashCancel.what(if (fromCar) id else null, current, crashSentId, crashSentAt, now)) {
+            CrashCancel.IGNORE -> { Log.i(TAG, "crash: cancel ignored"); return }
+            CrashCancel.FALSE_ALARM -> { falseAlarm(); return }
         }
+        val was = crashId
         crashEnd = 0L // counting or sending: the send loop stops at its next check
         main.removeCallbacks(crashFire)
         stopCrashListen()
         getSystemService(NotificationManager::class.java).cancel(CRASH_ID)
         crashWake?.let { if (it.isHeld) it.release() }
         crashWake = null
-        if (!fromCar) send(Wire.line("t" to "crash_cancel"))
+        if (!fromCar) send(Wire.line("t" to "crash_cancel", "id" to was))
         Log.i(TAG, "crash: cancelled ${if (fromCar) "on the car" else "on the Pixel"}")
+    }
+
+    /**
+     * The crash message already went and the driver cancelled: "False alarm, I'm OK" to the owner chat, retried every
+     * 20 s for 10 min, under a wake lock of its own (the countdown's may be gone). Once per message. main thread.
+     */
+    private fun falseAlarm() {
+        crashSentAt = 0L; crashSentId = 0L
+        val token = Vault.get(this, K_BOT)?.let { String(it) }
+        val chat = prefs(this).getLong(K_CHAT, 0L)
+        if (token.isNullOrEmpty() || chat == 0L) return
+        val awake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "aqua:false-alarm")
+            .apply { setReferenceCounted(false); acquire(SEND_MS + 60_000L) }
+        Log.i(TAG, "crash: cancelled after the message, sending the false alarm")
+        Thread({
+            try {
+                val until = SystemClock.elapsedRealtime() + SEND_MS
+                while (!Tg.send(token, chat, CrashCancel.TEXT)) {
+                    if (SystemClock.elapsedRealtime() + 20_000 > until) { Log.i(TAG, "crash: false alarm not sent"); break }
+                    Thread.sleep(20_000)
+                }
+            } catch (e: InterruptedException) { } finally { awake.release() }
+        }, "link-crash").start()
     }
 
     /** No cancel: save the ring, then Telegram to the owner, retried every 20 s for 10 min. Never a call. */
@@ -1052,6 +1135,7 @@ class LinkService : Service(), LocationListener, SensorEventListener {
         stopCrashListen()
         val text = crashText()
         val csv = crashCsv
+        val id = crashId
         getSystemService(NotificationManager::class.java).notify(CRASH_ID,
             crashNotice("Sending the crash message", "To your Telegram, with where the car is.", counting = false))
         Thread({
@@ -1066,8 +1150,8 @@ class LinkService : Service(), LocationListener, SensorEventListener {
                 Thread.sleep(20_000)
             }
             main.post {
-                if (ok) crashSentAt = SystemClock.elapsedRealtime()
-                if (crashEnd != -1L) { if (ok) crashCancel(fromCar = true); return@post } // cancelled mid-send: correct it
+                if (ok) { crashSentAt = SystemClock.elapsedRealtime(); crashSentId = id }
+                if (crashEnd != -1L) { if (ok) falseAlarm(); return@post } // cancelled mid-send: correct it
                 crashEnd = 0L
                 val why = when { token.isNullOrEmpty() -> "No Telegram bot on the Pixel."; chat == 0L -> "The car hasn't sent the Telegram chat yet."; else -> "No signal for 10 minutes." }
                 getSystemService(NotificationManager::class.java).notify(CRASH_ID,
@@ -1132,6 +1216,7 @@ class LinkService : Service(), LocationListener, SensorEventListener {
         const val TAG = "AquaLink"
         const val PORT = 7014
         const val VIDEO_PORT = 7016
+        const val OBJS_PORT = 7017 // Pixel Vision Live datagrams, Pixel → car
         private const val CHANNEL = "link"
         private const val ID = 7014
         const val K_PAIR = "pair_secret"

@@ -81,3 +81,28 @@ class Ring(private val cap: Int = 600) {
 
     private fun deg(d: Double) = if (d.isNaN()) "" else "%.5f".format(Locale.US, d)
 }
+
+/**
+ * What a crash_cancel does (Uvin's decision 2, 2026-12-23). `crash` carries `id`, the countdown's start (wall ms), and
+ * crash_cancel carries it both ways. [id] null is an older car's cancel: as before, the running countdown, else the
+ * message sent in the last 10 min. With an id: only the countdown running now ([current], 0 for none) or the message
+ * sent in the last 10 min ([sentId] at [sentAt], elapsedRealtime; 0 for none, cleared once followed up). Anything else
+ * is acked and ignored, so a late cancel never touches a newer countdown.
+ */
+object CrashCancel {
+    const val IGNORE = 0
+    const val STOP = 1 // the countdown (or its send) stops
+    const val FALSE_ALARM = 2 // the message went: "False alarm, I'm OK" to the owner chat, retried 10 min
+    const val WINDOW_MS = 10 * 60_000L
+    const val TEXT = "False alarm, I'm OK"
+
+    fun what(id: Long?, current: Long, sentId: Long, sentAt: Long, now: Long): Int {
+        val sent = sentId != 0L && now - sentAt < WINDOW_MS
+        return when {
+            id == null -> if (current != 0L) STOP else if (sent) FALSE_ALARM else IGNORE
+            current != 0L && id == current -> STOP
+            sent && id == sentId -> FALSE_ALARM
+            else -> IGNORE
+        }
+    }
+}

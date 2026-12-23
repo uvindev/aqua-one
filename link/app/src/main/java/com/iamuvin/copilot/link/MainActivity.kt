@@ -915,6 +915,15 @@ class MainActivity : Activity() {
         row(ai, "stat", R.drawable.ic_stat, "Pixel status to the car") { flip(LinkService.K_STAT, true) }
         col.addView(ai, lp(this, -1, -2, top = 14))
 
+        // Pixel Vision Live (docs/VISION-LIVE-PROMPT.md): its switch and the camera's place in the Aqua, applied before sending.
+        val vis = Ui.card(this).apply { setPadding(dp(this@MainActivity, 16), dp(this@MainActivity, 16), dp(this@MainActivity, 16), dp(this@MainActivity, 4)) }
+        vis.addView(text(this, 15f, 600, s = "Vision"), lp(this, -2, -2).apply { bottomMargin = dp(this@MainActivity, 8) })
+        row(vis, "vlive", R.drawable.ic_car, "Vision Live") { flip(Ai.K_LIVE, false) }
+        row(vis, "vheight", R.drawable.ic_car, "Camera height") { metres(Ai.K_HEIGHT, Ai.HEIGHT, "Camera height above the road", 0.5f, 2.5f) }
+        row(vis, "vbumper", R.drawable.ic_car, "Camera to front bumper") { metres(Ai.K_BUMPER, Ai.BUMPER, "Camera to the front bumper", 0f, 4f) }
+        row(vis, "voffset", R.drawable.ic_car, "Camera offset") { metres(Ai.K_OFFSET, Ai.OFFSET, "Right of the centre line (left is minus)", -1f, 1f) }
+        col.addView(vis, lp(this, -1, -2, top = 14))
+
         // 1.0 Part I and 0.11: both run with no screen of their own; these are their only controls.
         val more = Ui.card(this).apply { setPadding(dp(this@MainActivity, 16), dp(this@MainActivity, 16), dp(this@MainActivity, 16), dp(this@MainActivity, 4)) }
         more.addView(text(this, 15f, 600, s = "Messages, music and Leave-by"), lp(this, -2, -2).apply { bottomMargin = dp(this@MainActivity, 8) })
@@ -1023,6 +1032,11 @@ class MainActivity : Activity() {
             msgs, "Open ›")
         rowState("fast", "A silent link drops after 6 s; taps are resent until the car has them", false, on(LinkService.K_FAST, true))
         rowState("stat", "Heat and vision rate to the car every 5 s while Full Power runs", false, on(LinkService.K_STAT, true))
+        rowState("vlive", "30 detections a second to the car when it has Vision Live on too; else 15 as now", false, on(Ai.K_LIVE, false))
+        fun m(k: String, def: Float) = String.format(Locale.US, "%.2f m", p.getFloat(k, def))
+        rowState("vheight", "Lens above the road, to measure in the Aqua", false, m(Ai.K_HEIGHT, Ai.HEIGHT))
+        rowState("vbumper", "Along the car, lens to the front bumper", false, m(Ai.K_BUMPER, Ai.BUMPER))
+        rowState("voffset", "Lens right of the car's centre line", false, m(Ai.K_OFFSET, Ai.OFFSET))
         rowState("music", if (msgs) "The Drive tab's buttons and Telegram's play, pause, next on this phone's player"
             else "Needs notification access (Messages to the car)", false, on(LinkService.K_MUSIC, true))
         rowState("leave", if (granted(Manifest.permission.READ_CALENDAR)) "Telegram and a notification 60 and 20 min before an event with a place"
@@ -1036,6 +1050,26 @@ class MainActivity : Activity() {
             else if (!LinkService.test.start(SystemClock.elapsedRealtime(), driving(), LinkService.carOn())) "Parked, with the car on, only"
             else "Test mode on for 15 min: alerts say Test"
         android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_SHORT).show()
+    }
+
+    /** A Settings › Vision distance in metres, [min] to [max]. Typing is parked only (rule 5). */
+    private fun metres(k: String, def: Float, title: String, min: Float, max: Float) {
+        if (driving()) { Toast.makeText(this, "Parked only", Toast.LENGTH_SHORT).show(); return }
+        val p = LinkService.prefs(this)
+        val f = field("Metres", 6).apply {
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL or
+                (if (min < 0f) android.text.InputType.TYPE_NUMBER_FLAG_SIGNED else 0)
+            setText(String.format(Locale.US, "%.2f", p.getFloat(k, def)))
+        }
+        AlertDialog.Builder(this).setTitle(title).setView(FrameLayout(this).apply {
+            setPadding(dp(this@MainActivity, 20), dp(this@MainActivity, 8), dp(this@MainActivity, 20), 0)
+            addView(f, FrameLayout.LayoutParams(-1, dp(this@MainActivity, 56)))
+        }).setPositiveButton("Save") { _, _ ->
+            val v = f.text.toString().replace(',', '.').toFloatOrNull()
+            if (v != null && v in min..max) p.edit().putFloat(k, v).apply()
+            else Toast.makeText(this, String.format(Locale.US, "From %.1f to %.1f m", min, max), Toast.LENGTH_SHORT).show()
+            refresh()
+        }.setNegativeButton(R.string.cancel, null).show()
     }
 
     private fun flip(k: String, def: Boolean) {
