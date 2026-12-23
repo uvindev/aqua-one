@@ -11,8 +11,8 @@ android {
         applicationId = "com.iamuvin.copilot"
         minSdk = 26
         targetSdk = 34
-        versionCode = 35
-        versionName = "1.0.2"
+        versionCode = 36
+        versionName = "1.0.3"
         // The start of the build day (UTC): a wall clock before it is wrong (RTC lost), so trips wait for a fix or network time.
         // Maps SDK key (1.0 live map): SDK-only, restricted to our packages + release SHA-1; from ~/.gradle/gradle.properties,
         // never the repo. Empty when missing: the app builds and the map stays blank.
