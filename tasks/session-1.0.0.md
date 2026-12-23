@@ -14,7 +14,7 @@ Rules for the session: never toggle the player's Wi-Fi over adb; never run `dump
 The Mac joins the Pixel's hotspot, like the player. On the player: Settings › System › Developer options › Wireless debugging (on) › Pair device with pairing code. Read out the IP:port and the code from that dialog, and the IP:port shown on the Wireless debugging screen itself.
 
 ```bash
-cd "/Users/Desktop - Uvin’s MacBook Pro/UvinDev/dev/aqua_build/aqua-one/app/build/rc-1.0.0"
+cd "/Users/Desktop - Uvin’s MacBook Pro/UvinDev/dev/aqua_build/rc/1.0.0"
 shasum -a 256 -c SHA256SUMS                      # both OK
 adb pair <IP>:<PAIR_PORT> <CODE>                 # from the pairing dialog
 adb connect <IP>:<PORT>                          # from the Wireless debugging screen
