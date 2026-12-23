@@ -14,7 +14,7 @@ Scope freeze: nothing new goes in beyond 1.1 as briefed. New ideas go under "Aft
 - [ ] 7. Live camera offer: on the Pixel tile; the bottom card goes back to "Connect the Pixel" only.
 - [ ] 8. Telegram queue: trip reports and GPX files are kept past the 1 h limit until sent, newest 10.
 - [ ] 9. Road View: the full main area as board 11 (right of the nav rail, 1156x684), with a Road/Map switch; Map when Vision pauses. Board picture expected at docs/design/roadview-board.png (not in the repo or Downloads yet).
-- [ ] 10. Mini App PR #3 merged (gh-pages 3bc8c31, assets ?v=1.0.0): remove PENDING from tools/qa/snapshot_keys.py; append tr[8..10] (Smooth Landing 0-100 or -1, potholes hit, minutes of rain), which app.js tripOk already reads.
+- [x] 10. (1a1674b) Mini App PR #3 merged (gh-pages 3bc8c31, assets ?v=1.0.0): remove PENDING from tools/qa/snapshot_keys.py; append tr[8..10] (Smooth Landing 0-100 or -1, potholes hit, minutes of rain), which app.js tripOk already reads.
 
 ## Next: 1.1 road intelligence (brief 2026-12-23, docs/ROAD-INTELLIGENCE-1.1-PROMPT.md)
 
@@ -23,6 +23,20 @@ Pixel checks first, over USB, before 1.1 camera work (tools/camprobe, its own pa
 To settle before building (from reading the brief against 1.0.0):
 - Camera streams: the dashcam's hidden Preview, Vision's ImageAnalysis, the parked live view's Preview and Guardian Eye's front camera may exceed what one back camera binds at once; the live view could reuse the dashcam encoder's stream instead of a second encoder. Read the 8a's supported combinations at runtime first.
 - Animals need the ground method, which needs Vision Live's gravity pitch and intrinsics: B depends on Vision Live passing.
+
+## Pixel checks (camprobe, 2026-12-23 06:27-06:49, raw data in the session scratchpad probe/)
+
+- Cameras: main back = logical 0 (physical 2), 5.43 mm, dfov 80.9°; ultrawide id 3 (dfov 116°); id 4 is a 2x crop of the main; front id 1, 2.74 mm, fixed focus. Concurrent set {0, 1} in Camera2 and CameraX.
+- Front + back together: YES. Back Preview 720p (→ encoder) + back Analysis 720p + front Analysis 640x480 bound on the first try, frames on all three. No options needed from Uvin on that point.
+- Intrinsics at 1280x720: static calibration fx = fy 910.15, cx 636.75, cy 363.21; per-frame calibration moves with AF (fx 934-974), so Vision Live's AF off at infinity matters (manual focus is supported: AF OFF listed, min focus 10.2 dpt).
+- Timestamps: REALTIME (elapsedRealtimeNanos), lag 73-118 ms at arrival.
+- AE ranges: [15,15] [15,24] [24,24] [15,30] [24,30] [30,30] [15,60] [60,60]; Link's current rule picks [15,30], which drops to 15 fps indoors / at night; [30,30] is listed.
+- Inference (EfficientDet-Lite0 int8, MediaPipe LIVE_STREAM, CPU better than GPU): pair 78-93 ms p50 (crop / whole), trio 137-161 ms p50; 4.3-7.8 passes/s against the brief's 30 and the self-test's 20. Isolated benchmark, no camera (07:20, warm start 39.1 °C): CPU 62 / 69 / 84 ms p50 at 320 / 640 / 1280 input, GPU 140-148 ms at every size. The model itself is the cost: about 16 passes/s at best, idle; 30/s is not reachable with EfficientDet-Lite0 int8 on this phone. Model bench (08:00, 38.3 °C, status 1, CPU means): EfficientDet-Lite0 int8 64.6 ms (15.4/s, 9 objects on the CC0 street photo), fp16 72.3, fp32 73.4; SSD MobileNetV2 fp16 55.5 ms (17.9/s, 2 objects), fp32 56.8. GPU: Lite0 int8 gives no output, Lite0 float ~123 ms, SSD ~51 ms (19/s) but SSD on GPU aborts natively with a class allowlist. SSD int8 doesn't exist. No model reaches ~33 ms; our CPU numbers are 1.3-2.2x Google's Pixel 6 figures (cause [UNVERIFIED]). DECIDED (Uvin, 2026-12-23): keep EfficientDet-Lite0 int8 on CPU with both alternating passes; Road View drawn smoothly from the Kalman prediction; the self-test bar tests the link and drawing against the Pixel's own rate (objs/s >= 90% of stat.pps; age p50 <= i50 + 120 ms; UDP or logged TCP fallback), recorded in LINK.md. Apply to the car self-test after the Vision Live workflow (it was built against 20/s and 150 ms).
+- Heat, 10 min trio on charge, warm start (41.6 °C): MODERATE at 1:41, SEVERE at 7:44, end 42.7 °C. A cooler start (38.3 °C, older build) peaked at MODERATE from 7:33.
+- Stream plan (from these numbers): back camera 0 runs one Preview → one H.264 encoder (dashcam ring buffer, 4 Mbps; the parked live view sends the same encoded stream on 7016) + one ImageAnalysis 1280x720 for Vision Live; front camera 1 runs Guardian Eye's 640x480 analysis concurrently. The back session uses [30,30] and stabilisation off (Vision Live brief), which applies to the dashcam stream too. Detector on CPU. Heat order per the 1.1 brief: live view, then Vision passes, then the dashcam at SEVERE.
+- Pixel setting changed for the checks (stay awake while plugged in) was set back to 0 at the end. Probe uninstalled; Link 0.9.3 (versionCode 7) unchanged throughout.
+
+- [ ] GPU fp16 probe (Uvin, 2026-12-23), after the Vision Live workflow, not under it: Lite0 fp16 on GPU must match CPU int8's 9 objects on the street photo at IoU >= 0.7, then live trio with the REAL Guardian Eye (ML Kit face) vs CPU int8: passes/s, inference p50/p95, CPU load; Guardian Eye's per-frame time and delegate. Ship GPU fp16 with CPU int8 as runtime fallback (on load failure, nothing found on a bundled check photo at start, or slower than CPU; log which runs) only if faster live AND matching; else keep CPU int8 and stop. Script ready: scratchpad wf_gpu_probe.js. Known before it runs: idle, fp16 GPU 123 ms vs int8 CPU 65 ms, and 7 objects vs 9.
 
 ## Now: Pixel Vision Live + Road View (brief 2026-12-23 morning)
 

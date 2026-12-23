@@ -310,7 +310,7 @@ Replaces the 15 Hz `objs` above when both ends have it switched on (Pixel: Setti
 
 **Pixel status.** `stat` gains `cf` (camera fps), `i50` and `i95` (inference ms, p50 and p95 over the last 5 s) and `pps` (detection passes a second), alongside `th` and `fps`.
 
-**Self-test (car, Vision Live line).** Passes when, over 10 s: at least 20 `objs` a second are accepted, age at draw p50 is under 150 ms, and the transport is UDP, or the TCP fallback is active and logged.
+**Self-test (car, Vision Live line).** Uvin's decision of 2026-12-23, after the Pixel 8a measured EfficientDet-Lite0 at about 65 ms a pass idle and about 5 passes a second live (no MediaPipe detector reaches 30/s on it): the bar tests the link and the drawing against the Pixel's own rate, not a fixed rate. It passes when, over 10 s: `objs` accepted a second are at least 90% of the Pixel's `stat.pps`; age at draw p50 is at most the Pixel's `i50` + 120 ms; and the transport is UDP, or the TCP fallback is active and logged. The line shows the measured objs/s, pps, age p50/p95 and i50, so the car session records the real rate. (Replaces "at least 20 a second, age p50 under 150 ms".)
 
 | Vision Live test vectors (secret, nCar, nPixel as above) | |
 |---|---|
