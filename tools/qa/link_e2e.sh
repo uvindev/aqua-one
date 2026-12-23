@@ -31,7 +31,7 @@ except Exception as e: print("  logq:", type(e).__name__, e); sys.exit(1)
 EOP
 }
 setup() { # code [answer] [extra prefs XML]
-  pkill -f fake_pixel.py; sleep 0.5; : > "$L"; rm -f "$L.speed" "$L.cmd" "$L.cmd.taken" "$L.heard" "$L.objs"
+  pkill -f fake_pixel.py; sleep 0.5; : > "$L"; rm -f "$L.speed" "$L.cmd" "$L.cmd.taken" "$L.heard" "$L.objs" "$L.noudp" "$L.novision" "$L.vobjs"
   nohup "$PY" -I "$R/tools/qa/fake_pixel.py" "$SECRET" "$L" "what is the capital of france" "${2:-Paris, captain.}" >/dev/null 2>&1 & sleep 1
   $A shell am force-stop com.iamuvin.copilot
   $A shell "run-as com.iamuvin.copilot sh -c 'mkdir -p shared_prefs && cat > shared_prefs/aqua.xml'" <<EOF
@@ -45,6 +45,7 @@ EOF
 $A uninstall com.iamuvin.copilot >/dev/null 2>&1; $A install "$R/app/build/outputs/apk/debug/app-debug.apk" >/dev/null
 for p in ACCESS_FINE_LOCATION RECORD_AUDIO; do $A shell pm grant com.iamuvin.copilot android.permission.$p; done
 $A shell cmd location set-location-enabled false
+$A emu redir add udp:7017:7017 >/dev/null 2>&1 # Vision Live: the fake Pixel's datagrams reach the emulator (an existing redirection stays)
 
 echo "== Pairing and data"
 setup $WRONG; sleep 15
@@ -127,15 +128,21 @@ check "stop scores add up in the trip (101 refused)" "$A shell run-as com.iamuvi
 # The countdown changes every second, so uiautomator never sees an idle screen: read the view's visibility flag from
 # dumpsys instead (V visible, G gone), and tap Cancel where the layout puts it (centre of 1280x720, 96 dp tall).
 crash_shown() { $A shell dumpsys activity top | grep 'app:id/crash}' | grep -q '{[0-9a-f]* V'; }
-echo 0 > "$L.speed"; sleep 3; N=$(mark); inject '{"t":"crash","g":5.2,"kmh":46}'; sleep 3
+echo 0 > "$L.speed"; sleep 3; N=$(mark); inject '{"t":"crash","g":5.2,"kmh":46,"id":1111}'; sleep 3
 check "crash: the cockpit countdown shows" "crash_shown"
 check "crash: the countdown line is spoken" "say | grep -q 'Possible crash. If you.re all right'"
+inject '{"t":"crash_cancel","id":2222}'; sleep 3
+check "crash id: a cancel for another countdown leaves this one up" "crash_shown"
 $A shell input tap 640 492; sleep 2
 check "crash: Cancel hides it and tells the Pixel" "! crash_shown && logq $N 'any(o.get(\"t\") == \"crash_cancel\" for o in R)' && say | grep -q 'Cancelled. Glad you'"
+check "crash id: the car's crash_cancel carries the countdown's id" "logq $N 'all(o.get(\"id\") == 1111 for o in T(\"crash_cancel\")) and cidok(\"crash_cancel\")'"
 N=$(mark); inject '{"t":"crash","g":4.4,"kmh":30}'; sleep 3
 check "crash: a second countdown shows" "crash_shown"
 inject '{"t":"crash_cancel"}'; sleep 3
 check "crash: cancelled on the Pixel hides it, nothing sent back" "! crash_shown && ! logq $N 'any(o.get(\"t\") == \"crash_cancel\" for o in R)' && say | grep -q 'Crash call cancelled on the Pixel'"
+touch "$L.noack"; inject '{"t":"crash","g":4.4,"kmh":30,"ms":3000,"id":3333}'; sleep 2; N=$(mark); $A shell input tap 640 492; sleep 12
+check "crash: an unacked car cancel keeps going past the countdown's end, one cid, id 3333" "logq $N 'len(T(\"crash_cancel\")) >= 6 and len(set(o[\"cid\"] for o in T(\"crash_cancel\"))) == 1 and all(o.get(\"id\") == 3333 for o in T(\"crash_cancel\"))'"
+rm -f "$L.noack"; sleep 6
 $A shell input keyevent KEYCODE_SLEEP; sleep 8; $A shell input keyevent KEYCODE_WAKEUP; sleep 3
 check "trip report: Smooth Landing, potholes and rain" "$A shell run-as com.iamuvin.copilot cat shared_prefs/aqua.xml | grep -qE 'Smooth Landing 85 over 2 stops, 1 pothole hit, [0-9]+ min of rain\.'"
 
@@ -256,6 +263,47 @@ check "Captain Live: Keep your distance. played once after 5 s under 1 s behind"
 check "Captain Live: no bike or person line for a car" "[ \$(played '(Bike|Person) close by\.' | wc -l) -eq 0 ]"
 rm -f "$L.objs"; sleep 2.5; UI=$(ui)
 check "objs stopped: Vision paused shown in flight" "grep -q 'text=\"Vision paused · ' <<< \"\$UI\""
+
+echo "== Pixel Vision Live (UDP 7017) and Road View"
+vl() { $A logcat -d -s AquaOne:I | grep 'vision: camera' | tail -1; }
+setup $SECRET "" '<boolean name="vision_live" value="true" /><boolean name="road_view" value="true" />'; sleep 1; echo 0 > "$L.speed"; sleep 44 # parked: the start's self-test runs at 30 s
+check "vision live: vlive tcp false after ok" "logq 0 'T(\"vlive\")[0] == {\"t\": \"vlive\", \"tcp\": False}'"
+check "vision live: transport UDP logged" "$A logcat -d -s AquaOne:I | grep -q 'vision: transport UDP'"
+check "vision live: 20+ objs a second over UDP, none dropped for source, size, s or JSON" "vl | grep -qE 'objs (2[0-9]|3[0-9])\.[0-9]/s received, transport UDP' && vl | grep -qE 'dropped: source 0, size 0, seq [0-9]+, open [0-9]+, s 0, json 0'"
+check "self-test: the Vision Live line passes (20+ a second, age p50 under 150 ms, UDP)" "st 'pass  Vision Live: [0-9.]+ objs/s, age on arrival p50 [0-9]+ ms, transport UDP'"
+check "self-test: a Road View line (its offscreen p95) is logged and stored" "st '(pass|FAIL)  Road View self-test: p95 [0-9.]+ ms' && $A shell run-as com.iamuvin.copilot cat shared_prefs/aqua.xml | grep -q 'name=\"road_test\">32 '"
+check "Road View: parked, it isn't shown (in flight only)" "! $A logcat -d -s AquaOne:I | grep -q 'road view: shown'"
+# The parked boarding screen never idles for uiautomator, so the offer is checked by tapping the Pixel tile (no 7016 here: it
+# ends by itself, and the close path must still release in the background).
+$A shell input tap 195 512; sleep 4
+check "live camera: a tap on the Pixel tile opens it; closing releases in the background" "$A logcat -d -s AquaOne:I | grep -q 'video: opened' && $A logcat -d -s AquaOne:I | grep -q 'video: released after [0-9]* ms'"
+touch "$L.noudp"; N=$(mark); sleep 4
+check "UDP blocked: TCP fallback after 2 s, asked with vlive tcp true and logged" "logq $N 'C(\"vlive\") == [{\"t\": \"vlive\", \"tcp\": True}]' && $A logcat -d -s AquaOne:I | tail -50 | grep -q 'vision: transport TCP'"
+sleep 16 # a Vision line (every 10 s) over 5 s of TCP only
+check "TCP fallback: 20+ objs a second arrive as objv" "vl | grep -qE 'objs (2[0-9]|3[0-9])\.[0-9]/s received, transport TCP'"
+rm -f "$L.noudp"; N=$(mark); sleep 3
+check "UDP back: vlive tcp false, transport UDP logged" "logq $N 'C(\"vlive\") == [{\"t\": \"vlive\", \"tcp\": False}]' && $A logcat -d -s AquaOne:I | tail -50 | grep 'vision: transport' | tail -1 | grep -q UDP"
+printf '%s\n' '[[1,"car",0.3,7.0,0,0]]' > "$L.vobjs"; echo 50 > "$L.speed"; sleep 9 # 7 m ahead at 50 km/h: 0.5 s
+check "Captain Live from Vision Live: Keep your distance. once (Z from the bumper is the gap)" "[ \$(played 'Keep your distance\.' | wc -l) -eq 1 ]"
+rm -f "$L.vobjs"
+# Road View on the emulator: its own self-test misses 8 ms here (no GPU), so this session seeds a pass for this build to check the rest.
+setup $SECRET "" '<boolean name="vision_live" value="true" /><boolean name="road_view" value="true" /><string name="road_test">32 pass seeded by link_e2e (the emulator misses the 8 ms p95)</string>'; sleep 20
+check "Road View: shown in flight when switched on, over the main area (1154x684, drawn 1:1)" "$A logcat -d -s AquaOne:I | grep -q 'road view: shown' && $A logcat -d -s AquaOne:I | grep -q 'road view: surface 1154x684'"
+UI=$(ui)
+check "Road View: the speed stays visible over it (47-53), and the switch offers the Map" "grep -qE 'text=\"(4[7-9]|5[0-3])\"' <<< \"\$UI\" && grep -q 'text=\"Map\"' <<< \"\$UI\""
+check "Road View: age at draw in the Vision line" "vl | grep -q 'age at draw p50 [0-9]* ms'"
+B=$(grep -o 'text="Map"[^>]*bounds="\[[0-9]*,[0-9]*\]\[[0-9]*,[0-9]*\]' <<< "$UI" | grep -oE '\[[0-9]+,[0-9]+\]' | head -1 | tr -d '[]' | tr ',' ' ')
+$A shell input tap $(( ${B% *} + 40 )) $(( ${B#* } + 20 )); sleep 2
+check "Road/Map switch: Map picked" "$A logcat -d -s AquaOne:I | grep -q 'road view: map picked'"
+$A shell input tap $(( ${B% *} + 40 )) $(( ${B#* } + 20 )); sleep 2
+check "Road/Map switch: back to Road" "[ \$($A logcat -d -s AquaOne:I | grep -c 'road view: shown') -ge 2 ]"
+touch "$L.novision"; sleep 3
+check "Vision paused: back to the Map" "$A logcat -d -s AquaOne:I | grep -q 'road view: map (vision paused)'"
+rm -f "$L.novision"; sleep 3
+check "Vision back: Road View again" "[ \$($A logcat -d -s AquaOne:I | grep -c 'road view: shown') -ge 3 ]"
+sleep 70 # over a minute of drawing: the jank guard's first judgement (Diagnostics › Road View, logged every 10 s)
+J=$($A logcat -d -s AquaOne:I | grep -E 'road view: (state|switched off)' | tail -1); echo "  measured: ${J#*road view: }"
+check "Road View jank: the speed number's thread under 1% over a minute of drawing (render % reported above)" "grep -qE 'main 0\.[0-9]%|render thread' <<< \"\$J\" && ! grep -q 'main thread' <<< \"\$J\""
 
 echo "== The Pixel goes away"
 pkill -f fake_pixel.py; sleep 40

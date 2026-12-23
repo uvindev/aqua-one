@@ -104,7 +104,8 @@ object Telegram {
     /**
      * Queue a message. With a [topic] it goes to that HQ topic once linked, otherwise to the private chat.
      * Kept across restarts, newest 20 only. Stamped with the wall time when the clock is trusted; over an hour old it is
-     * dropped at flush ([Outbox]), unless [keep]: crash and safety lines (the Alerts topic by default) always go.
+     * dropped at flush ([Outbox]), unless [keep]: crash and safety lines (the Alerts topic by default) always go, and so
+     * do trips (the Trips topic: reports and GPX files, the newest 10).
      */
     fun send(c: Context, text: String, topic: String? = null, markup: String? = null, keep: Boolean = topic == "Alerts") {
         if (!Vault.has(c, "tg_token")) return // stored counts: an unreadable moment still queues, never drops
@@ -112,7 +113,7 @@ object Telegram {
             val p = MainActivity.prefs(c)
             val out = JSONArray(p.getString("tg_out", "[]"))
             out.put(JSONObject().put("x", text.take(1000)).apply { topic?.let { put("to", it) }; markup?.let { put("mk", it) }; stamp(this, keep) })
-            while (out.length() > 20) out.remove(0)
+            trim(out)
             p.edit().putString("tg_out", out.toString()).apply()
         }
     }
@@ -225,10 +226,16 @@ object Telegram {
             val p = MainActivity.prefs(c)
             val out = JSONArray(p.getString("tg_out", "[]"))
             out.put(JSONObject().put("x", caption).put("f", f.absolutePath).put("to", topic).also { stamp(it, false) })
-            while (out.length() > 20) out.remove(0)
+            trim(out)
             p.edit().putString("tg_out", out.toString()).apply()
         }
     }
+
+    /** Trips (reports and GPX): the Trips topic, kept past the hour until sent ([Outbox]). */
+    private fun trip(e: Any?) = (e as? JSONObject)?.optString("to") == "Trips"
+
+    /** Newest 20, of them at most the newest 10 trips ([Outbox.overflow]). */
+    private fun trim(out: JSONArray) { while (true) out.remove(Outbox.overflow((0 until out.length()).map { trip(out.opt(it)) }) ?: return) }
 
     /** "at" (wall ms) only with a trusted clock, so a boot-time clock jump never ages the whole queue out; "k" marks a kept line. */
     private fun stamp(o: JSONObject, keep: Boolean) {
@@ -288,7 +295,7 @@ object Telegram {
         while (sent < out.length()) {
             val e = out.get(sent)
             // Part 5: in order; over an hour old goes unsent (counted as done, so the tail logic below holds), except kept lines.
-            if (ageOut && e is JSONObject && !Outbox.goes(e.optLong("at"), e.optBoolean("k"), MainActivity.wallNow())) { sent++; dropped++; continue }
+            if (ageOut && e is JSONObject && !Outbox.goes(e.optLong("at"), e.optBoolean("k") || trip(e), MainActivity.wallNow())) { sent++; dropped++; continue }
             val file = (e as? JSONObject)?.optString("f")?.takeIf { it.isNotEmpty() }?.let { java.io.File(it) }
             if (file != null) { // a trip's GPX: its topic, else the private chat; a missing file is dropped
                 val th = Hq.thread(c, (e as JSONObject).optString("to"))

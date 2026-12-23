@@ -8,12 +8,13 @@ object Backoff {
 }
 
 /**
- * Round trip and clock offset from `pong {ts, px}`: rtt = now − ts, offset (Pixel − car) = px − (ts + now) / 2, the
- * median of the last [n] (an even count takes the mean of the middle two). Keeps the last 10 round trips for the
+ * Round trip and clock offset from `pong {ts, px}`: rtt = now − ts, offset (Pixel − car) = px − (ts + now) / 2, taken
+ * from the pong with the smallest round trip in the last [windowMs] (Vision Live, LINK.md › Clock: the least-delayed
+ * sample has the least asymmetry, where a median keeps a slow direction's bias). Keeps the last 10 round trips for the
  * self-test. A pong from the future or over a minute old is ignored. Any thread.
  */
-class ClockSync(private val n: Int = 8) {
-    private val offs = ArrayDeque<Long>()
+class ClockSync(private val windowMs: Long = 20_000L) {
+    private val samples = ArrayDeque<LongArray>() // [at, rtt, offset]
     private val rtts = ArrayDeque<Long>()
     @Volatile var rttMs = -1L
         private set
@@ -24,15 +25,16 @@ class ClockSync(private val n: Int = 8) {
         private set
 
     /** A new session: its Pixel may have rebooted (a new clock), so nothing from the old one is used. */
-    @Synchronized fun reset() { offs.clear(); rtts.clear(); rttMs = -1L; offsetMs = 0L; count = 0 }
+    @Synchronized fun reset() { samples.clear(); rtts.clear(); rttMs = -1L; offsetMs = 0L; count = 0 }
 
     @Synchronized fun pong(ts: Long, px: Long, now: Long) {
         val rtt = now - ts
         if (rtt < 0 || rtt > 60_000) return
         rttMs = rtt
-        offs.addLast(px - (ts + now) / 2); if (offs.size > n) offs.removeFirst()
+        samples.addLast(longArrayOf(now, rtt, px - (ts + now) / 2))
+        while (samples.isNotEmpty() && now - samples.first()[0] > windowMs) samples.removeFirst()
+        offsetMs = samples.minByOrNull { it[1] }!![2]
         rtts.addLast(rtt); if (rtts.size > 10) rtts.removeFirst()
-        offsetMs = median(offs)
         count++
     }
 
@@ -112,12 +114,24 @@ class ActDedupe(private val windowMs: Long = 3000L) {
     }
 }
 
-/** Telegram outbox ageing (Part 5): over an hour old is dropped, except crash and safety lines (marked when queued). */
+/**
+ * Telegram outbox ageing (Part 5): over an hour old is dropped, except crash and safety lines (marked when queued) and
+ * trips (reports and GPX files, the Trips topic), which wait until they are sent, the newest [TRIPS] (Uvin, 2026-12-23).
+ */
 object Outbox {
     const val MAX_AGE_MS = 3_600_000L
+    const val MAX = 20
+    const val TRIPS = 10
 
     /** Whether a queued line still goes at wall time [now]. Unstamped ([at] 0: queued before 1.0.0 final, or with no trusted clock) always goes. */
     fun goes(at: Long, keep: Boolean, now: Long) = keep || at <= 0L || now - at <= MAX_AGE_MS
+
+    /** The entry to drop from a queue (oldest first, [trip] per entry): the oldest trip past the newest [TRIPS], else the oldest other past [MAX]; null when it fits. */
+    fun overflow(trip: List<Boolean>): Int? = when {
+        trip.count { it } > TRIPS -> trip.indexOf(true)
+        trip.size > MAX -> trip.indexOfFirst { !it }.takeIf { it >= 0 } ?: 0
+        else -> null
+    }
 }
 
 /** Connections (Part 1.5): the Wi-Fi band, and the cockpit's one dot. */

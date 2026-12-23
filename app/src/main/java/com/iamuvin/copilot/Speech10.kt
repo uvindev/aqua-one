@@ -29,8 +29,11 @@ object SpeechRules {
     /** Whether a waiting line goes because a newer turn instruction ([newestTurn], its queue time) waits: the older one is out of date. */
     fun superseded(prio: Int, at: Long, newestTurn: Long?) = prio == TURN && newestTurn != null && at < newestTurn
 
-    /** Whether a cut line is said again from the start: the greeting, and (on) a turn instruction, which is never dropped. */
-    fun requeue(cut: Int, on: Boolean) = cut == GREET || (on && cut == TURN)
+    /**
+     * Whether a cut line is said again from the start: the greeting once ([again]: it was already put back after a cut, so
+     * a second cut drops it; Uvin, 2026-12-23), and (on) a turn instruction, which is never dropped.
+     */
+    fun requeue(cut: Int, on: Boolean, again: Boolean = false) = (cut == GREET && !again) || (on && cut == TURN)
 
     /**
      * Whether a line that has waited [waited] ms is dropped. Safety after 10 s, turns never by age (a newer one

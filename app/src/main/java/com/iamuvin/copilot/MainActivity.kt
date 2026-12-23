@@ -396,7 +396,8 @@ class MainActivity : Activity() {
         // The Maps Static quota counters (gone in 1.0), and guest names the unreleased 1.0 build kept for "welcome back"
         // (Uvin, 2026-12-22: no guest is stored).
         prefs.edit().remove("map_day").remove("map_n").remove("guests").apply()
-        connectPixel.setOnClickListener { if (liveOffer) openLive() else start(Intent(Settings.Panel.ACTION_WIFI)) } // join the Pixel's hotspot
+        connectPixel.setOnClickListener { start(Intent(Settings.Panel.ACTION_WIFI)) } // join the Pixel's hotspot
+        findViewById<View>(R.id.tilePixelBox).setOnClickListener { if (liveOffer) openLive() } // the live camera offer (Uvin, 2026-12-23: on the Pixel tile)
         startup.setOnClickListener { ui.removeCallbacks(revealCar); startup.animate().cancel(); startup.visibility = View.GONE } // a tap skips the logo
         // Settings sheet
         findViewById<View>(R.id.moreClose).setOnClickListener { more.visibility = View.GONE }
@@ -517,6 +518,10 @@ class MainActivity : Activity() {
     private val frames = object : android.view.Choreographer.FrameCallback {
         override fun doFrame(t: Long) {
             if (frameAt > 0) jank.frame((t - frameAt) / 1_000_000, kmh >= MOVING_KMH, SystemClock.elapsedRealtime())
+            // While Road View draws, the speed number's thread has its own guard too (the Road View jank guard).
+            val rv = roadView
+            if (frameAt > 0 && rv != null && roadBox?.visibility == View.VISIBLE && SystemClock.elapsedRealtime() - rv.drewAt < 100 &&
+                mainGuard.frame((t - frameAt) / 1e6)) roadJank("main", mainGuard.pct)
             frameAt = t
             android.view.Choreographer.getInstance().postFrameCallback(this)
         }
@@ -567,6 +572,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         hideAnnounce() // its bar animators repeat forever otherwise
+        roadView?.release()
         if (current?.get() === this) { // a newer cockpit owns the shared pill and hooks otherwise
             current = null
             bubble.hide()
@@ -845,6 +851,8 @@ class MainActivity : Activity() {
                 updateHq(); pollTelegram(); saveToday(); soundCheck()
                 jankLine = if (jank.pct < 0) "measuring (a minute)" else String.format(Locale.UK, "%.1f%% of frames over 34 ms in the last minute, %s while moving (target under 1%%)",
                     jank.pct, if (jank.movingPct < 0) "none" else String.format(Locale.UK, "%.1f%%", jank.movingPct))
+                if (prefs.getBoolean("vision_live", false)) Log.i(TAG, "vision: $visionLine") // rates and drops only, never an object
+                if (prefs.getBoolean("road_view", false) || roadState.startsWith("switched off")) Log.i(TAG, "road view: state $roadState")
                 // Drive diagnosis over adb (no location): which source carries the speed, and the signal.
                 Log.i(TAG, "speed ${speed.text} from $speedSource, known $speedKnown, sats $satsUsed/$satsInView, ${cn0.toInt()} dB-Hz · $speedSeen")
             }
@@ -925,7 +933,7 @@ class MainActivity : Activity() {
         railHome.background = if (f) null else getDrawable(R.drawable.bg_rail_sel)
         railFlight.background = if (f) getDrawable(R.drawable.bg_rail_sel) else null
         if (glance) hideAnnounce()
-        ui.post { placeMap() }
+        ui.post { placeMap(); placeRoad() }
     }
 
     private fun readLights() { lightsKey = Settings.System.getInt(contentResolver, LIGHTS_KEY, -1) }
@@ -1469,7 +1477,7 @@ class MainActivity : Activity() {
         val cur = speaking
         if (cur != null) {
             if (!SpeechRules.interrupts(next.prio, cur.prio, on)) return // finished() pumps again
-            if (SpeechRules.requeue(cur.prio, on)) lines += Line(cur.text, cur.id, cur.prio, cur.at, "${cur.id}#${++lineSeq}", again = true) // said again in full
+            if (SpeechRules.requeue(cur.prio, on, cur.again)) lines += Line(cur.text, cur.id, cur.prio, cur.at, "${cur.id}#${++lineSeq}", again = true) // said again in full
         }
         lines.remove(next)
         play(next)
@@ -1973,10 +1981,10 @@ class MainActivity : Activity() {
         songSub.text = sub; songSub2.text = sub
         val cover = m?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART) ?: m?.getBitmap(MediaMetadata.METADATA_KEY_ART)
         // The art changes only with the track (every playback change brings a new copy of the same bitmap): set once, and
-        // a new cover crossfades over the last one in 200 ms, parked only (Part 2; CLAUDE.md rule 5: nothing else animates while moving).
+        // a new cover crossfades over the last one in 200 ms, at any speed (Uvin, 2026-12-23: the rule 5 exception for cover art).
         val key = "$title|$artist|${m?.getString(MediaMetadata.METADATA_KEY_ALBUM)}|${cover != null}"
         if (key != artKey) {
-            val fade = cover != null && artCover && kmh < MOVING_KMH && prefs.getBoolean("art_fade", false) // off until checked on the player (no media session on the emulator)
+            val fade = cover != null && artCover && prefs.getBoolean("art_fade", false) // off until checked on the player (no media session on the emulator)
             artKey = key; artCover = cover != null
             // Once per track, at display size: the shorter side to the bigger box's 120 dp (centerCrop), never larger than it came.
             // ponytail: scaled on the main thread, a few ms once per track; move to a worker if Diagnostics › Jank shows it.
@@ -2230,13 +2238,12 @@ class MainActivity : Activity() {
         setText(tilePixel, if (!link.connected) "—" else if (pb != null) "$pb%" else "Up")
         val dotOn = prefs.getBoolean("conn_dot", true)
         val vp = visionPaused()
-        setText(tilePixelL, when { vp -> "Link · Vision paused"; link.connected -> if (pixelChg) "Link · Pixel charging" else "Link · Pixel battery"; dotOn && carPlayWifi -> "CarPlay has the Wi-Fi"
+        liveOffer = liveOk()
+        setText(tilePixelL, when { vp -> "Link · Vision paused"; liveOffer -> "Live camera · tap"; link.connected -> if (pixelChg) "Link · Pixel charging" else "Link · Pixel battery"; dotOn && carPlayWifi -> "CarPlay has the Wi-Fi"
             prefs.getBoolean("link_paired", false) -> "Link down"; else -> "Pixel not linked" })
         if (dotOn) connDot(tilePixel, connectionsNow()) else { light(tilePixel, link.connected); connections = "not read (Connections dot off)" }
-        // The same card, linked and parked with Live view on: "Live camera: tap to view" (C3; no Road View board exists).
-        liveOffer = liveOk()
-        setText(connectPixel as TextView, if (liveOffer) "Live camera: tap to view" else "Connect the Pixel: tap to join its hotspot")
-        val cp = if (liveOffer || prefs.getBoolean("link_paired", false) && !link.connected && !glance && startedAt > 0
+        // Linked and parked with Live view on, the Pixel tile offers the live camera (above); this card only ever joins the hotspot.
+        val cp = if (prefs.getBoolean("link_paired", false) && !link.connected && !glance && startedAt > 0
             && SystemClock.elapsedRealtime() - startedAt > 20_000) View.VISIBLE else View.GONE
         if (connectPixel.visibility != cp) { connectPixel.visibility = cp; ui.post { placeMap() } } // the map box stops above it
         setText(tileGps, when { speedKnown && speedSource == "Pixel" -> "Pixel"; SystemClock.elapsedRealtime() - gpsChipAt < 5000 -> "$satsUsed sats"; speedKnown && speedSource == "iPhone" -> "iPhone"
@@ -2296,6 +2303,14 @@ class MainActivity : Activity() {
         setText(cabAir, if (SystemClock.elapsedRealtime() - harshAt < 60_000) "Turbulence" else "Smooth")
         mediaProgress()
         mapSecond()
+        placeRoad()
+        visionLine = visionDiag()
+        roadState = when {
+            !prefs.getBoolean("road_view", false) -> if (roadState.startsWith("switched off")) roadState else "off"
+            !roadOk() -> prefs.getString("road_test", null)?.substringAfter(' ')?.let { "not drawing: $it" } ?: "self-test running"
+            roadBox?.visibility == View.VISIBLE -> "drawing; render jank ${roadView?.guard?.pct?.takeIf { it >= 0 }?.let { String.format(Locale.UK, "%.1f%%", it) } ?: "measuring"}, main ${mainGuard.pct.takeIf { it >= 0 }?.let { String.format(Locale.UK, "%.1f%%", it) } ?: "measuring"} over the last minute"
+            else -> "ready (${prefs.getString("road_test", "").orEmpty().substringAfter(' ')}); shown in flight while Vision Live runs"
+        }
         val parked = kmh < MOVING_KMH // Cinema: under 5 km/h only (lessons.md 2026-12-22, video parked only)
         listOf(appCinema, moreCinema).forEach { if (it.isEnabled != parked) { it.isEnabled = parked; it.alpha = if (parked) 1f else 0.35f } }
     }
@@ -2685,7 +2700,8 @@ class MainActivity : Activity() {
         if (wifiBackAt > 0) { Log.i(TAG, "link: up ${SystemClock.elapsedRealtime() - wifiBackAt} ms after the Wi-Fi came back"); wifiBackAt = 0L }
         if (selfTestDue && prefs.getBoolean("selftest_auto", true)) {
             selfTestDue = false
-            ui.postDelayed({ if (link.connected && speedKnown && kmh < MOVING_KMH) selfTest() else Log.i(TAG, "self-test: skipped (moving, speed unknown or no link)") }, 30_000)
+            // Speed unknown still runs it (Uvin, 2026-12-23): only the forced reconnect is skipped then, inside selfTest.
+            ui.postDelayed({ if (link.connected && (!speedKnown || kmh < MOVING_KMH)) selfTest() else Log.i(TAG, "self-test: skipped (moving or no link)") }, 30_000)
         }
     }
     private var selfTesting = false
@@ -2718,9 +2734,27 @@ class MainActivity : Activity() {
         val body = snapJson().toString()
         val canLive = online && clockOk()
         val fast = prefs.getBoolean("link_fast", true)
+        val vLive = prefs.getBoolean("vision_live", false)
+        val roadOn = prefs.getBoolean("road_view", false)
         val app = applicationContext
         Thread {
             try {
+                // Vision Live (LINK.md › Self-test): over the 10 s before the forced reconnect below (a new session starts its counts again),
+                // 20+ objs a second, age p50 under 150 ms, UDP or a logged TCP fallback.
+                if (!vLive) add(null, "Vision Live", "Vision Live: off (the 15 Hz objs on 7014)")
+                else {
+                    val now = SystemClock.elapsedRealtime()
+                    val perS = link.passes.since(now - 10_000).size / 10.0
+                    val rv = roadView
+                    val drawing = rv != null && now - rv.drewAt < 10_000
+                    val p50 = Window.pct(if (drawing) rv!!.ages.since(now - 10_000) else link.arrivalAges.since(now - 10_000), 0.5)
+                    val tcp = link.transport.tcp
+                    val udp = !tcp && link.vin.udpAt > 0 && now - link.vin.udpAt < 2_000
+                    add(VisionSelfTest.ok(perS, p50, udp, tcp && link.tcpLoggedAt > 0), "Vision Live", String.format(Locale.UK,
+                        "Vision Live: %.1f objs/s, age %s p50 %s ms, transport %s (pass: 20+ a second, under 150 ms, UDP or the logged TCP fallback)",
+                        perS, if (drawing) "at draw" else "on arrival", if (p50 < 0) "—" else String.format(Locale.UK, "%.0f", p50),
+                        if (tcp) "TCP fallback" + (if (link.tcpLoggedAt > 0) ", logged" else "") else if (udp) "UDP" else "none"))
+                }
                 if (!link.connected) add(false, "Pixel round trip", "Pixel round trip: no link")
                 else if (!fast) add(null, "Pixel round trip", "Pixel round trip: not measured (Fast link is off)")
                 else {
@@ -2765,6 +2799,7 @@ class MainActivity : Activity() {
                 val age = SystemClock.elapsedRealtime() - link.statAt
                 if (link.statAt == 0L || age > 15_000) add(null, "Pixel status", "Pixel thermal and vision: no stat in the last 15 s (Full Power not running?)")
                 else add(SelfTest.pixelOk(link.thermal, link.fps), "Pixel status", "Pixel thermal ${link.thermal}, vision ${link.fps} fps")
+                if (roadOn) { val r = roadSelfTest(); add(r.first, "Road View", r.second) }
             } catch (e: Exception) {
                 add(false, "Self-test", "Self-test stopped: ${e.javaClass.simpleName}")
             } finally {
@@ -2875,8 +2910,9 @@ class MainActivity : Activity() {
             }
             "heard" -> onPixelHeard(if (j.isNull("text")) null else j.optString("text").take(200))
             "stop" -> j.optInt("score", -1).takeIf { it in 0..100 }?.let { Logbook.onLanding(this, it) } // Smooth Landing
-            "crash" -> showCrash(j.optLong("ms", 60_000L))
-            "crash_cancel" -> cancelCrash(fromPixel = true)
+            "crash" -> showCrash(j.optLong("ms", 60_000L), j.optLong("id", 0L))
+            // A cancel for another countdown (its id) never touches this one; one without an id is an older Pixel's.
+            "crash_cancel" -> if (!j.has("id") || j.optLong("id") == crashId) cancelCrash(fromPixel = true) else Log.i(TAG, "crash: a cancel for another countdown, ignored")
             // A control on the Pixel: the Mini App's handler, confirmed (the session is mutually authenticated). By the car's
             // own speed, only the parked set is refused while moving (Acts, LINK.md 1.0), and one act a second at most.
             // Exactly one acted per act; q is never logged.
@@ -2928,6 +2964,134 @@ class MainActivity : Activity() {
 
     private fun visionPaused() = link.connected && prefs.getBoolean("vision_objs", true) && link.vision.paused(SystemClock.elapsedRealtime())
 
+    // ---- Road View (brief § 5; Uvin 2026-12-23: in flight, the whole main area right of the rail, a Road/Map switch, ----
+    // ---- Map whenever Vision pauses). Off (road_view) until its own self-test has passed on this device; the jank guard ----
+    // ---- switches it off again. lessons.md 2026-12-23: the rule 5 exception for Road View.                              ----
+
+    private var roadBox: FrameLayout? = null
+    private var roadView: RoadView? = null
+    private var roadSwitch: TextView? = null
+    private var roadPick = true // in flight: Road (the default once it's ready) or Map, flipped by the switch
+    @Volatile private var roadTesting = false
+    private val mainGuard = JankGuard(34.0) // the main thread's frames (the speed number's) while Road View draws: the Jank meter's 34 ms
+
+    /** The self-test line for this build passed on this device (prefs road_test: "<versionCode> pass|FAIL <line>"). */
+    private fun roadOk() = prefs.getString("road_test", "").orEmpty().startsWith("${BuildConfig.VERSION_CODE} pass")
+
+    /** Road View's own self-test, on a worker: offscreen frames, p95 under 8 ms ([RoadPainter.selfTest]); stored per build. */
+    private fun roadSelfTest(): Pair<Boolean, String> {
+        roadTesting = true
+        try {
+            val r = try { RoadPainter.selfTest(applicationContext) } catch (e: Exception) { false to "Road View self-test: failed to draw (${e.javaClass.simpleName})" }
+            prefs.edit().putString("road_test", "${BuildConfig.VERSION_CODE} ${if (r.first) "pass" else "FAIL"} ${r.second}").apply()
+            roadState = r.second + if (r.first) "" else "; Road View stays off"
+            Log.i(TAG, "road view: ${r.second}")
+            return r
+        } finally { roadTesting = false }
+    }
+
+    /** Once a second (cockpit) and on screen changes: shows Road View, or the Map, by the rules above. */
+    private fun placeRoad() {
+        val now = SystemClock.elapsedRealtime()
+        val on = prefs.getBoolean("road_view", false)
+        // Switched on with no result for this build: its self-test runs once, parked (2 s of GPU work never competes with the
+        // speed number on the road); the Diagnostics self-test runs it again.
+        if (on && !roadTesting && kmh < MOVING_KMH && !prefs.getString("road_test", "").orEmpty().startsWith("${BuildConfig.VERSION_CODE} ")) { roadTesting = true; Thread { roadSelfTest() }.start() }
+        val ready = on && prefs.getBoolean("vision_live", false) && roadOk()
+        val vision = link.connected && link.live && now - link.passAt < VisionTrack.PAUSED_MS
+        val can = ready && vision && flight.visibility == View.VISIBLE && !mapFull && liveBox == null
+        val show = can && roadPick
+        if (roadBox == null && !can) return
+        val box = roadBox ?: makeRoad()
+        val sw = roadSwitch!!
+        sw.visibility = if (can) View.VISIBLE else View.GONE
+        setText(sw, if (show) "Map" else "Road") // what a tap gives
+        if (show != (box.visibility == View.VISIBLE)) {
+            box.visibility = if (show) View.VISIBLE else View.GONE
+            Log.i(TAG, "road view: ${if (show) "shown" else if (can) "map picked" else if (!vision) "map (vision paused)" else "map"}")
+        }
+        if (mapView != null) { val mv = if (show) View.INVISIBLE else View.VISIBLE; if (mapBox.visibility != mv) mapBox.visibility = mv } // one surface at a time on the RK3326
+        // Exactly over the main column (1154×684 on the player; the 1156×684 picture is drawn 1:1, centred).
+        val col = findViewById<View>(R.id.mainCol)
+        if (col.width > 0) {
+            val r = Rect(0, 0, col.width, col.height)
+            (root as ViewGroup).offsetDescendantRectToMyCoords(col, r)
+            val lp = box.layoutParams as FrameLayout.LayoutParams
+            if (lp.width != r.width() || lp.height != r.height() || lp.leftMargin != r.left || lp.topMargin != r.top) {
+                lp.width = r.width(); lp.height = r.height(); lp.leftMargin = r.left; lp.topMargin = r.top; box.layoutParams = lp
+                val sl = sw.layoutParams as FrameLayout.LayoutParams
+                val m = (16 * resources.displayMetrics.density).roundToInt()
+                sl.leftMargin = r.left + m; sl.topMargin = r.bottom - m - sl.height; sw.layoutParams = sl
+            }
+        }
+        if (show) roadView?.wake()
+    }
+
+    /** Made the first time Road View may show (no SurfaceView at cold start): the surface, the speed over it, the switch. */
+    private fun makeRoad(): FrameLayout {
+        val d = resources.displayMetrics.density
+        val box = FrameLayout(this).apply { visibility = View.GONE; contentDescription = "Road View" }
+        val rv = RoadView(this, link, { if (speedKnown) kmh / 3.6 else 0.0 }) { pct -> roadJank("render", pct) }
+        rv.setZOrderMediaOverlay(true) // above the map's own surface, under this window's views (the speed and the switch)
+        box.addView(rv, FrameLayout.LayoutParams(-1, -1))
+        // The speed number stays visible while Road View is up: the same text as the in-flight gauge, mirrored.
+        val sp = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = android.view.Gravity.CENTER_HORIZONTAL
+            setBackgroundResource(R.drawable.bg_glass)
+            setPadding((22 * d).roundToInt(), (10 * d).roundToInt(), (22 * d).roundToInt(), (12 * d).roundToInt())
+        }
+        val num = TextView(this).apply {
+            typeface = resources.getFont(R.font.exo2_600); fontFeatureSettings = "tnum"; textSize = 64f; includeFontPadding = false
+            setTextColor(getColor(R.color.text)); text = speedBig.text
+        }
+        sp.addView(num)
+        sp.addView(TextView(this).apply { typeface = resources.getFont(R.font.exo2_600); letterSpacing = 0.2f; textSize = 14f; setTextColor(getColor(R.color.text2)); text = "KM/H" })
+        speedBig.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: android.text.Editable?) { num.text = s; num.setTextColor(speedBig.currentTextColor) }
+        })
+        box.addView(sp, FrameLayout.LayoutParams(-2, -2).apply { leftMargin = (16 * d).roundToInt(); topMargin = (16 * d).roundToInt() })
+        val sw = TextView(this).apply {
+            typeface = resources.getFont(R.font.exo2_600); textSize = 20f; gravity = android.view.Gravity.CENTER
+            setTextColor(getColor(R.color.text)); setBackgroundResource(R.drawable.bg_glass); visibility = View.GONE
+            contentDescription = "Road or map"
+            setOnClickListener { roadPick = !roadPick; placeRoad() }
+        }
+        val g = root as ViewGroup
+        val at = g.indexOfChild(mapBox) + 1 // over the map, under the sheets, the crash screen and the live view
+        g.addView(box, at, FrameLayout.LayoutParams(0, 0))
+        g.addView(sw, at + 1, FrameLayout.LayoutParams((120 * d).roundToInt(), (56 * d).roundToInt()))
+        link.onScene = { rv.wake() }
+        roadBox = box; roadView = rv; roadSwitch = sw
+        return box
+    }
+
+    /** The jank guard tripped (render or main thread): road_view goes off, logged and shown in Diagnostics. */
+    private fun roadJank(which: String, pct: Double) = ui.post {
+        if (isDestroyed || !prefs.getBoolean("road_view", false)) return@post
+        prefs.edit().putBoolean("road_view", false).apply()
+        roadState = String.format(Locale.UK, "switched off by the jank guard: %.1f%% of the %s thread's frames slow over a minute (limit 1%%)", pct, which)
+        Log.w(TAG, "road view: $roadState")
+        placeRoad()
+    }
+
+    /** System › Diagnostics' Vision line, rebuilt every second while linked. */
+    private fun visionDiag(): String {
+        if (!prefs.getBoolean("vision_live", false)) return "Vision Live off (the 15 Hz objs on 7014)"
+        if (!link.connected || !link.live) return "Vision Live on, not running (no link, or the link came up before it was switched on)"
+        val now = SystemClock.elapsedRealtime()
+        fun f(v: Double) = if (v < 0) "—" else String.format(Locale.UK, "%.0f", v)
+        val perS = link.passes.since(now - 5000).size / 5.0
+        val rv = roadView
+        val drawing = rv != null && now - rv.drewAt < 10_000
+        val ages = if (drawing) rv!!.ages.since(now - 10_000) else link.arrivalAges.since(now - 10_000)
+        return String.format(Locale.UK, "camera %s fps, inference p50 %s ms p95 %s ms, %s passes/s, objs %.1f/s received, transport %s, age %s p50 %s ms p95 %s ms, %d tracks; dropped: %s",
+            f(link.cf), f(link.i50), f(link.i95), f(link.pps), perS, if (link.transport.tcp) "TCP (fallback)" else "UDP",
+            if (drawing) "at draw" else "on arrival (Road View not drawing)", f(Window.pct(ages, 0.5)), f(Window.pct(ages, 0.95)),
+            link.vision.at(now).size, link.vin.dropLine())
+    }
+
     private var liveOffer = false // [liveOk] at the last cockpit refresh (the card's text and tap)
     private fun liveOk() = link.connected && !glance && speedKnown && kmh.roundToInt() == 0 && prefs.getBoolean("live_view", true)
     private var liveCam: LiveCam? = null
@@ -2943,12 +3107,15 @@ class MainActivity : Activity() {
         }
         val sv = android.view.SurfaceView(this)
         sv.holder.addCallback(object : android.view.SurfaceHolder.Callback {
+            var cam: LiveCam? = null // this box's own: a newer box's never stopped from here
             override fun surfaceCreated(h: android.view.SurfaceHolder) {
                 // Ended on its own (refused, dropped, no decoder): the box closes and says why, never a black screen left up.
-                if (liveBox === box) liveCam = LiveCam(this@MainActivity, link, h.surface) { why -> ui.post { if (liveBox === box) closeLive(why, said = true) } }.also { it.start() }
+                if (liveBox === box) cam = LiveCam(this@MainActivity, link, h.surface) { why -> ui.post { if (liveBox === box) closeLive(why, said = true) } }.also { liveCam = it; it.start() }
             }
             override fun surfaceChanged(h: android.view.SurfaceHolder, f: Int, w: Int, ht: Int) {}
-            override fun surfaceDestroyed(h: android.view.SurfaceHolder) { liveCam?.stop(); liveCam = null }
+            // The system takes the surface (the cockpit stopping, maybe while closeLive's background stop still runs): the codec
+            // must let go first, so this one waits (500 ms at most; at once when it's already released). closeLive never gets here first.
+            override fun surfaceDestroyed(h: android.view.SurfaceHolder) { cam?.stopAndWait(); if (liveCam === cam) liveCam = null; cam = null }
         })
         box.addView(sv, FrameLayout.LayoutParams(-1, -1)) // the player is 1280×720, the stream 16:9
         box.addView(TextView(this).apply {
@@ -2965,10 +3132,16 @@ class MainActivity : Activity() {
     private fun closeLive(why: String, said: Boolean = false) {
         val box = liveBox ?: return
         liveBox = null
+        // Torn down in the background (Uvin, 2026-12-23): moved off the screen at once, so the cockpit and its speed show
+        // now (the surface stays alive: a move is not a destroy), and the SurfaceView removed only after the LiveCam
+        // thread has released the codec, so nothing waits on the main thread as the car pulls away.
+        box.translationX = (root.width + 1).toFloat()
+        box.setOnClickListener(null); box.isClickable = false
+        box.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         val t0 = SystemClock.elapsedRealtime()
-        liveCam?.stop(); liveCam = null
-        (root as ViewGroup).removeView(box)
-        Log.i(TAG, "video: stop took ${SystemClock.elapsedRealtime() - t0} ms") // main thread: to check on the player (16 ms)
+        val cam = liveCam; liveCam = null
+        val gone = { ui.post { (root as ViewGroup).removeView(box); Log.i(TAG, "video: released after ${SystemClock.elapsedRealtime() - t0} ms") } }
+        if (cam != null) cam.stop { gone() } else gone()
         Log.i(TAG, "video: view closed ($why)")
         if (said && kmh < MOVING_KMH) Toast.makeText(this, "Live camera closed: ${if (why == "closed") "the Pixel ended it" else why}", Toast.LENGTH_SHORT).show()
     }
@@ -3810,6 +3983,7 @@ class MainActivity : Activity() {
     private var crashCancelOwed = false // not acked yet (no link, or its cid expired): sent at the next link up
     private var cancelBy = 0L // elapsedRealtime the cancelled countdown would have ended: crash_cancel is owed until then
     private var cancelCid: String? = null // one cid per crash: every retry is the same command, so the Pixel runs it at most once
+    private var crashId = 0L // the Pixel's countdown start (ms, its "id"); 0 from an older Pixel. Every crash_cancel carries it.
     private val crashListenNext = Runnable { crashListen() }
 
     /** Once a second while a countdown or its Close screen is up: the number from the Pixel's end time, never a drifting count. */
@@ -3831,8 +4005,9 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun showCrash(ms: Long) {
+    private fun showCrash(ms: Long, id: Long) {
         if (crashLeft > 0) return
+        crashId = id
         crashEnd = SystemClock.elapsedRealtime() + ms.coerceIn(1_000L, 60_000L)
         crashLeft = 60
         crashCancelOwed = false; cancelBy = 0L; cancelCid = null // a cancel of an earlier countdown is no longer owed
@@ -3868,7 +4043,8 @@ class MainActivity : Activity() {
     private fun cancelCrash(fromPixel: Boolean) {
         if (crashLeft < 0) return
         val counting = crashLeft > 0
-        if (counting && !fromPixel) cancelBy = crashEnd
+        // Owed until the countdown ends, then for 10 min more: if the alert already went, the Pixel still hears the driver is all right.
+        if (counting && !fromPixel) cancelBy = crashEnd + CANCEL_AFTER_MS
         if (counting && !fromPixel && !sendCancel()) {
             // still counting on the Pixel: say so, keep the screen, send at the next link up
             speak("I can't reach the Pixel. Cancel it on the Pixel's screen.", safety = true)
@@ -3876,7 +4052,7 @@ class MainActivity : Activity() {
         }
         crashLeft = -1
         crashEnd = 0L
-        crashCancelOwed = false
+        if (fromPixel) crashCancelOwed = false // Close after 0 keeps an owed cancel going (its 10 min)
         ui.removeCallbacks(crashTick); ui.removeCallbacks(crashListenNext)
         crash.visibility = View.GONE
         lines.removeAll { it.id == CRASH }
@@ -3894,10 +4070,12 @@ class MainActivity : Activity() {
      * countdown the car hasn't seen.
      */
     private fun sendCancel(): Boolean {
-        if (SystemClock.elapsedRealtime() >= cancelBy) { crashCancelOwed = false; return false } // the Pixel's countdown is over
+        if (SystemClock.elapsedRealtime() >= cancelBy) { crashCancelOwed = false; return false } // the countdown and its 10 min are over
         val cid = cancelCid ?: PixelLink.hex(ByteArray(8).also(java.security.SecureRandom()::nextBytes)).also { cancelCid = it }
-        val sent = link.command(JSONObject().put("t", "crash_cancel").put("cid", cid)) {
-            ui.post { if (!isDestroyed && SystemClock.elapsedRealtime() < cancelBy) { crashCancelOwed = true; if (link.connected) sendCancel() } }
+        val id = crashId
+        val sent = link.command(JSONObject().put("t", "crash_cancel").put("cid", cid).apply { if (id != 0L) put("id", id) }) { // no id from an older Pixel
+            // Expired unacked: owed again, unless a newer countdown came meanwhile (its own cancel, never this one).
+            ui.post { if (!isDestroyed && crashId == id && SystemClock.elapsedRealtime() < cancelBy) { crashCancelOwed = true; if (link.connected) sendCancel() } }
         }
         crashCancelOwed = !sent
         return sent
@@ -4363,6 +4541,7 @@ class MainActivity : Activity() {
         private const val CABIN = "cabin" // turbulence, cruising altitude, arrival
         private const val BELL_LEAD_MS = 700L // the voice starts as the bell fades
         private const val CRASH = "crash" // the Crash Call countdown line: listening for "cancel" starts after it
+        private const val CANCEL_AFTER_MS = 10 * 60_000L // a car cancel is still delivered this long after the countdown's end
         private const val WELCOME = "welcome" // a guest welcome: bell, and the announcement card when parked
         private const val MSG = "msg" // message lines: sender names and message text, never logged
         private val PRIVATE = setOf(WELCOME, MSG)
@@ -4447,6 +4626,9 @@ class MainActivity : Activity() {
         @Volatile var wifiLock = "not taken"
         /** Part 1: System › Diagnostics › Connections, rebuilt by the cockpit every second. Names shown on screen only, never logged. */
         @Volatile var connections = "not started"
+        /** Vision Live and Road View, for System › Diagnostics (rebuilt every second by the cockpit). */
+        @Volatile var visionLine = "not started"
+        @Volatile var roadState = "off"
         /** Part 6: the last self-test's lines (pass, FAIL, info), for System › Diagnostics. */
         @Volatile var selfTestLines = listOf<String>()
 

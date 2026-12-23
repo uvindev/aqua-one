@@ -135,7 +135,7 @@ class SystemActivity : Activity() {
         left.addView(flag("link_fast", "Fast link: 2 s ping, 6 s dead, resends, one act per 3 s"))
         left.addView(flag("wifi_lock", "Wi-Fi locks while the cockpit is on"))
         left.addView(flag("conn_dot", "Connections dot and CarPlay line on the cockpit"))
-        left.addView(flag("tg_expire", "Telegram: drop waiting messages over 1 h"))
+        left.addView(flag("tg_expire", "Telegram: drop waiting messages over 1 h (alerts, trip reports and GPX files wait until sent)"))
         left.addView(flag("live_retry", "Live Mini App: retry a failed send once"))
         left.addView(flag("selftest_auto", "Self-test after every start"))
         left.addView(flag("speech_levels", "Speech levels: safety cuts in, turns wait, chat drops after 8 s and waits out calls"))
@@ -150,7 +150,8 @@ class SystemActivity : Activity() {
         left.addView(flag("vision_objs", "Pixel Vision objects on the car (Vision paused after 0.5 s without them)"))
         left.addView(flag("captain_live", "Captain Live: keep your distance, the car ahead moving, bike or person close by"))
         left.addView(flag("live_view", "Live camera view from the Pixel, parked only (tap the card)"))
-        left.addView(flag("road_view", "Road View (not built yet: no vehicle sprites in docs/design)", on = false))
+        left.addView(flag("vision_live", "Pixel Vision Live: 30 passes a second over UDP 7017 (off: the 15 Hz objs)", on = false))
+        left.addView(flag("road_view", "Road View in flight (needs Vision Live; draws after its own self-test passes)", on = false))
 
         left.addView(label("Update", top = 20))
         left.addView(action("Check for update") { checkUpdate() })
@@ -590,6 +591,8 @@ class SystemActivity : Activity() {
             "Wi-Fi lock: ${MainActivity.wifiLock}",
             "Music during speech: ${MainActivity.musicDuck}",
             "Jank: ${MainActivity.jankLine}",
+            "Vision: ${MainActivity.visionLine}",
+            "Road View: ${MainActivity.roadState}",
             "Secure store: " + Vault.NAMES.joinToString { "$it ${key(it)}" } + " (can't read it for minutes on end: System › Hard reset (hold) clears the store and every setting)",
             "Road: " + (Roads.road?.let { r -> listOfNotNull(r.name, r.ref, r.limit?.let { "limit $it" }).joinToString(" · ").ifEmpty { "no named road" } } ?: "not looked up yet") +
                 ", TomTom " + key("tomtom_key") + ", Google traffic " + key("google_key"),

@@ -73,7 +73,9 @@
             <ImageButton android:id="@+id/railSettings" style="@style/RailBtn" android:contentDescription="Settings" android:src="@drawable/ic_rail_settings" />
         </LinearLayout>
 
+        <!-- The main area: Road View (in flight, when on) covers exactly this, everything right of the rail. -->
         <LinearLayout
+            android:id="@+id/mainCol"
             android:layout_width="0dp"
             android:layout_height="match_parent"
             android:layout_marginStart="14dp"
@@ -377,7 +379,7 @@
                             android:layout_height="wrap_content"
                             android:layout_marginTop="14dp"
                             android:orientation="horizontal">
-                            <LinearLayout style="@style/InnerTile">
+                            <LinearLayout android:id="@+id/tilePixelBox" style="@style/InnerTile">
                                 <TextView android:id="@+id/tilePixel" style="@style/TileValue" android:drawableStart="@drawable/bg_dot_grey" android:text="—" />
                                 <TextView android:id="@+id/tilePixelL" style="@style/Sub" android:text="Pixel not linked" android:textSize="11sp" />
                             </LinearLayout>
@@ -958,8 +960,8 @@
                         </LinearLayout>
                     </LinearLayout>
                 </LinearLayout>
-                <!-- The Pixel was linked before but isn't here 20 s after start: one tap opens the Wi-Fi panel. Linked and parked:
-                     "Live camera: tap to view". The right column's width, at its foot (the map stops above it), so the
+                <!-- The Pixel was linked before but isn't here 20 s after start: one tap opens the Wi-Fi panel (only that:
+                     the live camera offer is on the Pixel tile, Uvin 2026-12-23). The right column's width, at its foot (the map stops above it), so the
                      apps card's second row stays tappable. -->
                 <TextView
                     android:id="@+id/connectPixel"

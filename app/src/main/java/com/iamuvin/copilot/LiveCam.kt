@@ -18,18 +18,30 @@ import java.security.SecureRandom
  * video roles and the "aqua-video-v1" key, then sealed binary frames decoded by MediaCodec onto [surface]. Every frame
  * is fed to the decoder (a skipped access unit would smear the picture until the next keyframe); of the decoded ones
  * only the newest is rendered. A decode error or a full decoder resets it and asks for a keyframe (0x03). [stop] closes
- * the socket and waits (at most 500 ms) for the reader thread to release the decoder, so the codec is done with
- * [surface] before surfaceDestroyed returns. Ended on its own (refused, dropped, no decoder), [onEnd] gets the reason
+ * the socket and returns at once; its callback runs on the reader thread once the decoder is released, so the caller
+ * removes the SurfaceView only then (the codec is done with [surface] before it is destroyed, and the main thread never
+ * waits: Uvin, 2026-12-23). [stopAndWait] is for a surfaceDestroyed the system starts. Ended on its own (refused, dropped, no decoder), [onEnd] gets the reason
  * on the reader thread. Nothing is stored or logged but the decoder and the reason.
  */
 class LiveCam(private val ctx: Context, private val link: PixelLink, private val surface: Surface, private val onEnd: (String) -> Unit) {
     @Volatile private var sock: Socket? = null
     @Volatile private var stopped = false
     private var thread: Thread? = null
+    private var released = false // guarded by this: the reader thread has let go of the decoder (or never ran)
+    private var after: (() -> Unit)? = null // guarded by this
 
     fun start() { thread = Thread(::run, "live-cam").also { it.start() } }
 
-    fun stop() {
+    /** Closes the socket; [then] runs once the decoder is released (on the reader thread, or here if it already is). Never waits. */
+    fun stop(then: () -> Unit) {
+        stopped = true
+        try { sock?.close() } catch (e: Exception) { }
+        val now = synchronized(this) { if (released || thread == null) true else { after = then; false } }
+        if (now) then()
+    }
+
+    /** The system is destroying the surface itself (the cockpit stopping): the contract needs the codec gone first, so this waits (500 ms at most). */
+    fun stopAndWait() {
         stopped = true
         try { sock?.close() } catch (e: Exception) { }
         try { thread?.join(500) } catch (e: InterruptedException) { }
@@ -109,6 +121,8 @@ class LiveCam(private val ctx: Context, private val link: PixelLink, private val
             try { codec?.release() } catch (e: Exception) { }
             sock = null
             Log.i(MainActivity.TAG, "video: $why")
+            val then = synchronized(this) { released = true; after }
+            then?.invoke()
             if (!stopped) onEnd(why)
         }
     }

@@ -31,6 +31,8 @@ class Speech10Test {
         assertTrue(SpeechRules.interrupts(TURN, SAFETY, false)) // off: the old order
         assertTrue(SpeechRules.requeue(TURN, true)); assertTrue(SpeechRules.requeue(GREET, true)) // cut, said again
         assertFalse(SpeechRules.requeue(INFO, true)); assertFalse(SpeechRules.requeue(SAFETY, true))
+        assertFalse(SpeechRules.requeue(GREET, true, again = true)) // the briefing cut a second time: dropped
+        assertTrue(SpeechRules.requeue(TURN, true, again = true)) // a turn is never dropped
     }
 
     @Test fun eightSecondDrop() {

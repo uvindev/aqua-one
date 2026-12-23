@@ -14,9 +14,12 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.net.DatagramPacket
+import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.net.SocketTimeoutException
 import java.nio.ByteBuffer
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -56,11 +59,36 @@ class PixelLink(private val c: Context, private val onMessage: (JSONObject) -> U
     @Volatile var thermal = -1
     @Volatile var fps = -1.0
     @Volatile var statAt = 0L
+    /** Vision Live's stat fields (LINK.md › Pixel status): camera fps, inference ms p50 and p95, detection passes a second; -1 = not sent. */
+    @Volatile var cf = -1.0
+    @Volatile var i50 = -1.0
+    @Volatile var i95 = -1.0
+    @Volatile var pps = -1.0
     /** The newest objs line, latest-wins (never queued to the main thread at 15 Hz); null until one arrives. */
     @Volatile var objs: JSONObject? = null
     /** Pixel Vision's objects on the car's clock (Part 4), fed on the reader thread; [onObjs] runs there after each objs (Captain Live). */
     val vision = VisionTrack()
     @Volatile var onObjs: ((Long) -> Unit)? = null
+
+    // ---- Pixel Vision Live (LINK.md › Pixel Vision Live 1.0.0, UDP 7017): asked for after ok when vision_live is on ----
+    /** Both transports' one input (one seq rule) and the UDP/TCP choice; reset with each session. */
+    val vin = VliveIn()
+    val transport = Transport()
+    /** What Road View draws, fed with every accepted pass once the clock is synced. */
+    val scene = RoadScene()
+    /** Accepted passes (car elapsedRealtime), and each one's age on arrival in ms (Pixel now − t) for Diagnostics and the self-test. */
+    val passes = Window()
+    val arrivalAges = Window()
+    /** When a pass was last accepted (car elapsedRealtime); 0 = none this session. */
+    @Volatile var passAt = 0L
+    /** This session asked for Vision Live (vision_live on at ok). */
+    @Volatile var live = false
+    /** elapsedRealtime the TCP fallback was last logged on, 0 = not this session (the self-test's "TCP fallback active and logged"). */
+    @Volatile var tcpLoggedAt = 0L
+    /** Runs after each pass that reached [scene] (Road View wakes its render thread). */
+    @Volatile var onScene: (() -> Unit)? = null
+    /** Pixel time now in ns (car time + the clock offset), for the prediction to draw time. */
+    fun pixelNowNs() = SystemClock.elapsedRealtimeNanos() + clock.offsetMs * 1_000_000L
     /** The Pixel's address on the live 7014 socket (LiveCam's 7016 goes to the same peer), or null. */
     val peer: InetAddress? get() = if (connected) socket?.inetAddress else null
     /** The Pixel has shown it acks (an ack, or a pong with px): only then are commands resent (an older one would run each resend). */
@@ -69,9 +97,10 @@ class PixelLink(private val c: Context, private val onMessage: (JSONObject) -> U
 
     private val pending = LinkedHashMap<String, Resend.Pend>() // cid → an unacked command; guarded by itself
 
-    private class Session(val out: OutputStream, val key: ByteArray) {
+    private class Session(val out: OutputStream, val key: ByteArray, val objsKey: ByteArray) {
         var sent = 0L
         var received = 0L
+        @Volatile var udp: DatagramSocket? = null
     }
 
     // Socket writes never run on the main thread (NetworkOnMainThreadException): one writer thread, in order.
@@ -185,8 +214,9 @@ class PixelLink(private val c: Context, private val onMessage: (JSONObject) -> U
                     val fast = fast()
                     s.soTimeout = if (fast) 6_000 else 30_000
                     if (!secret(c).contentEquals(secret)) return@use // re-paired during the handshake: the old secret proves nothing now
-                    val sess = Session(out, sessionKey(secret, nCar, nPixel))
+                    val sess = Session(out, sessionKey(secret, nCar, nPixel), sessionKey(secret, nCar, nPixel, VliveWire.LABEL))
                     vision.reset() // this session's Pixel may not run Vision: no "Vision paused" until its first objs
+                    vin.reset(); scene.clear(); passes.clear(); arrivalAges.clear(); passAt = 0L; tcpLoggedAt = 0L; cf = -1.0; i50 = -1.0; i95 = -1.0; pps = -1.0
                     // This session's Pixel may be another app or a rebooted one: no resends until it shows it acks, no old clock offset.
                     acks = false; clock.reset()
                     session = sess
@@ -195,6 +225,11 @@ class PixelLink(private val c: Context, private val onMessage: (JSONObject) -> U
                     fails = 0
                     MainActivity.prefs(c).edit().putBoolean("link_paired", true).apply()
                     main.post { onState(true) }
+                    // Vision Live: asked for on every session while the switch is on; a Pixel without it ignores the line and
+                    // keeps the 15 Hz objs, which still feed everything below.
+                    live = MainActivity.prefs(c).getBoolean("vision_live", false)
+                    val peer = s.inetAddress
+                    if (live) Thread({ udpLoop(sess, peer) }, "vision-live").apply { isDaemon = true; start() }
                     val heard = longArrayOf(SystemClock.elapsedRealtime())
                     // The first ping 2 s after ok: the snap and places go first. The pinger closes this socket (never a newer
                     // one) after 6 s with no line, as a backstop to the read timeout.
@@ -217,7 +252,13 @@ class PixelLink(private val c: Context, private val onMessage: (JSONObject) -> U
                             when (j.optString("t")) {
                                 "pong" -> if (j.has("px")) { acks = true; clock.pong(j.optLong("ts"), j.optLong("px"), now) } else acks = false
                                 "ack" -> { acks = true; synchronized(pending) { pending.remove(j.optString("cid")) } }
-                                "stat" -> { thermal = j.optInt("th", -1); fps = j.optDouble("fps", -1.0); statAt = now }
+                                "stat" -> {
+                                    thermal = j.optInt("th", -1); fps = j.optDouble("fps", -1.0)
+                                    cf = j.optDouble("cf", -1.0); i50 = j.optDouble("i50", -1.0); i95 = j.optDouble("i95", -1.0); pps = j.optDouble("pps", -1.0)
+                                    statAt = now
+                                }
+                                // The TCP fallback's copy of a pass (only after the car asked): the same input and seq rule as UDP.
+                                "objv" -> if (live) j.optJSONObject("p")?.let { vin.tcp(it.toString()) }?.let { pass(it, now) }
                                 "objs" -> {
                                     objs = j
                                     // At most 12 parsed (VisionTrack.MAX); System › Features › Pixel Vision objects off: only the line is kept.
@@ -241,7 +282,7 @@ class PixelLink(private val c: Context, private val onMessage: (JSONObject) -> U
                                 }
                             }
                         }
-                    } finally { pinger.interrupt() }
+                    } finally { pinger.interrupt(); sess.udp?.close() }
                 }
             } catch (e: Exception) {
                 state = "no Pixel (${e.javaClass.simpleName})"
@@ -252,6 +293,64 @@ class PixelLink(private val c: Context, private val onMessage: (JSONObject) -> U
             }
             nap(backoff())
         }
+    }
+
+    /**
+     * The 7017 receiver for one session: bound to the Pixel's Wi-Fi network, every datagram checked by [VliveIn] (source =
+     * the 7014 peer, size, seq, seal, s, JSON), and every 500 ms at most the TCP fallback rule ([Transport]). Ends with the
+     * session (its socket closes) or the switch going off.
+     */
+    private fun udpLoop(sess: Session, peer: InetAddress) {
+        try {
+            DatagramSocket(null).use { ds ->
+                sess.udp = ds
+                if (session !== sess) return
+                ds.reuseAddress = true
+                net?.bindSocket(ds) // the Pixel's Wi-Fi only, as 7014
+                ds.bind(InetSocketAddress(VliveWire.PORT))
+                ds.soTimeout = 500
+                transport.start(SystemClock.elapsedRealtime())
+                send("{\"t\":\"vlive\",\"tcp\":false}")
+                Log.i(MainActivity.TAG, "vision: transport UDP")
+                val buf = ByteArray(VliveWire.MAX + 1) // one byte over: a longer datagram reads as too long
+                val pk = DatagramPacket(buf, buf.size)
+                while (running && session === sess && MainActivity.prefs(c).getBoolean("vision_live", false)) {
+                    pk.setLength(buf.size)
+                    val got = try { ds.receive(pk); true } catch (e: SocketTimeoutException) { false }
+                    val now = SystemClock.elapsedRealtime()
+                    if (got) {
+                        val before = vin.udpAt
+                        val fromPeer = pk.address == peer
+                        if (!fromPeer && vin.drops[VliveIn.SRC] == 0L) Log.i(MainActivity.TAG, "vision: a datagram from ${pk.address?.hostAddress}, not the 7014 peer ${peer.hostAddress}: dropped (each one is counted)")
+                        val p = vin.udp(sess.objsKey, buf, pk.length, fromPeer, now)
+                        if (vin.udpAt != before && transport.datagram() == false) { send("{\"t\":\"vlive\",\"tcp\":false}"); Log.i(MainActivity.TAG, "vision: transport UDP") }
+                        if (p != null) pass(p, now)
+                    }
+                    val runs = statAt > 0 && now - statAt < 15_000 && pps > 0
+                    if (transport.tick(now, vin.udpAt, runs && connected) == true) {
+                        send("{\"t\":\"vlive\",\"tcp\":true}"); tcpLoggedAt = now
+                        Log.i(MainActivity.TAG, "vision: transport TCP")
+                    }
+                }
+                // Switched off mid-session: the contract has no "vlive off", and this Pixel has stopped its 15 Hz objs for
+                // the session, so a new session (no vlive) brings them back at once.
+                if (running && session === sess) { Log.i(MainActivity.TAG, "vision: Vision Live switched off, reconnecting for the 15 Hz objs"); kick() }
+            }
+        } catch (e: Exception) {
+            if (session === sess) Log.i(MainActivity.TAG, "vision: 7017 receiver stopped (${e.javaClass.simpleName})")
+        }
+    }
+
+    /** One accepted pass, from either transport (reader or receiver thread): the tracker path, Captain Live and Road View. */
+    private fun pass(p: Pass, now: Long) {
+        passAt = now
+        passes.add(now)
+        val synced = clock.count > 0
+        if (synced) { arrivalAges.add(now, (pixelNowNs() - p.t) / 1e6); scene.feed(p, now); onScene?.invoke() }
+        if (!MainActivity.prefs(c).getBoolean("vision_objs", true)) return
+        // Z from our bumper is the gap; closing = −vZ (VisionTrack and Captain Live's own frame: d ahead, v closing).
+        vision.feed(p.t / 1_000_000L, clock.offsetMs, synced, p.o.map { Obj(it.id, it.k, it.z, it.x, -it.vz) }, now)
+        onObjs?.invoke(now)
     }
 
     /** 0.5, 1, 2 s, then 2 s until a connection or a wake resets it (the screen is on whenever the loop runs). */

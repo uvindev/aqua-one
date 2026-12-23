@@ -13,26 +13,26 @@ class Link10Test {
         assertEquals(listOf(500L, 1000L, 2000L, 4000L, 4000L), (0..4).map { Backoff.ms(it, fast = false) })
     }
 
-    @Test fun clockSyncRoundTripAndMedianOffset() {
+    @Test fun clockSyncRoundTripAndMinRttOffset() {
         val c = ClockSync()
         assertEquals(-1L, c.rttMs)
         c.pong(ts = 1000, px = 50_000, now = 1020) // offset 50_000 − 1010
         assertEquals(20L, c.rttMs); assertEquals(48_990L, c.offsetMs)
-        c.pong(ts = 2000, px = 51_000, now = 2010) // 48_995
-        assertEquals(10L, c.rttMs); assertEquals((48_990L + 48_995L) / 2, c.offsetMs) // even count: mean of the middle two
-        c.pong(ts = 3000, px = 90_000, now = 3010) // one outlier: the median ignores it
+        c.pong(ts = 2000, px = 51_000, now = 2010) // 48_995, a shorter round trip: it wins
+        assertEquals(10L, c.rttMs); assertEquals(48_995L, c.offsetMs)
+        c.pong(ts = 3000, px = 90_000, now = 3015) // a slower one, however far off: ignored
         assertEquals(48_995L, c.offsetMs)
-        for (i in 0 until 8) c.pong(ts = 10_000L + i, px = 60_000L + i, now = 10_010L + i) // the last 8 only
-        assertEquals(49_995L, c.offsetMs)
+        for (i in 0 until 8) c.pong(ts = 30_000L + i, px = 80_000L + i, now = 30_012L + i) // the 10 ms one is now over 20 s old
+        assertEquals(49_994L, c.offsetMs)
         c.pong(ts = 5000, px = 0, now = 4000) // from the future: ignored
         c.pong(ts = 0, px = 0, now = 70_000) // over a minute: ignored
-        assertEquals(10L, c.rttMs); assertEquals(11, c.count)
-        assertEquals(10, c.recent(20).size); assertEquals(listOf(10L, 10L), c.recent(2))
+        assertEquals(12L, c.rttMs); assertEquals(11, c.count)
+        assertEquals(10, c.recent(20).size); assertEquals(listOf(12L, 12L), c.recent(2))
         assertEquals(0L, ClockSync.median(emptyList()))
         c.reset() // a new session: a rebooted Pixel's clock, nothing old used
         assertEquals(-1L, c.rttMs); assertEquals(0L, c.offsetMs); assertEquals(0, c.count); assertEquals(0, c.recent(10).size)
         c.pong(ts = 1000, px = 5_000, now = 1020)
-        assertEquals(3_990L, c.offsetMs) // the first new pong alone, not the median with the old offsets
+        assertEquals(3_990L, c.offsetMs) // the first new pong alone
     }
 
     @Test fun cidSetRunsOnceKeepsLast64() {
@@ -104,6 +104,11 @@ class Link10Test {
         assertFalse(Outbox.goes(now - 3_600_001, keep = false, now = now))
         assertTrue(Outbox.goes(now - 86_400_000, keep = true, now = now)) // crash, safety
         assertTrue(Outbox.goes(0L, keep = false, now = now)) // unstamped
+        // Trips (Uvin, 2026-12-23): the newest 10 kept whatever else queues; the 20 cap drops the oldest other line first.
+        assertEquals(null, Outbox.overflow(List(10) { true } + List(10) { false }))
+        assertEquals(0, Outbox.overflow(List(11) { true }))
+        assertEquals(10, Outbox.overflow(List(10) { true } + List(11) { false }))
+        assertEquals(1, Outbox.overflow(listOf(true, false) + List(19) { false })) // a trip older than every other line stays
     }
 
     @Test fun connectionsBandAndDot() {
