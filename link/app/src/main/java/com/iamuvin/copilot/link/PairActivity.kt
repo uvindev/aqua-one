@@ -39,7 +39,7 @@ class PairActivity : Activity() {
         val car = Ui.card(this).apply { gravity = Gravity.CENTER_HORIZONTAL }
         car.addView(ImageView(this).apply { setImageResource(R.drawable.car); scaleType = ImageView.ScaleType.FIT_CENTER; contentDescription = "The car" }, lp(this, -1, 160))
         car.addView(text(this, 19f, 600, s = "Aqua One"), lp(this, -2, -2, top = 6))
-        car.addView(text(this, 13f, color = Ui.INK2, s = "Nakamichi player in the Toyota Aqua"), lp(this, -2, -2, top = 4))
+        car.addView(text(this, 13f, color = Ui.INK2, s = "Nakamichi player in the car"), lp(this, -2, -2, top = 4))
         col.addView(car, lp(this, -1, -2, top = 16))
 
         val code = Ui.card(this)

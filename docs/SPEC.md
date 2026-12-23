@@ -17,7 +17,7 @@ Get in, and the car greets you by name, runs a pre-flight check out loud, and sh
 |---|---|---|---|
 | 1 | Auto-launch | Aqua One is the default Home. A boot receiver starts it if "display over apps" is granted. | Cold boot reaches Aqua One within 3 s of Android home. An ACC off/on cycle returns to Aqua One. |
 | 2 | Start-up sequence | 1. The IAMUVIN mark fades in (2.3 s). 2. The car photo fades up. 3. The voice speaks the greeting and pre-flight check (see Voice). | It runs on boot and on wake after more than 2 min off. It never runs when you come back from another app. |
-| 3 | Cockpit home | Shows the greeting, date, spoken caption, car, plate chip (from setup: `CAC 7014`), clock, weather, speed card, next turn, music, tiles (Navigate · CarPlay · Music · Apps) and the voice bar. | Everything fits 1280×720 with no clipping, and touch targets are at least 44 dp. |
+| 3 | Cockpit home | Shows the greeting, date, spoken caption, car, plate chip (from setup), clock, weather, speed card, next turn, music, tiles (Navigate · CarPlay · Music · Apps) and the voice bar. | Everything fits 1280×720 with no clipping, and touch targets are at least 44 dp. |
 | 4 | Glance mode | At 10 km/h or more, the date, caption, weather and tiles hide. They return after 5 s stopped. | Tested on a drive. |
 | 5 | Night cockpit | Between 18:15 and 06:15, the car shows lights on, the background goes deeper and text turns amber. | The switch happens at the boundary times. |
 | 6 | Voice commands | Tap the voice bar and speak. The offline grammar is in Voice. | Every command in the M1 grammar works with Wi-Fi off. |
@@ -33,7 +33,7 @@ Get in, and the car greets you by name, runs a pre-flight check out loud, and sh
 
 | # | Feature | Behaviour |
 |---|---|---|
-| 1 | Real car stage | Your own Aqua with plate CAC 7014: 8 studio angles at 45° from Nano Banana, swipe snaps between them with a crossfade (see `DESIGN.md`). It spins once at start-up. Say "show me the car" to spin it. A 72-frame walk-around spin is the later upgrade. |
+| 1 | Real car stage | Your own Aqua, plate blank in the renders (the real plate shows only on the setup chip): 8 studio angles at 45° from Nano Banana, swipe snaps between them with a crossfade (see `DESIGN.md`). It spins once at start-up. Say "show me the car" to spin it. A 72-frame walk-around spin is the later upgrade. |
 | 2 | Lights state | `_lights` frames for views 1, 2, 3 and 6. Shown when the headlights are on (by time until the M0 signal is known). |
 | 3 | Headlight signal | Uses the source found in M0. It drives the lights state and the night cockpit. The time rule becomes the fallback. |
 | 4 | Steering voice button | A steering key, if one reaches the app, starts listening. |
@@ -92,7 +92,7 @@ Get in, and the car greets you by name, runs a pre-flight check out loud, and sh
 
 **Start-up pre-flight check.** Each line is spoken only when it has content.
 
-> Welcome to IAMUVIN Toyota Aqua. Good {morning|afternoon|evening}, {name}. It's {7:41 AM}, {Tuesday, 1 December}.
+> Welcome to IAMUVIN Aqua. Good {morning|afternoon|evening}, {name}. It's {7:41 AM}, {Tuesday, 1 December}.
 > Outside it's {29} degrees and {cloudy}. {Rain is likely in the next few hours.}
 > Your Aqua, {plate}, is ready. GPS is {locked|searching}{, and Telegram is connected}. {You've driven 12 kilometres today.}
 > All systems go. Where would you like to go?

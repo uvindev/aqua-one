@@ -1,6 +1,6 @@
 # Aqua One
 
-A co-pilot home screen for the Android player in Uvin's Toyota Aqua (CAC 7014). It greets the driver by name, talks, listens, logs every trip and turns the 9" screen into a calm, premium cockpit. It's built for one car first, then sold as a product.
+A co-pilot home screen for the Android player in Uvin's Aqua. It greets the driver by name, talks, listens, logs every trip and turns the 9" screen into a calm, premium cockpit. It's built for one car first, then sold as a product.
 
 Designed and built by IAMUVIN · iamuvin.com
 

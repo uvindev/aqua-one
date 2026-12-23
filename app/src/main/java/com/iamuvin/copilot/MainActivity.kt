@@ -880,7 +880,7 @@ class MainActivity : Activity() {
 
     private fun refreshIdentity() {
         val p = prefs.getString("plate", "").orEmpty()
-        plate.text = listOf("Toyota Aqua", p, "Hybrid").filter { it.isNotBlank() }.joinToString(" · ")
+        plate.text = listOf("Aqua", p, "Hybrid").filter { it.isNotBlank() }.joinToString(" · ")
         val name = prefs.getString("name", "").orEmpty().trim()
         avatar.text = name.filter { it.isLetter() }.take(2).uppercase(Locale.UK).ifEmpty { "UV" }
         avatar.contentDescription = name.ifEmpty { "Owner" }
@@ -2328,7 +2328,7 @@ class MainActivity : Activity() {
     // ---- IAMUVIN Airlines: announcements, flights, map, messages ------------------------------------
 
     private fun announceOn() = prefs.getBoolean("announce", true)
-    /** "UV" and the plate's digits (CAC 7014 → UV 7014); "UV" alone without a plate. */
+    /** "UV" and the plate's digits (ABC 1234 → UV 1234); "UV" alone without a plate. */
     private fun flightNo() = ("UV " + prefs.getString("plate", "").orEmpty().filter { it.isDigit() }).trim()
     /** "U V seven zero one four": TTS would say "seven thousand and fourteen". */
     private fun spokenFlight() = "U V " + flightNo().filter { it.isDigit() }.map { DIGITS[it - '0'] }.joinToString(" ")

@@ -451,7 +451,7 @@ Goal: wire the car to @AquaOneHQ_bot and the "Aqua One HQ" forum group. Private 
 
 - [ ] HOME launcher + `BootReceiver` + overlay permission
 - [ ] Start-up sequence and spoken pre-flight check
-- [ ] Cockpit layout (`DESIGN.md` › Layout) with a static car cutout and the `CAC 7014` plate chip
+- [ ] Cockpit layout (`DESIGN.md` › Layout) with a static car cutout and the plate chip
 - [ ] GPS speed and heading, glance mode
 - [ ] Night cockpit by time
 - [ ] `CarListener`: Google Maps next turn and media card

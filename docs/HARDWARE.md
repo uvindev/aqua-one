@@ -50,8 +50,8 @@ Android 17 (SDK 37). Sensors from `dumpsys sensorservice`:
 
 ## Car
 
-- **Model:** Toyota Aqua NHP10, 1NZ-FXE hybrid, 2014–2017.
-- **Body:** white [UNVERIFIED: the colour code is on the door pillar plate], plate CAC 7014, steel wheels.
+- **Model:** Aqua NHP10, 1NZ-FXE hybrid, 2014–2017.
+- **Body:** white [UNVERIFIED: the colour code is on the door pillar plate], steel wheels. The plate stays out of the repo.
 - **Engine:** no turbo, so it needs no cool-down idle.
 - **Gear lever:** has a B position for engine braking on long descents.
 - **Photos:** `assets/photos/front.jpg` and `assets/photos/side.jpg`.
@@ -101,8 +101,8 @@ Emulator-verified: service in the foreground, pill over another app, guidance sp
 
 ## Door detection options (M4)
 
-1. **Toyota CAN decoder box** behind the player. The player already has a CAN setting. Confirm with the installer that the Aqua NHP10 box reports doors. [UNVERIFIED]
-2. **Toyota OBD body data.** Gen 2 Prius PID lists include door/hatch and headlight status. The Aqua equivalents are [UNVERIFIED].
+1. **CAN decoder box** behind the player. The player already has a CAN setting. Confirm with the installer that the Aqua NHP10 box reports doors. [UNVERIFIED]
+2. **OBD body data.** Gen 2 Prius PID lists include door/hatch and headlight status. The Aqua equivalents are [UNVERIFIED].
 3. **No hardware:** a spoken passenger welcome (M1 #7).
 
 ## OBD (M4)
@@ -231,7 +231,7 @@ Keys live in the player's prefs only, sent with `adb shell am start -n com.iamuv
 - Nakamichi NAM5230 manual (CarbitLink / ZLink): https://cdn.shopify.com/s/files/1/0259/6444/5749/files/NAM5230_Series--User_Manual-EN.pdf
 - ZLink tied to hardware ID: https://cartipsdaily.com/zlink-carplay-not-working
 - MFi chip not found: https://www.dasaita.com/community/forum/topic/85204/vivid-android-10-and-zlink-mfi-chip-not-found-issue
-- Gen 2 Prius PIDs (fuel litres, headlights, doors): https://oguchi-rd.com/Accomplishment/Automobile/07%20Toyota%20Prius/Parameter%20IDs/Toyota%20Gen%202%20Prius%20PIDs.pdf
+- Gen 2 Prius PIDs (fuel litres, headlights, doors): the Gen 2 Prius parameter ID list PDF on oguchi-rd.com (Accomplishment › Automobile).
 - Dr. Prius, cheap ELM327 clones can't switch ECUs: https://apps.apple.com/app/id1321750222
 - Head unit needs adapter named "OBD": https://hybridassistant.blogspot.com/2016/09
 

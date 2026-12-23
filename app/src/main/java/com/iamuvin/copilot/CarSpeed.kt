@@ -12,7 +12,7 @@ import java.util.UUID
 
 /**
  * True road speed from the car, which beats GPS while it is fresh:
- * - CAN: a Toyota CAN decoder box behind the player feeds the player's vehicle service, which publishes
+ * - CAN: a CAN decoder box behind the player feeds the player's vehicle service, which publishes
  *   SIGNAL_VEHICLE_SPEED (HARDWARE.md › Speed). Read through the iMotor framework; off when the class or box is missing.
  * - OBD-II over Bluetooth: an ELM327-compatible adapter (OBDLink, Vgate, "OBDII") paired with the player; PID 0D
  *   (vehicle speed, km/h) about 5 times a second over a serial (RFCOMM) socket, reconnecting every 15 s.
@@ -48,7 +48,7 @@ class CarSpeed(private val c: Context, private val onSpeed: (Float, String) -> U
         running = true
         canState = try {
             VehicleManager.getInstance(c).also { it.registerSignalListener(can); vm = it }
-            "listening (needs a Toyota CAN box and its protocol set in the player's car settings)"
+            "listening (needs a CAN decoder box and its protocol set in the player's car settings)"
         } catch (e: Throwable) { "not available on this player (${e.javaClass.simpleName})" }
         Thread(::obdLoop, "obd").start()
     }

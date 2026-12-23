@@ -109,7 +109,7 @@ $A shell cmd location set-location-enabled false
 $A shell am force-stop $APP
 $A shell "run-as $APP sh -c 'mkdir -p shared_prefs && cat > shared_prefs/aqua.xml'" <<EOF
 <?xml version='1.0' encoding='utf-8' standalone='yes' ?>
-<map><string name="name">Uvin</string><string name="plate">CAC 7014</string><string name="home">6.8406,79.8712</string>
+<map><string name="name">Uvin</string><string name="plate">ABC 1234</string><string name="home">6.8406,79.8712</string>
 <string name="link_host">10.0.2.2</string><string name="link_secret">$SECRET</string>
 <string name="places">{"gym":"6.85123,79.86543","office":"6.91000,79.85000"}</string><int name="speed_limit" value="50" /></map>
 EOF

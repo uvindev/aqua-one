@@ -6,13 +6,13 @@
 
 - Attach the hero `tools/spin/src/car_000.png` and the reference photos `docs/assets/photos/front.jpg` and `side.jpg`.
 - Same studio, same lighting, same camera height (1.0 m, 50 mm lens) as the hero. Only the camera moves.
-- The plate must read exactly **CAC 7014**. Re-run any image where it doesn't.
+- The plate must be blank, with no characters. Re-run any image where it isn't.
 - 16:9, 1920×1080, background `#0B0C0E`, the whole car visible.
 - Then run `tools/spin/prepare.sh <folder>` → 960 px WebP (quality 85) in `app/src/main/assets/car/`.
 
 ## Base prompt
 
-> Same car, same studio, same lighting and camera height as the attached hero image. Only the camera moves. The car is my exact first-generation Toyota Aqua (NHP10) hatchback: solid white paint, halogen projector headlights, black lower grille, body-colour mirrors, black B-pillar trim, dark-tinted rear windows, "Hybrid" badge on the front wing, black steel wheels with no hub caps. The number plate reads exactly "CAC 7014", white plate, bold black characters. Seamless dark graphite studio, background colour #0B0C0E, soft overhead light, subtle reflection on a matte floor, soft contact shadow under the tyres. Camera height 1.0 m, 50 mm lens, car centred and filling 80% of the frame width, whole car visible. 16:9, 1920x1080. Photorealistic, no people, no text, no watermark.
+> Same car, same studio, same lighting and camera height as the attached hero image. Only the camera moves. The car is my exact first-generation Aqua (NHP10) hatchback: solid white paint, halogen projector headlights, black lower grille, body-colour mirrors, black B-pillar trim, dark-tinted rear windows, "Hybrid" badge on the front wing, black steel wheels with no hub caps. The number plate is blank: a plain white plate with no characters. Seamless dark graphite studio, background colour #0B0C0E, soft overhead light, subtle reflection on a matte floor, soft contact shadow under the tyres. Camera height 1.0 m, 50 mm lens, car centred and filling 80% of the frame width, whole car visible. 16:9, 1920x1080. Photorealistic, no people, no text, no watermark.
 > View: [VIEW]
 
 ## Optional night frames

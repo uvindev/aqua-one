@@ -23,7 +23,7 @@ for p in ACCESS_FINE_LOCATION RECORD_AUDIO; do $A shell pm grant com.iamuvin.cop
 $A shell cmd location set-location-enabled false
 $A shell "run-as com.iamuvin.copilot sh -c 'mkdir -p shared_prefs && cat > shared_prefs/aqua.xml'" <<EOF
 <?xml version='1.0' encoding='utf-8' standalone='yes' ?>
-<map><string name="name">Uvin</string><string name="plate">CAC 7014</string>
+<map><string name="name">Uvin</string><string name="plate">ABC 1234</string>
 <string name="tg_api">http://10.0.2.2:8081/bot</string><string name="tg_token">TEST:token</string><string name="tg_bot">AquaOneHQ_bot</string>
 <long name="tg_chat" value="$C" /><long name="tg_user" value="$U" /><string name="tg_user_name">@uvin</string></map>
 EOF

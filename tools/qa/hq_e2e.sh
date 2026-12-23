@@ -34,7 +34,7 @@ $A shell appops set com.iamuvin.copilot SYSTEM_ALERT_WINDOW allow; $A shell cmd 
 $A shell cmd package set-home-activity com.iamuvin.copilot/.MainActivity >/dev/null
 $A shell "run-as com.iamuvin.copilot sh -c 'mkdir -p shared_prefs && cat > shared_prefs/aqua.xml'" <<EOF
 <?xml version='1.0' encoding='utf-8' standalone='yes' ?>
-<map><string name="name">Uvin</string><string name="plate">CAC 7014</string>
+<map><string name="name">Uvin</string><string name="plate">ABC 1234</string>
 <string name="tg_api">http://10.0.2.2:8081/bot</string><string name="tg_token">TEST:token</string><string name="tg_bot">AquaOneHQ_bot</string>
 <long name="tg_chat" value="999" /><long name="tg_user" value="$U" /><string name="tg_user_name">@uvin</string><int name="speed_alert" value="50" /></map>
 EOF

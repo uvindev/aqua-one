@@ -36,7 +36,7 @@ setup() { # code [answer] [extra prefs XML]
   $A shell am force-stop com.iamuvin.copilot
   $A shell "run-as com.iamuvin.copilot sh -c 'mkdir -p shared_prefs && cat > shared_prefs/aqua.xml'" <<EOF
 <?xml version='1.0' encoding='utf-8' standalone='yes' ?>
-<map><string name="name">Uvin</string><string name="plate">CAC 7014</string><string name="home">6.8406,79.8712</string>
+<map><string name="name">Uvin</string><string name="plate">ABC 1234</string><string name="home">6.8406,79.8712</string>
 <string name="link_host">10.0.2.2</string><string name="link_secret">$1</string>
 <string name="places">{"gym":"6.85123,79.86543"}</string><int name="speed_limit" value="50" />${3:-}</map>
 EOF
@@ -73,7 +73,7 @@ echo "== Ask Captain Aqua"
 $A shell input tap 937 45; sleep 8 # the voice pill
 check "listen sent to the Pixel" "grep -q '\"t\": \"listen\"' '$L'"
 check "the question went to Gemini on the Pixel" "grep -q '\"q\": \"what is the capital of france\"' '$L'"
-check "the prompt carries no coordinates, plate or name" "! grep '\"t\": \"ask\"' '$L' | sed -E 's/\"cid\": \"[0-9a-f]{16}\"//' | grep -qiE '[0-9]+\\.[0-9]{3,}|CAC|7014|uvin'" # the random cid could hold cac or 7014
+check "the prompt carries no coordinates, plate or name" "! grep '\"t\": \"ask\"' '$L' | sed -E 's/\"cid\": \"[0-9a-f]{16}\"//' | grep -qiE '[0-9]+\\.[0-9]{3,}|ABC|1234|uvin'" # the random cid could hold abc or 1234
 check "command ids: listen and ask each carry a 16-hex cid" "logq 0 'cidok(\"listen\") and cidok(\"ask\")'"
 check "Captain Aqua speaks the answer" "say | grep -q 'Paris, captain.'"
 setup $SECRET 429; sleep 40; $A shell input tap 937 45; sleep 8

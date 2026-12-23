@@ -49,7 +49,7 @@ python3 -c "from fontTools.ttLib import TTFont as F; f=F('package/files/exo-2-la
 │ ▣  ├────────────────┬───────────────────────────────┬─────────────────────────┤ 14
 │ ◔  │ car            │ Now playing                   │ Captain Aqua      (on)  │
 │ ➤  │ Good morning   ├───────────────────────────────┤  ( ETA ring )           │ 220
-│ ⇄  │ Toyota Aqua …  │ Weather · wind hum sky UV     │  [⌂][▦][⛽][P]          │
+│ ⇄  │ Aqua · plate … │ Weather · wind hum sky UV     │  [⌂][▦][⛽][P]          │
 │ ✈  │ ( 200° gauge ) ├───────────────────────────────┼─────────────────────────┤ 14
 │ ☁  │ km · score · m │ BOARDING PASS  DHW ✈ CMB      │ Live location           │
 │    │ [tiles 2×2]    │ DEPART FLIGHT ARRIVE ROUTE    │ (Maps Static image)     │ 380
@@ -59,7 +59,7 @@ python3 -c "from fontTools.ttLib import TTFont as F; f=F('package/files/exo-2-la
 ```
 
 - **Rail:** Home, In flight (preview while parked), Navigate, Trips, Messages, Weather; Settings at the bottom (limit chips 50/70/120/150, System, Stock apps, CarPlay, Parked car).
-- **Car card:** car, greeting, "Toyota Aqua · plate · Hybrid", 200° gauge (full gradient lit, knob at the speed, amber limit marker), today km, flight score (100 − 4 per harsh brake or start − 2 per minute over, as the Mini App), altitude (GNSS fix only), tiles (Pixel battery once Aqua One Link exists, GPS source, internet, next service), flight phase strip.
+- **Car card:** car, greeting, "Aqua · plate · Hybrid", 200° gauge (full gradient lit, knob at the speed, amber limit marker), today km, flight score (100 − 4 per harsh brake or start − 2 per minute over, as the Mini App), altitude (GNSS fix only), tiles (Pixel battery once Aqua One Link exists, GPS source, internet, next service), flight phase strip.
 - **No sample numbers:** every value is real or "—" (Pixel, altitude without a fix, ETA without a destination, codes without a place).
 - **Airport codes:** first letter, then the next two consonants of the place name (Dehiwala → DHW).
 - **Boarding pass:** tap to start the flight (the captain's briefing); "Cleared for take-off" opens Google Maps to the planned destination.
@@ -70,7 +70,7 @@ python3 -c "from fontTools.ttLib import TTFont as F; f=F('package/files/exo-2-la
 
 ## Car stage (M2)
 
-**Today (M1):** a static cutout of the real car from `assets/photos/side.jpg`, plus a plate chip. The plate chip is a white rounded rect with black Schibsted 600 text, `CAC 7014`.
+**Today (M1):** a static cutout of the real car from `assets/photos/side.jpg`, plus a plate chip. The plate chip is a white rounded rect with black Schibsted 600 text, the plate from setup.
 
 **Now: 8 studio angles (decision 2026-12-01).** Generated with Google Nano Banana from `assets/photos/front.jpg` and `side.jpg` (add a rear photo if you have one, or the model guesses the back). 0.8.0: frames are transparent cut-outs (`tools/spin/cut.py`: rembg isnet-general-use, the 960 px canvas kept, holes filled, largest blob only, floor shadow below the sill dropped). The 7 day frames come from the Mini App's PR #1 once it merges. Swiping snaps between the 8 views with a 240 ms crossfade, or an instant swap while moving. Night shows the `_lights` frame for that angle when one exists, otherwise the day frame.
 
@@ -89,12 +89,12 @@ python3 -c "from fontTools.ttLib import TTFont as F; f=F('package/files/exo-2-la
 
 Master prompt (attach the photos; change only the last line):
 
-> Use the attached photos as the exact reference for my car. Create a photorealistic studio photograph of this exact car: first-generation Toyota Aqua (NHP10) hatchback, solid white paint, halogen projector headlights, black lower grille, Toyota emblem, body-colour mirrors, black B-pillar trim, dark-tinted rear windows, "Hybrid" badge on the front wing, black steel wheels with no hub caps. Number plate reads exactly "CAC 7014": white plate, bold black characters, same style as in the reference photo. Keep every real detail. Add nothing, remove nothing, no other text or logos. Setting: seamless dark graphite studio, background colour #0B0C0E, soft overhead light, subtle reflection on a matte floor, soft contact shadow under the tyres. Camera height 1.0 m, 50 mm lens, car centred and filling 80% of the frame width with the whole car visible. 16:9, 1920x1080. Sharp, photorealistic, no people, no watermark.
+> Use the attached photos as the exact reference for my car. Create a photorealistic studio photograph of this exact car: first-generation Aqua (NHP10) hatchback, solid white paint, halogen projector headlights, black lower grille, maker's emblem, body-colour mirrors, black B-pillar trim, dark-tinted rear windows, "Hybrid" badge on the front wing, black steel wheels with no hub caps. Number plate blank: a plain white plate with no characters. Keep every real detail. Add nothing, remove nothing, no other text or logos. Setting: seamless dark graphite studio, background colour #0B0C0E, soft overhead light, subtle reflection on a matte floor, soft contact shadow under the tyres. Camera height 1.0 m, 50 mm lens, car centred and filling 80% of the frame width with the whole car visible. 16:9, 1920x1080. Sharp, photorealistic, no people, no watermark.
 > View: [ANGLE]
 
 After the hero: "Same car, same studio, same lighting and camera height as the attached hero image. Only the camera moves. View: [ANGLE]" with the hero plus the original photos attached. Lights (views 1, 2, 3, 6): "Same image, same angle, nothing else changes. Turn on the low-beam headlights and front position lamps: warm white light from the projector lenses, soft pool of light on the floor in front of the car. Dim the studio light by 70%. On rear views, the red tail lamps are on."
 
-Check the plate in every image and re-run any that doesn't read exactly CAC 7014. Then `tools/spin/prepare.sh <folder>` writes 960 px WebP into `app/src/main/assets/car/`. Raw PNGs dropped straight into that folder also work, at about 40 MB more APK.
+Check the plate in every image and re-run any that shows characters: it stays blank. Then `tools/spin/prepare.sh <folder>` writes 960 px WebP into `app/src/main/assets/car/`. Raw PNGs dropped straight into that folder also work, at about 40 MB more APK.
 
 **Upgrade path: 72-frame spin from a walk-around video** (smooth rotation instead of snapping):
 - 72 frames, one every 5°, as transparent WebP at 1280 px wide, about 60 KB each, about 4.5 MB in total.

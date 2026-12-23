@@ -6,7 +6,7 @@ Read this before writing code. Then read the current milestone in `docs/SPEC.md`
 
 Aqua One is an Android home-screen app (launcher) and talking co-pilot for one car:
 
-- **Car:** Uvin's white Toyota Aqua NHP10, plate CAC 7014.
+- **Car:** Uvin's white Aqua NHP10 hybrid. The plate never goes in the repo or the APK: it comes from first-run setup.
 - **Player:** Nakamichi, Android 11, Rockchip RK3326, 2 GB RAM, 9" screen at 1280×720.
 - **Owner:** Uvin Vindula (IAMUVIN).
 
