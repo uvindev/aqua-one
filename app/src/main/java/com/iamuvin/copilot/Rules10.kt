@@ -8,7 +8,7 @@ import kotlin.math.min
 /** Car sync for 1.0: which Pixel act runs at which speed, at most one a second. */
 object Acts {
     val ANY_SPEED = setOf("home", "status", "brief", "lim", "talk", "mute", "end") // end: End trip (1.0.4), one tap
-    val PARKED = setOf("say", "sp", "fuel", "done", "spin", "yt", "welcome") // welcome: its name was typed (LINK.md 1.0)
+    val PARKED = setOf("say", "sp", "fuel", "done", "spin", "yt", "welcome", "dp") // welcome: its name was typed (LINK.md 1.0); dp: Remove (1.0.4)
     private val YT_ID = Regex("[A-Za-z0-9_-]{11}")
 
     /** A go target: coordinates from "@lat,lng Name", or a free-text place with [la] and [lo] null. */

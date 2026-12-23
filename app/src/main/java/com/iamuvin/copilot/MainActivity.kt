@@ -365,7 +365,7 @@ class MainActivity : Activity() {
                 else "$list\n\nAdd one in Telegram › Service & Reminders: /remind oil 5000km")
         }
         // Captain Aqua: destinations plan the flight (Google ETA); the boarding pass starts it.
-        dests.forEachIndexed { i, b -> b.setOnClickListener { planFlight(destNames[i]) } }
+        dests.forEachIndexed { i, b -> b.setOnClickListener { planFlight(destNames[i]) }; b.setOnLongClickListener { askRemove(destNames[i]); true } }
         root.post { refreshDests() } // after the first frame: its trip-history read and ranking stay off cold start
         appCinema.setOnClickListener { openCinema() }
         findViewById<View>(R.id.etaRing).setOnClickListener { calNext?.let { (place, at, _) -> planFlight(place, at) } }
@@ -1730,8 +1730,8 @@ class MainActivity : Activity() {
             "go" -> arg?.takeIf { it.isNotBlank() }?.let { goTo(it) } ?: speak("Where to?")
             "save_home" -> {
                 val l = lastLoc?.takeIf { satFix(it) } // a network fix can be far off
-                if (l == null) speak("I don't have a GPS fix yet.")
-                else { prefs.edit().putString("home", "${l.latitude},${l.longitude}").apply(); speak("Home saved.") }
+                if (l == null) speak("I don't have a satellite fix yet, so Home isn't saved. Say it again once the speed shows on the gauge.")
+                else { val had = prefs.contains("home"); prefs.edit().putString("home", "${l.latitude},${l.longitude}").apply(); refreshDests(); speak(if (had) "Home updated." else "Home saved.") }
             }
             "phone_link" -> openPhoneLink(asked = true)
             "play" -> { media?.transportControls?.play() ?: mediaKey(KeyEvent.KEYCODE_MEDIA_PLAY); speak("Playing.") }
@@ -3480,7 +3480,7 @@ class MainActivity : Activity() {
     }
 
     /** Large rows (72 px) for a list the driver taps. */
-    private fun bigList(title: String, rows: List<Pair<String, () -> Unit>>) {
+    private fun bigList(title: String, rows: List<Pair<String, () -> Unit>>, onLong: ((Int) -> Boolean)? = null) {
         val d = resources.displayMetrics.density
         val adapter = object : ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, rows.map { it.first }) {
             override fun getView(position: Int, convertView: View?, parent: android.view.ViewGroup): View =
@@ -3490,8 +3490,9 @@ class MainActivity : Activity() {
                     setTextColor(getColor(R.color.text))
                 }
         }
-        AlertDialog.Builder(this, R.style.AquaDialog).setTitle(title)
+        val dlg = AlertDialog.Builder(this, R.style.AquaDialog).setTitle(title)
             .setAdapter(adapter) { _, i -> rows[i].second() }.setNegativeButton("Close", null).show()
+        onLong?.let { f -> dlg.listView.setOnItemLongClickListener { _, _, i, _ -> f(i).also { if (it) dlg.dismiss() } } }
     }
 
     /** Navigate: Home and saved places (the same ones the voice knows), a Telegram destination, or a Maps search. */
@@ -3500,18 +3501,37 @@ class MainActivity : Activity() {
         prefs.getString("home", null)?.let { h -> rows += "Home" to { navigate(h, "Home") } }
         val p = places()
         p.keys().asSequence().sorted().forEach { k -> val t = k.replaceFirstChar { it.titlecase(Locale.UK) }; rows += t to { navigate(p.getString(k), t) } }
+        val saved = rows.size // Home and the places: a long-press on one asks to remove it (askRemove)
         pendingDest?.let { q -> rows += "From $pendingFrom: $pendingLabel" to { navigate(q, pendingLabel); pendingDest = null; showTurn() } }
         rows += "Save this spot…" to { saveSpot() }
         rows += "Search in Google Maps" to { openMaps() }
-        bigList("Navigate", rows)
+        bigList("Navigate", rows) { i -> (i < saved).also { if (it) askRemove(rows[i].first) } }
     }
 
     /** Names the current GPS position. Parked only: no keyboard while moving (CLAUDE.md rule 5). */
     private fun saveSpot() {
-        if (!speedKnown || kmh >= MOVING_KMH) { speak("Save a place when the car is stopped with a GPS fix."); return }
+        if (kmh >= MOVING_KMH) { speak("That's available when we're stopped."); return }
         val l = lastLoc?.takeIf { satFix(it) && SystemClock.elapsedRealtime() - fixAt < 30_000 }
-            ?: run { info("Save this spot", "No GPS fix yet. Places are saved from a GPS fix only, so navigation lands in the right place."); return }
+            ?: run { info("Save this spot", "No satellite fix yet, from the car's GPS or the Pixel. Places are saved from one only, so navigation lands in the right place. Try again once the speed shows on the gauge."); return }
+        if (!speedKnown) { info("Save this spot", "No speed reading yet, so I can't tell the car is stopped. Try again once the speed shows on the gauge."); return }
         savePlace(l.latitude, l.longitude, "Save this spot")
+    }
+
+    /** Removes the saved place [name] (as stored, already through keepWhy) and returns the line to say. */
+    private fun removePlace(name: String): String {
+        prefs.edit().putString("places", places().apply { remove(name) }.toString()).apply()
+        refreshDests()
+        return "Removed ${name.replaceFirstChar { it.titlecase(Locale.UK) }}."
+    }
+
+    /** R4: "Remove Gym?" from a long-press on a chip or a Navigate row. A dialog, parked only (rule 5); Home stays. */
+    private fun askRemove(title: String) {
+        if (kmh >= MOVING_KMH) { speak("That's available when we're stopped."); return }
+        val name = placeName(title)
+        keepWhy(name, places().keys().asSequence().toSet())?.let { speak(if (name == "home") it else "${title.replaceFirstChar { c -> c.titlecase(Locale.UK) }} isn't a saved place yet."); return }
+        AlertDialog.Builder(this, R.style.AquaDialog).setTitle("Remove ${name.replaceFirstChar { it.titlecase(Locale.UK) }}?")
+            .setPositiveButton("Remove") { _, _ -> speak(if (kmh >= MOVING_KMH) "That's available when we're stopped." else removePlace(name)) }
+            .setNegativeButton("Cancel", null).show()
     }
 
     /** The naming dialog for a place at [la],[lo] (this spot, or a dropped pin): a keyboard, so parked only (rule 5). */
@@ -3526,13 +3546,16 @@ class MainActivity : Activity() {
         keyDialog = AlertDialog.Builder(this, R.style.AquaDialog).setTitle(title).setView(field)
             .setPositiveButton("Save") { _, _ ->
                 val name = field.text.toString().lowercase(Locale.UK).filter { it.isLetter() || it == ' ' }.trim().replace(Regex(" +"), " ")
-                if (name.isEmpty()) return@setPositiveButton
+                if (name.isEmpty()) { speak("Not saved: the name needs letters."); return@setPositiveButton }
                 val at = "$la,$lo"
+                val had = prefs.contains("home")
                 if (name == "home") prefs.edit().putString("home", at).apply()
                 else prefs.edit().putString("places", places().put(name, at).toString()).apply()
                 hidePin(); refreshDests()
                 val unknown = Ears.unknownWords(name)
-                speak(if (unknown.isEmpty()) "Saved. Say take me to $name." else "Saved. Pick it in Navigate: voice doesn't know the word ${unknown.first()}.")
+                speak(when { name == "home" -> if (had) "Home updated." else "Home saved."
+                    unknown.isEmpty() -> "Saved. Say take me to $name."
+                    else -> "Saved. Pick it in Navigate: voice doesn't know the word ${unknown.first()}." })
             }.setNegativeButton("Cancel", null).show()
     }
 
@@ -3725,11 +3748,25 @@ class MainActivity : Activity() {
                 val (at, name) = placeFrom(q) ?: (null to "")
                 if (at == null || name.isEmpty()) no("Send a position and a name, for example the gym.")
                 else if (!confirmed) askConfirm(j, "From the Mini App.") // a saved place can replace Home: always Uvin's own Confirm
-                else {
-                    if (name == "home") prefs.edit().putString("home", at).apply() else prefs.edit().putString("places", places().put(name, at).toString()).apply()
+                // The Pixel saves at the car's own position (its snap): only with a fresh satellite fix, saveSpot's rule, so a
+                // coarse or remembered position (onFix, startGps) never becomes a place or Home.
+                else if (from == "the Pixel" && lastLoc?.takeIf { satFix(it) && SystemClock.elapsedRealtime() - fixAt < 30_000 } == null)
+                    no("Not saved: the car has no satellite fix yet, so the place could be far off. Try again once it has one.")
+                else if (name == "home") {
+                    val line = if (prefs.contains("home")) "Home updated." else "Home saved."
+                    prefs.edit().putString("home", at).apply(); refreshDests()
+                    speak(line) // Home moving is worth hearing in the car too
+                    ok(line)
+                } else {
+                    prefs.edit().putString("places", places().put(name, at).toString()).apply(); refreshDests()
                     val unknown = Ears.unknownWords(name)
                     ok("Saved \"$name\" on the car." + if (unknown.isEmpty()) " Say take me to $name." else " Pick it in Navigate: voice doesn't know \"${unknown.first()}\".")
                 }
+            }
+            // R4 (1.0.4), the Pixel only like end: Remove a saved place by name; Home stays (keepWhy).
+            "dp" -> if (from != "the Pixel") no("That action isn't supported.") else {
+                val name = placeName(q)
+                keepWhy(name, places().keys().asSequence().toSet())?.let { no(it) } ?: ok(removePlace(name))
             }
             "home" -> {
                 if (prefs.contains("home")) ok("Starting the route home.") else no("Home isn't saved on the car yet.")
@@ -3814,23 +3851,6 @@ class MainActivity : Activity() {
     }
 
     /** Mini App text: no control or invisible format characters (bidi overrides, zero-width), at most 200 chars. */
-    /** "lat,lng,Name" from the Mini App's save-place action → (coordinates, the name exactly as it will be saved). */
-    private fun placeFrom(q: String): Pair<String, String>? {
-        val parts = q.split(',', limit = 3)
-        val at = exactPlace(parts.take(2).joinToString(",") + " x")?.first ?: return null
-        val name = placeName(parts.getOrNull(2).orEmpty())
-        return if (name.isEmpty()) null else at to name
-    }
-
-    /** "6.92710,79.86120 Gym" → ("6.9271,79.8612", "Gym"), only for real coordinates. */
-    private fun exactPlace(s: String): Pair<String, String>? {
-        val m = Regex("^\\s*(-?\\d{1,2}\\.\\d+)\\s*,\\s*(-?\\d{1,3}\\.\\d+)\\s*(.*)$").find(s) ?: return null
-        val la = m.groupValues[1].toDouble()
-        val lo = m.groupValues[2].toDouble()
-        if (la !in -90.0..90.0 || lo !in -180.0..180.0) return null
-        return "$la,$lo" to m.groupValues[3].trim().ifEmpty { "the pinned place" }.take(40)
-    }
-
     private fun setDestination(q: String, label: String, from: String = "Telegram",
                                reply: (String, String?, Boolean) -> Unit = { t, topic, _ -> Telegram.send(this, t, topic) }) {
         if (from == "the Pixel") { // the driver's own phone: the flight is set at once; Google Maps opens now if parked
@@ -4699,6 +4719,31 @@ class MainActivity : Activity() {
             }
             val t = b.toString().trim()
             return if (t.codePointCount(0, t.length) <= 200) t else t.substring(0, t.offsetByCodePoints(0, 200)) // never half a character
+        }
+
+        /** "lat,lng,Name" from the Mini App's or the Pixel's save-place action → (coordinates, the name exactly as it will be saved). */
+        fun placeFrom(q: String): Pair<String, String>? {
+            val parts = q.split(',', limit = 3)
+            val at = exactPlace(parts.take(2).joinToString(",") + " x")?.first ?: return null
+            val name = placeName(parts.getOrNull(2).orEmpty())
+            return if (name.isEmpty()) null else at to name
+        }
+
+        /** "6.92710,79.86120 Gym" → ("6.9271,79.8612", "Gym"), only for real coordinates. */
+        fun exactPlace(s: String): Pair<String, String>? {
+            val m = Regex("^\\s*(-?\\d{1,2}\\.\\d+)\\s*,\\s*(-?\\d{1,3}\\.\\d+)\\s*(.*)$").find(s) ?: return null
+            val la = m.groupValues[1].toDouble()
+            val lo = m.groupValues[2].toDouble()
+            if (la !in -90.0..90.0 || lo !in -180.0..180.0) return null
+            return "$la,$lo" to m.groupValues[3].trim().ifEmpty { "the pinned place" }.take(40)
+        }
+
+        /** Why the place [name] (as stored, placeName) can't be removed, or null when it can. Home stays: a new Home moves it. */
+        fun keepWhy(name: String, saved: Set<String>): String? = when {
+            name.isEmpty() -> "Send the name of a saved place."
+            name == "home" -> "Home can't be removed. Save a new Home to move it."
+            name !in saved -> "\"$name\" isn't a saved place on the car."
+            else -> null
         }
 
         /** A saved place's name as stored: the characters the Mini App accepts (letters, digits, combining marks, spaces). */

@@ -1,6 +1,7 @@
 package com.iamuvin.copilot
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -52,6 +53,29 @@ class LogicTest {
         assertEquals("ගෙදර", MainActivity.placeName("ගෙදර"))              // Sinhala vowel signs stay
         assertEquals("gym", MainActivity.placeName("  Gym!! "))
         assertEquals("km²", MainActivity.placeName("km²"))                 // other numbers stay, like the Mini App's \p{N}
+    }
+
+    @Test fun placeFromSavePlace() {
+        assertEquals("6.9271,79.8612" to "home", MainActivity.placeFrom("6.92710,79.86120,Home")) // the Pixel's Home (R3)
+        assertEquals("6.9271,79.8612" to "gym", MainActivity.placeFrom("6.92710,79.86120,Gym"))
+        assertEquals("-6.9,179.9" to "a b", MainActivity.placeFrom("-6.9,179.9,A, B")) // the name may hold a comma: placeName drops it
+        assertNull(MainActivity.placeFrom("91.0,79.8,Gym"))                  // no such latitude
+        assertNull(MainActivity.placeFrom("6.9,181.0,Gym"))
+        assertNull(MainActivity.placeFrom("6.9,79.8,"))                      // no name
+        assertNull(MainActivity.placeFrom("6.9,79.8,!!"))                    // nothing left of the name
+        assertNull(MainActivity.placeFrom("Gym"))
+        assertEquals("a".repeat(24), MainActivity.placeFrom("6.9,79.8," + "A".repeat(30))!!.second) // 24 code points
+    }
+
+    @Test fun removeRules() {
+        val saved = setOf("gym", "office")
+        assertNull(MainActivity.keepWhy("gym", saved))
+        assertEquals("Home can't be removed. Save a new Home to move it.", MainActivity.keepWhy("home", saved + "home"))
+        assertEquals("\"pool\" isn't a saved place on the car.", MainActivity.keepWhy("pool", saved))
+        assertEquals("Send the name of a saved place.", MainActivity.keepWhy("", saved))
+        assertNull(MainActivity.keepWhy(MainActivity.placeName(" Gym "), saved)) // dp's q goes through placeName first
+        assertTrue("dp" in Acts.PARKED)
+        assertFalse(Acts.allowed("dp", "gym", true, saved)); assertTrue(Acts.allowed("dp", "gym", false, saved))
     }
 
     @Test fun cleanText() {
