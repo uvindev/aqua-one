@@ -309,7 +309,7 @@ function render(s, ro) {
   $('empty').hidden = true;
   const call = str(s.c, 40), name = str(s.n, 40), plate = str(s.p, 24);
   if (call) put($('call'), call);
-  if (name) put($('model'), `Toyota Aqua · ${name}`);
+  if (name) put($('model'), `Aqua · ${name}`);
   if (plate) { put($('plate'), plate); $('plate').hidden = false; }
   // IAMUVIN Airlines: flight UV + the plate's digits; phase from the car (fp, 0.8+), else from driving or parked.
   const fno = (/\d{3,4}/.exec(plate) || [''])[0];
