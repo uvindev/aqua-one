@@ -41,6 +41,8 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.CalendarContract
 import android.speech.RecognitionListener
+import android.speech.RecognitionSupport
+import android.speech.RecognitionSupportCallback
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.util.Log
@@ -785,6 +787,7 @@ class LinkService : Service(), LocationListener, SensorEventListener {
 
     val mic = MicOwner() // Ai takes it as Mic.SIREN
     private var recognizer: SpeechRecognizer? = null
+    @Volatile private var speechNote: String? = null // why the last listen heard nothing, when it wasn't silence
     private var cutOff: (() -> Unit)? = null // tells the running recogniser's caller it was stopped, so a car listen still gets its heard
 
     /** The mic for [who]. Whoever held it (preempted, or the same rank replaced) is stopped; there is only one recogniser. */
@@ -827,9 +830,26 @@ class LinkService : Service(), LocationListener, SensorEventListener {
             override fun onPartialResults(b: Bundle?) {}
             override fun onEvent(type: Int, b: Bundle?) {}
         })
-        r.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+        val ask = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, max))
+            .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, max)
+        speechNote = null
+        // The phone's own locale may have no on-device pack (en-LK on Uvin's Pixel: every listen failed at once, 2026-12-23),
+        // so ask for a language that is installed; if none is, start the download and say so.
+        r.checkRecognitionSupport(ask, mainExecutor, object : RecognitionSupportCallback {
+            override fun onSupportResult(s: RecognitionSupport) {
+                if (recognizer !== r) return
+                val device = resources.configuration.locales[0].toLanguageTag()
+                val lang = speechLang(device, s.installedOnDeviceLanguages)
+                if (lang != null) { r.startListening(ask.putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang)); return }
+                val get = speechLang(device, s.supportedOnDeviceLanguages) ?: "en-US"
+                Log.i(TAG, "speech: no on-device pack for $device, downloading $get")
+                if (get !in s.pendingOnDeviceLanguages) r.triggerModelDownload(Intent(ask).putExtra(RecognizerIntent.EXTRA_LANGUAGE, get))
+                speechNote = "Getting offline English speech: try again in a minute"
+                end(null)
+            }
+            override fun onError(error: Int) { if (recognizer === r) r.startListening(ask) } // unknown: the old way
+        })
     }
 
     /** The car's listen. Refused (heard null) while a crash countdown holds the mic: the car listens for "cancel" itself. */
@@ -847,7 +867,7 @@ class LinkService : Service(), LocationListener, SensorEventListener {
             talking = false
             freeMic(Mic.TALK)
             val t = said?.firstOrNull()?.trim()?.take(200)
-            talkNote = Note(if (t.isNullOrEmpty()) "Didn't catch that" else "\u201c$t\u201d", SystemClock.elapsedRealtime())
+            talkNote = Note(if (t.isNullOrEmpty()) speechNote ?: "Didn't catch that" else "\u201c$t\u201d", SystemClock.elapsedRealtime())
             if (!t.isNullOrEmpty()) act("talk", t)
         }
     }
@@ -1213,6 +1233,11 @@ class LinkService : Service(), LocationListener, SensorEventListener {
     }
 
     companion object {
+        /** The on-device speech language to ask for: the phone's own if it has a pack, else an English one; null if none. */
+        fun speechLang(device: String, have: List<String>): String? =
+            (listOf(device, "en-GB", "en-US", "en-IN")).firstOrNull { want -> have.any { it.equals(want, true) } }
+                ?: have.firstOrNull { it.startsWith("en", true) }
+
         const val TAG = "AquaLink"
         const val PORT = 7014
         const val VIDEO_PORT = 7016
