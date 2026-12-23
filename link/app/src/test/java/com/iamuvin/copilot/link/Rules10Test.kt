@@ -184,7 +184,7 @@ class Rules10Test {
 
     @Test fun driveActSets() {
         assertEquals(setOf("home", "status", "brief", "lim", "talk", "mute", "end"), DriveActs.ANY_SPEED)
-        assertEquals(setOf("say", "sp", "fuel", "done", "spin", "yt", "welcome"), DriveActs.PARKED)
+        assertEquals(setOf("say", "sp", "fuel", "done", "spin", "yt", "welcome", "dp"), DriveActs.PARKED)
         for (a in DriveActs.ANY_SPEED) { assertTrue(DriveActs.enabled(a, "", true, emptySet())); assertTrue(DriveActs.enabled(a, "", false, emptySet())) }
         for (a in DriveActs.PARKED) { assertFalse(DriveActs.enabled(a, "x", true, emptySet())); assertTrue(DriveActs.enabled(a, "x", false, emptySet())) }
         assertFalse(DriveActs.enabled("reboot", "", false, emptySet()))

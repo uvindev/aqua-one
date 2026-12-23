@@ -19,10 +19,13 @@ object Rules {
         return String.format(Locale.US, "@%.5f,%.5f", la, lo) + if (n.isEmpty()) "" else " $n"
     }
 
-    /** Save place: the car's sp wants "lat,lng,Name". Null for a blank name or "home": sp from the Pixel is unconfirmed on the car and would replace Home. */
+    /**
+     * Save place: the car's sp wants "lat,lng,Name". Null for a blank name. "Home" goes too (R3, 2026-12-23): a Pixel act is
+     * confirmed on the car (the sealed session), which saves it as Home and answers "Home updated." when it replaces one.
+     */
     fun spQ(la: Double, lo: Double, name: String): String? {
         val n = clean(name)
-        if (n.isEmpty() || n.equals("home", ignoreCase = true)) return null
+        if (n.isEmpty()) return null
         return String.format(Locale.US, "%.5f,%.5f,%s", la, lo, n)
     }
 

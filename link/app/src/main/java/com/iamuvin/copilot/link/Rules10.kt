@@ -103,7 +103,7 @@ object Share {
 object DriveActs {
     val ANY_SPEED = setOf("home", "status", "brief", "lim", "talk", "mute", "end") // end: End trip (1.0.4)
     // welcome: LINK.md › 1.0 lists it as parked (the name was typed); without it the Drive tab's guest box never enables.
-    val PARKED = setOf("say", "sp", "fuel", "done", "spin", "yt", "welcome")
+    val PARKED = setOf("say", "sp", "fuel", "done", "spin", "yt", "welcome", "dp") // dp: Remove a saved place (1.0.4)
 
     /**
      * [a] with [q] while [driving]: ANY_SPEED always, PARKED only parked. `go` to "@lat,lng Name", "home" or a saved

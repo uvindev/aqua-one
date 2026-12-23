@@ -216,7 +216,7 @@ class MainActivity : Activity() {
 
     /** Sends act [a] if the gate allows it now; the car answers acted. */
     private fun send(a: String, q: String = "", go: Boolean = false) {
-        if (!act(a, q)) return
+        if (!act(a, q)) { flash = LinkService.Note("Parked only", SystemClock.elapsedRealtime()); refresh(); return } // never silent
         if (if (go) LinkService.go(this, q) else LinkService.act(a, q)) sentAt = SystemClock.elapsedRealtime()
         else flash = LinkService.Note(if (LinkService.connected) "One at a time: try again" else "Not linked to the car", SystemClock.elapsedRealtime())
         refresh()
@@ -486,7 +486,8 @@ class MainActivity : Activity() {
         val la = s?.optDouble("la", Double.NaN) ?: Double.NaN
         val lo = s?.optDouble("lo", Double.NaN) ?: Double.NaN
         val q = if (la.isNaN() || lo.isNaN()) null else Rules.spQ(la, lo, f.text.toString())
-        if (q == null) { flash = LinkService.Note(if (la.isNaN()) "The car has no position yet" else "Type a name (not Home)", SystemClock.elapsedRealtime()); refresh(); return }
+        // Each refusal says why and when it works (R3). Home is fine: the car replaces it and answers "Home updated.".
+        if (q == null) { flash = LinkService.Note(if (la.isNaN()) "Not saved: the car has no position yet. It works once the Map tab shows the car." else "Type a name for this place", SystemClock.elapsedRealtime()); refresh(); return }
         send("sp", q)
         f.setText("")
     }
@@ -591,7 +592,9 @@ class MainActivity : Activity() {
     private lateinit var mapCount: TextView
     private lateinit var pick: LinearLayout
     private lateinit var pickName: TextView
+    private lateinit var pickRemove: View
     private var pickQ: String? = null
+    private var pickPlace: String? = null // the tapped saved place's name as the car sent it; null for the car marker
     private lateinit var sheetTitle: TextView
     private lateinit var sheetSub: TextView
     private lateinit var endMap: View // End trip, only while the snap has a destination
@@ -624,6 +627,9 @@ class MainActivity : Activity() {
         pick.addView(pickName, lp(this, 0, -2, 1f))
         pick.addView(gated(Ui.pill(this, "Go", 56, 16f).apply { setOnClickListener { pickQ?.let { send("go", it, go = true) }; pick.visibility = View.GONE } })
             { pickQ?.let { act("go", it) } == true }, lp(this, 96, 56))
+        // R4: Remove a saved place (act dp, parked only), after a confirm. Home stays: a new Home moves it.
+        pickRemove = gated(Ui.pill(this, "Remove", 56, 16f).apply { setOnClickListener { pickPlace?.let(::askRemove) } }) { act("dp", "x") }
+        pick.addView(pickRemove, lp(this, 112, 56).apply { marginStart = dp(this@MainActivity, 8) })
         mapFrame.addView(pick, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { setMargins(dp(this@MainActivity, 16), 0, dp(this@MainActivity, 16), dp(this@MainActivity, 16)) })
         col.addView(mapFrame, lp(this, -1, 0, 1.2f))
 
@@ -671,7 +677,12 @@ class MainActivity : Activity() {
             // true: no default info window and no animated camera move (rule 5 map exception: moveCamera only).
             g.setOnMarkerClickListener { m ->
                 if (m == carMarker) { follow = true; g.moveCamera(CameraUpdateFactory.newLatLng(m.position)); pick.visibility = View.GONE }
-                else { pickQ = Rules.goQ(m.position.latitude, m.position.longitude, m.title); set(pickName, m.title.orEmpty()); pick.visibility = View.VISIBLE; gate() }
+                else {
+                    pickQ = Rules.goQ(m.position.latitude, m.position.longitude, m.title); set(pickName, m.title.orEmpty())
+                    pickPlace = (m.tag as? String)?.takeIf { !it.equals("home", ignoreCase = true) }
+                    pickRemove.visibility = if (pickPlace != null) View.VISIBLE else View.GONE
+                    pick.visibility = View.VISIBLE; gate()
+                }
                 true
             }
             g.setOnMapClickListener { pick.visibility = View.GONE }
@@ -692,7 +703,7 @@ class MainActivity : Activity() {
         set(sheetSub, listOfNotNull(
             when { !LinkService.connected -> "No link"; s == null -> "Linked"; driving() -> "In flight"; else -> "Parked" },
             if (d != null && eta > 0) "${Rules.etaMin(eta, System.currentTimeMillis())} min" else null,
-            Rules.traffic(tf)).joinToString(" · "))
+            Rules.traffic(tf), noteLine()).joinToString(" · ")) // noteLine: the car's answer to End trip or Remove, here too
         recentsRefresh()
         for (box in listOf(results, recents)) for (i in 0 until box.childCount) { // their Go buttons: tag = the go's q
             val go = (box.getChildAt(i) as? ViewGroup)?.getChildAt(1) ?: continue // a plain note row has none
@@ -721,10 +732,19 @@ class MainActivity : Activity() {
         if (key != markersFor) { // rebuilt only when the car's places change
             markersFor = key
             placeMarkers.forEach { it.remove() }; placeMarkers.clear()
-            for ((n, pla, plo) in pl) g.addMarker(MarkerOptions().position(LatLng(pla, plo)).title(n.replaceFirstChar { it.titlecase(Locale.UK) }))?.let { placeMarkers += it }
+            for ((n, pla, plo) in pl) g.addMarker(MarkerOptions().position(LatLng(pla, plo)).title(n.replaceFirstChar { it.titlecase(Locale.UK) }))?.let { it.tag = n; placeMarkers += it }
+            pick.visibility = View.GONE // its place may be gone
             if (carMarker == null) pl.firstOrNull()?.let { g.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(it.second, it.third), 13f)) }
         }
         set(mapNote, if (carMarker == null && pl.isEmpty()) "Waiting for the car's position" else "")
+    }
+
+    /** "Remove Gym?" then act dp with the name as the car sent it; the car answers "Removed Gym." (or why not). */
+    private fun askRemove(n: String) {
+        AlertDialog.Builder(this).setTitle("Remove ${n.replaceFirstChar { it.titlecase(Locale.UK) }}?")
+            .setMessage("It goes from the car's saved places.")
+            .setPositiveButton("Remove") { _, _ -> pick.visibility = View.GONE; send("dp", n) }
+            .setNegativeButton(R.string.cancel, null).show()
     }
 
     /** A row with a label and a Go button whose tag is the go's q (mapRefresh greys it by DriveActs). */

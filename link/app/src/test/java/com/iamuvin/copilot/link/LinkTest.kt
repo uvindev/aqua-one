@@ -280,7 +280,9 @@ class LinkTest {
         assertTrue(DriveActs.enabled("go", Rules.goQ(-6.9, 179.9, "X"), true, emptySet())) // any speed: the car's own rule
         assertEquals("6.92710,79.86120,Gym", Rules.spQ(6.9271, 79.8612, "Gym"))
         assertNull(Rules.spQ(6.9271, 79.8612, " "))
-        assertNull(Rules.spQ(6.9271, 79.8612, "Home")) // the Pixel never replaces Home: the car's sp would, unconfirmed
+        assertEquals("6.92710,79.86120,Home", Rules.spQ(6.9271, 79.8612, "Home")) // R3: Home from the Pixel; the car replaces it
+        assertEquals("6.92710,79.86120,home", Rules.spQ(6.9271, 79.8612, " home "))
+        assertNull(Rules.spQ(6.9271, 79.8612, "\n\t")) // control characters only: blank
         java.util.Locale.setDefault(java.util.Locale.US)
         assertEquals("Galle Face", Rules.goName("@6.92710,79.86120 Galle Face"))
         assertEquals("Office", Rules.goName("Office"))
