@@ -24,3 +24,7 @@
     public static int d(...);
     public static int v(...);
 }
+# WorkManager (pulled in transitively) builds its Room database by reflection: Room.databaseBuilder calls
+# WorkDatabase_Impl's no-arg constructor by name. room-runtime 2.5.0's consumer rule keeps the class only, and R8 full
+# mode then strips the constructor, so 1.0.0 (8) crashed at start in androidx.startup (2026-12-23). Keep it.
+-keep class * extends androidx.room.RoomDatabase { <init>(); }

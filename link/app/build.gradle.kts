@@ -10,8 +10,8 @@ android {
         applicationId = "com.iamuvin.copilot.link"
         minSdk = 34
         targetSdk = 37
-        versionCode = 8
-        versionName = "1.0.0"
+        versionCode = 9
+        versionName = "1.0.1"
         // Maps SDK key (1.0 Map tab), as the car's: SDK-only, restricted to our packages + release SHA-1; from
         // ~/.gradle/gradle.properties, never the repo. Empty when missing: the app builds and the Map tab says so.
         manifestPlaceholders["mapsKey"] = providers.gradleProperty("MAPS_SDK_KEY").getOrElse("")
