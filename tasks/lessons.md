@@ -167,3 +167,16 @@ Dependency security check (no versions bumped; each bump is Uvin's call):
   - The snap key had no position in it, so a first position waited for the 60 s parked snap (in the code).
   - `onFix` dropped every Pixel fix coarser than 50 m and kept none of them as a position, so the car waited for the player's own GPS chip (mean first fix 175 s). The emulator repro (fake Pixel at ±80 m) showed no `la` in the snaps after 40 s on the old build. Whether the Pixel's fixes at 14:32 were coarser than 50 m is [UNVERIFIED] until the player logs `gps: first pixel fix rejected, ±N m`.
 - **Rule.** Check the doc's stated reason against the code before keeping a refusal. A coarse fix may be a position, as `net`'s are, but never speed or a saved place: a save uses the car's own fresh satellite fix, where the state lives, never the coordinates an older snap gave the Pixel.
+
+## 2026-12-23 Bring-back and End trip review (1.0.4)
+- **What happened.** A review of the 1.0.4 bring-back and End trip found four gaps. The 3 s and 8 s bring-back checks only looked at `resumed`. They would have closed System or Apps, covered a call, or pulled the driver out of an app he had just opened. End trip said "Trip ended." even when Google Maps had no Exit action and kept routing. One `exit` and one `turn` were shared by every ongoing Maps notification, so a location-sharing notification could clear them. And the Pixel hid End trip for a route that Google Maps alone was running.
+- **Root cause.**
+  - A `startActivity` of the singleTask cockpit clears every activity above it in its task, and System and Apps run in that task. Being in the background therefore did not mean "Maps is in front".
+  - `exitMaps()`'s false result was ignored.
+  - The notification state wasn't keyed to the notification that carried it.
+- **Rule.**
+  - Before an automatic front start, check that no own screen is started (`ownScreens`) and no call is on.
+  - Any start the driver makes cancels a pending one.
+  - A confirmation spoken to the driver must come from the result of the action, not from the fact that we tried.
+  - Keep listener state per `sbn.key`.
+  - The emulator check with Aqua One as default Home (5600) showed that the explicit bring-back reuses the home-type cockpit: the same ActivityRecord, with the flight kept.
