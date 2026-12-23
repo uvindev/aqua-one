@@ -160,3 +160,11 @@ Dependency security check (no versions bumped; each bump is Uvin's call):
 - **What happened.** R1 needed Aqua One back in front while Google Maps keeps routing. On the Android 11 emulator, being the default Home app did not exempt a background `startActivity` (ActivityTaskManager logged "Background activity start" and blocked it), and neither did the bound notification listener. With "display over other apps" granted it went through.
 - **Root cause.** I had assumed the Home app was exempt. On Android 11 the trials showed the overlay permission is the exemption that works (possibly through the pill's visible overlay window that comes with it).
 - **Rule.** Test a background start on the emulator with one condition switched at a time, starting with a case that should fail so you know what the block looks like. Don't rely on Home status for background starts on the player. They depend on the overlay permission, which BootReceiver already needs.
+
+## 2026-12-23 Home and places couldn't be saved from the Pixel
+- **What happened.** Uvin couldn't save Home from the Pixel, and right after the 14:32 install no place saved at all. Link refused the name Home by design. For a while after start the car had no position, so Link said "The car has no position yet".
+- **Root cause.** The Home refusal came from a wrong premise: LINK.md said a Pixel `sp` is unconfirmed on the car, but the car runs every Pixel act as confirmed. The position gap had two causes:
+  - `onFix` dropped every Pixel fix coarser than 50 m and kept none of them as a position, so the car waited for the player's own GPS chip (mean first fix 175 s).
+  - The snap key had no position in it, so a first position waited for the 60 s parked snap.
+  - The emulator repro (fake Pixel at ±80 m) showed no `la` in the snaps after 40 s on the old build.
+- **Rule.** Check the doc's stated reason against the code before keeping a refusal. A coarse fix may be a position, as `net`'s are, but never speed or a saved place: a save checks for a fresh satellite fix on the car, where the state lives.

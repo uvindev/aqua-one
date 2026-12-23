@@ -1022,7 +1022,15 @@ class MainActivity : Activity() {
      * fix's own Doppler speed, else derived from the last fix (distance / time) when the chip leaves it out.
      */
     private fun onFix(l: Location) {
-        if (!satFix(l)) { seen("${l.provider}-rejected", null); return } // diagnostics: silent and rejected differ
+        if (!satFix(l)) {
+            if (!sourceSeen.containsKey("${l.provider}-rejected")) Log.i(TAG, "gps: first ${l.provider} fix rejected, ±${l.accuracy.roundToInt()} m")
+            seen("${l.provider}-rejected", null) // diagnostics: silent and rejected differ
+            // A coarse Pixel fix is still where the car is, as net's are: a position only (the snap, the map), never speed,
+            // distance, trips or a saved place, and only while no accepted fix came for 10 s. Without it a Pixel indoors or
+            // just woken left the car with no position until the player's own GPS chip got a fix (minutes, HARDWARE.md).
+            if (l.provider == PIXEL && SystemClock.elapsedRealtime() - fixAt >= 10_000) lastLoc = l
+            return
+        }
         val prev = lastLoc
         // The iPhone's GPS beats Wi-Fi positioning: while its points arrive, fused fixes are only counted, never shown.
         @Suppress("DEPRECATION") // isMock() is API 31; the player is API 30
@@ -2864,6 +2872,7 @@ class MainActivity : Activity() {
     private var syncKey: String? = null // what the last snap carried that should send a new one at once (s, sl, d, tf, places)
     private var syncPlaces: String? = null // Home and the saved places as last sent
     private var syncAt = 0L
+    private var snapPlaced = false // the first snap with la/lo is logged once (the provider only, never coordinates)
 
     /**
      * Car sync (docs/LINK.md 0.8.3), from the 1 s tick: places on connect and on change; a snap on connect, every 5 s
@@ -2880,9 +2889,13 @@ class MainActivity : Activity() {
             if (link.send(PixelLink.placesLine(home, p.keys().asSequence().map { it to p.optString(it) }.toList()))) syncPlaces = pk
         }
         val tf = if (routeTo != null && trafficMin >= 0 && el - trafficAt < 15 * 60_000) trafficMin else -1
-        val key = "${kmh >= MOVING_KMH}|$speedKnown|${limit()}|${pendingDest != null}|$pendingLabel|$tf|$pk|${Ears.ready}|${muted()}"
+        // lastLoc in the key: the first position goes at once, not up to 60 s later (the Pixel's Save place waits on it).
+        val key = "${kmh >= MOVING_KMH}|$speedKnown|${limit()}|${pendingDest != null}|$pendingLabel|$tf|$pk|${Ears.ready}|${muted()}|${lastLoc != null}"
         if (key != syncKey || el - syncAt >= if (kmh >= MOVING_KMH) 5_000 else 60_000) {
-            if (link.send(JSONObject().put("t", "snap").put("snap", snapJson()))) { syncKey = key; syncAt = el }
+            if (link.send(JSONObject().put("t", "snap").put("snap", snapJson()))) {
+                if (!snapPlaced && lastLoc != null) { snapPlaced = true; Log.i(TAG, "link: first snap with a position (${lastLoc?.provider})") }
+                syncKey = key; syncAt = el
+            }
         }
     }
 

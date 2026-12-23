@@ -81,8 +81,10 @@ def serve(conn):
             try: kmh = float(open(LOG + ".speed").read())
             except (OSError, ValueError): kmh = 50
             la += kmh / 3.6 / 111195
+            try: acc = float(open(LOG + ".acc").read())  # <log>.acc: the fixes' accuracy in m (default 4; over 50 the car rejects them)
+            except (OSError, ValueError): acc = 4
             try:
-                send({"t": "fix", "lat": la, "lon": 79.8712, "acc": 4, "spd": kmh / 3.6, "brg": 0, "alt": 9, "ts": int(time.time() * 1000)})
+                send({"t": "fix", "lat": la, "lon": 79.8712, "acc": acc, "spd": kmh / 3.6, "brg": 0, "alt": 9, "ts": int(time.time() * 1000)})
                 send({"t": "baro", "alt": 14.2})
                 try: os.replace(LOG + ".cmd", LOG + ".cmd.taken")  # taken once: a command never repeats
                 except OSError: pass
