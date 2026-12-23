@@ -987,7 +987,7 @@
       the whole screen (full screen); the MapView is added in code after the greeting or 8 s after the first frame. Under the sheets and the
       crash countdown. Controls are 64 dp; nothing here animates.
     -->
-    <FrameLayout
+    <com.iamuvin.copilot.TapFrame
         android:id="@+id/mapBox"
         android:layout_width="0dp"
         android:layout_height="0dp"
@@ -1033,7 +1033,7 @@
                 <TextView android:id="@+id/pinGo" style="@style/MapBtn" android:layout_width="wrap_content" android:layout_marginStart="12dp" android:background="@drawable/bg_btn_go" android:paddingHorizontal="34dp" android:text="Go here" />
             </LinearLayout>
         </FrameLayout>
-    </FrameLayout>
+    </com.iamuvin.copilot.TapFrame>
 
     <!-- Settings sheet: limit chips, System, Stock apps, CarPlay, Parked car, Cinema (a guest is welcomed only from the Pixel app) -->
     <LinearLayout

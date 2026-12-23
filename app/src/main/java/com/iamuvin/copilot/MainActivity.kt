@@ -200,7 +200,7 @@ class MainActivity : Activity() {
     private val mapNote by lazyView<TextView>(R.id.mapNote)
     private val mapSlot by lazyView<View>(R.id.mapSlot)
     private val mapSlotFlight by lazyView<View>(R.id.mapSlotFlight)
-    private val mapBox by lazyView<FrameLayout>(R.id.mapBox)
+    private val mapBox by lazyView<TapFrame>(R.id.mapBox)
     private val mapFullUi by lazyView<View>(R.id.mapFullUi)
     private val mapRecentre by lazyView<View>(R.id.mapRecentre)
     private val mapSpeed by lazyView<TextView>(R.id.mapSpeed)
@@ -2442,6 +2442,7 @@ class MainActivity : Activity() {
     private var mapStarted = false // the Activity's own start and resume, for a MapView made late
     private var resumed = false
     private var mapFull = false
+    private var mapOpenedAt = 0L // the same tap's late Maps click must not clear a pin
     private var zoomAdj = 0f // full screen +/-: added to the speed zoom so the next fix keeps it
     private var mapMovedAt = 0L
     private val follow = LiveMapRules.Follow()
@@ -2462,6 +2463,7 @@ class MainActivity : Activity() {
         val v = MapView(this, GoogleMapOptions().mapType(GoogleMap.MAP_TYPE_HYBRID).mapToolbarEnabled(false)
             .zoomControlsEnabled(false).compassEnabled(false))
         mapBox.addView(v, 0, FrameLayout.LayoutParams(-1, -1))
+        mapBox.map = v; mapBox.onTap = { if (!mapFull) openMap() } // the card opens on our own tap check, not the Maps SDK's click
         v.onCreate(mapState); mapState = null
         if (mapStarted) v.onStart()
         if (resumed) v.onResume()
@@ -2478,7 +2480,7 @@ class MainActivity : Activity() {
             g.setMapStyle(MapStyleOptions("""[{"featureType":"poi","stylers":[{"visibility":"off"}]},{"featureType":"transit","stylers":[{"visibility":"off"}]}]"""))
             g.setOnCameraMoveStartedListener { if (it == GoogleMap.OnCameraMoveStartedListener.REASON_GESTURE) { follow.dragged(SystemClock.elapsedRealtime()); showRecentre() } }
             g.setOnMarkerClickListener { true } // true: no info window and no animated camera move (rule 5 map exception)
-            g.setOnMapClickListener { if (!mapFull) openMap() else hidePin() } // a tap on the card opens it full screen
+            g.setOnMapClickListener { if (mapFull && SystemClock.uptimeMillis() - mapOpenedAt > 600) hidePin() } // the card's own tap opens it (TapFrame)
             g.setOnMapLongClickListener { p -> if (kmh < MOVING_KMH) dropPin(p) } // parked only
             showMapType()
             lastLoc?.let { mapMovedAt = 0L; followMap(it) }
@@ -2563,7 +2565,7 @@ class MainActivity : Activity() {
     /** "Show the map", a tap on the card or its open button: the same MapView, full screen. False when there is none yet. */
     private fun openMap(): Boolean {
         if (mapView == null) { speak(if (BuildConfig.HAS_MAPS_KEY) "The map is still loading." else "This build has no map."); return false }
-        if (!mapFull) { mapFull = true; mapFullUi.visibility = View.VISIBLE; placeMap(); mapSecond() }
+        if (!mapFull) { mapFull = true; mapOpenedAt = SystemClock.uptimeMillis(); mapFullUi.visibility = View.VISIBLE; placeMap(); mapSecond() }
         return true
     }
 
@@ -4878,5 +4880,40 @@ class MainActivity : Activity() {
             if (!first) b.setNegativeButton("Cancel", null)
             return b.show()
         }
+    }
+}
+
+/**
+ * The map card's frame. A tap on the card (not a drag, not on one of its buttons) calls [onTap]. The release build showed
+ * the Maps SDK's own map click not arriving on the card for minutes at a time (2026-12-23), so opening the full-screen map
+ * no longer depends on it. Every touch still reaches the MapView unchanged, so drags and pinches work as before.
+ */
+class TapFrame(c: Context, a: android.util.AttributeSet?) : FrameLayout(c, a) {
+    var map: View? = null
+    var onTap: (() -> Unit)? = null
+    private val slop = android.view.ViewConfiguration.get(c).scaledTouchSlop
+    private val tapMs = android.view.ViewConfiguration.getTapTimeout() + 300L
+    private var x0 = 0f; private var y0 = 0f; private var t0 = 0L; private var live = false
+
+    override fun dispatchTouchEvent(e: MotionEvent): Boolean {
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> { x0 = e.x; y0 = e.y; t0 = e.eventTime; live = !onButton(this, e.x, e.y) }
+            MotionEvent.ACTION_MOVE -> if (Math.abs(e.x - x0) > slop || Math.abs(e.y - y0) > slop) live = false
+            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> live = false
+            MotionEvent.ACTION_UP -> if (live && e.eventTime - t0 <= tapMs) { live = false; post { onTap?.invoke() } }
+        }
+        return super.dispatchTouchEvent(e)
+    }
+
+    /** A visible control under (x, y), outside the MapView: Re-centre and the pin's buttons keep their own taps. */
+    private fun onButton(g: android.view.ViewGroup, x: Float, y: Float): Boolean {
+        for (i in g.childCount - 1 downTo 0) {
+            val v = g.getChildAt(i)
+            if (v === map || v.visibility != View.VISIBLE) continue
+            if (x < v.left || x >= v.right || y < v.top || y >= v.bottom) continue
+            if (v.isClickable || v !is android.view.ViewGroup) return true // a control (some take touches with press(), not clickable)
+            if (v is android.view.ViewGroup && onButton(v, x - v.left, y - v.top)) return true
+        }
+        return false
     }
 }
