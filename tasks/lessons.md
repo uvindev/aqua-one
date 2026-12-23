@@ -158,5 +158,5 @@ Dependency security check (no versions bumped; each bump is Uvin's call):
 
 ## 2026-12-23 Bringing the cockpit back over Google Maps
 - **What happened.** R1 needed Aqua One back in front while Google Maps keeps routing. On the Android 11 emulator, being the default Home app did not exempt a background `startActivity` (ActivityTaskManager logged "Background activity start" and blocked it), and neither did the bound notification listener. With "display over other apps" granted it went through.
-- **Root cause.** I had assumed the Home app was exempt, as it is from Android 12. On Android 11 the exemption that applies here is the overlay permission (and the pill's visible overlay window that comes with it).
+- **Root cause.** I had assumed the Home app was exempt. On Android 11 the trials showed the overlay permission is the exemption that works (possibly through the pill's visible overlay window that comes with it).
 - **Rule.** Test a background start on the emulator with one condition switched at a time, starting with a case that should fail so you know what the block looks like. Don't rely on Home status for background starts on the player. They depend on the overlay permission, which BootReceiver already needs.

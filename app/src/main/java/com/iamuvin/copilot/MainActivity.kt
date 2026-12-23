@@ -214,6 +214,7 @@ class MainActivity : Activity() {
     private val fpArr by lazyView<TextView>(R.id.fpArr)
     private val endTripBtn by lazyView<View>(R.id.endTrip)
     private val endTripPassBtn by lazyView<View>(R.id.endTripPass)
+    private val passLabel by lazyView<View>(R.id.passLabel)
     private val fpTrack by lazyView<View>(R.id.fpTrack)
     private val fpFill by lazyView<View>(R.id.fpFill)
     private val fpPlane by lazyView<View>(R.id.fpPlane)
@@ -1881,8 +1882,10 @@ class MainActivity : Activity() {
     private val bringBack = BringBack()
     private val backCheck = Runnable {
         if (!bringBack.due(SystemClock.elapsedRealtime(), CarListener.turn != null)) return@Runnable
-        Log.i(TAG, "maps: cockpit back to the front (maps nav ${CarListener.turn != null}, resumed $resumed)")
-        if (!resumed) startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+        // Android 11 lets this background start through only with "display over other apps" (lessons.md 2026-12-23): logged.
+        Log.i(TAG, "maps: cockpit back to the front (maps nav ${CarListener.turn != null}, resumed $resumed, overlay ${Settings.canDrawOverlays(this)})")
+        if (!resumed) startActivity(Intent(this, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_NO_ANIMATION)) // rule 5
     }
 
     /**
@@ -2308,7 +2311,7 @@ class MainActivity : Activity() {
         setText(etaTo, when { flightQ != null -> "to $flightLabel"; cal != null -> "${cal.first} ${hm(cal.third)}"; else -> "no route" })
         setText(fpDep, dep); setText(fpArr, arr)
         val end = if (flightQ != null || pendingDest != null || CarListener.turn != null) View.VISIBLE else View.GONE // End trip: something to end
-        if (endTripBtn.visibility != end) { endTripBtn.visibility = end; endTripPassBtn.visibility = end }
+        if (endTripBtn.visibility != end) { endTripBtn.visibility = end; endTripPassBtn.visibility = end; passLabel.visibility = if (end == View.VISIBLE) View.GONE else View.VISIBLE } // the pass's head stays one line
         setText(fpArrive, if (left >= 0) hm(now + left * 1000) else "—")
         setText(fpLeft, if (left >= 0) "${(left + 59) / 60} min" else "—")
         setText(fpDist, if (fresh && flightMeters > 0) String.format(Locale.UK, "%.1f km", metresLeft(left) / 1000f) else "—")

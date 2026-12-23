@@ -6,6 +6,7 @@ Work top to bottom. Each milestone ends with its Verify box.
 - [x] R1 build: after a go, Google Maps routes behind and the cockpit comes back once (Maps' navigation notification at 3 s+, else 8 s; never after openMaps or a Maps search). Satellite map, destination marker and Captain's turn calls were already ours.
 - [x] R2 build: End trip on the boarding pass and the flight card, the map's Clear, "end trip" / "cancel navigation", Pixel act `end` (Map sheet and Drive tab while `d`); Google Maps' Exit action sent when its notification has one.
 - [x] Emulator 5602, release-test build: bring-back blocked as default Home alone, works with "display over other apps" (the player has it: the pill shows over other apps); one cockpit instance, flight kept. Act end and voice "end the trip" over the fake Pixel.
+- [ ] Player: the bring-back needs "display over other apps" granted [UNVERIFIED for 1.0.4: last seen in the 0.6 smoke, pill over Radio]; the `maps: cockpit back` log line says `overlay true|false`.
 - [ ] Player: turn Google Maps' own voice off once (Maps › Settings › Navigation › Mute); check the Exit action's title in the `maps actions:` log line on the first real route.
 - [ ] R3 (Home and places don't save): not started.
 
