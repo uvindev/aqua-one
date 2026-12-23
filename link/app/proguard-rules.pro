@@ -28,3 +28,11 @@
 # WorkDatabase_Impl's no-arg constructor by name. room-runtime 2.5.0's consumer rule keeps the class only, and R8 full
 # mode then strips the constructor, so 1.0.0 (8) crashed at start in androidx.startup (2026-12-23). Keep it.
 -keep class * extends androidx.room.RoomDatabase { <init>(); }
+# Flogger (MediaPipe tasks-core) finds its caller by walking the stack from FluentLogger.forEnclosingClass; R8 inlined
+# the finder, so Graph.<clinit> threw and Siren Alert / Pixel Vision would crash the app on their first task (audit 2026-12-23).
+-keep class com.google.common.flogger.** { *; }
+# ML Kit's Firebase components are built from manifest meta-data by reflection; firebase-components 16.1.0 keeps the
+# registrar classes only, so full mode stripped their constructors and FaceDetection/TextRecognition.getClient threw.
+-keep class * implements com.google.firebase.components.ComponentRegistrar { <init>(); }
+# WorkManager creates input mergers by class name (no work is enqueued today; kept so it can't break later).
+-keep class * extends androidx.work.InputMerger { <init>(); }

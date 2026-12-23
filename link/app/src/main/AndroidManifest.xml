@@ -51,6 +51,8 @@
 
         <!-- The Map tab's Maps SDK key, from the MAPS_SDK_KEY gradle property (build.gradle.kts); empty in a build without it. -->
         <meta-data android:name="com.google.android.geo.API_KEY" android:value="${mapsKey}" />
+        <!-- As in the car app: the Maps renderer may load org.apache.http classes once tiles load (targetSdk 28+). -->
+        <uses-library android:name="org.apache.http.legacy" android:required="false" />
 
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter>
