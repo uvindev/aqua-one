@@ -11,8 +11,8 @@
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <link rel="preload" href="fonts/exo2-600.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="fonts/exo2-400.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="app.css?v=0.8.2">
-<script type="module" src="app.js?v=0.8.2"></script>
+<link rel="stylesheet" href="app.css?v=1.0.0">
+<script type="module" src="app.js?v=1.0.0"></script>
 </head>
 <body>
 <div class="backdrop" aria-hidden="true"></div>
@@ -72,6 +72,11 @@
     <p class="sub" id="sl-note"></p>
   </section>
 
+  <section id="sys" class="card" aria-labelledby="sys-h" hidden>
+    <h2 class="whead" id="sys-h"><i class="tile purple" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 10v4h4l5 4V6L8 10zM16.5 9a4 4 0 010 6"/></svg></i>Cabin systems</h2>
+    <ul class="strip left" id="sys-list"></ul>
+  </section>
+
   <section id="place" class="card place" aria-labelledby="place-h" hidden>
     <h2 class="whead" id="place-h"><i class="tile blue" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 21s-7-6.2-7-11.5a7 7 0 0114 0C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg></i>Place</h2>
     <div class="place-body">
@@ -90,6 +95,12 @@
   <section id="route" class="card route" aria-labelledby="route-h" hidden>
     <div class="pass-top"><h2 class="whead" id="route-h"><i class="tile blue" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M21 16v-2l-8-5V3.5a1.5 1.5 0 00-3 0V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5z"/></svg></i>Boarding pass</h2><span class="label" id="pass-no"></span></div>
     <div id="dest" hidden><p class="sub">Flying to</p><p class="big" id="dest-t"></p></div>
+    <dl class="tgrid" id="arr" hidden>
+      <div><dt>Arrive</dt><dd id="arr-at">—</dd></div>
+      <div><dt>Remaining</dt><dd id="arr-left">—</dd></div>
+    </dl>
+    <p class="sub" id="arr-note" hidden></p>
+    <div class="row" id="dir-row" hidden><a class="button" id="dir" href="https://www.google.com/maps/" target="_blank" rel="noopener">Directions in Google Maps</a></div>
     <div id="turn" hidden><p class="sub">Next turn</p><p class="big" id="turn-t"></p></div>
   </section>
 
@@ -102,6 +113,8 @@
       <button type="button" data-a="spin" aria-label="Spin the car"><i class="tile purple" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 11-2.6-5.9M20 4v5h-5"/></svg></i><span>Spin</span></button>
       <button type="button" data-a="brief" aria-label="Read the briefing"><i class="tile yellow" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M7 3h7l4 4v14H7zM10 12h5M10 16h5"/></svg></i><span>Briefing</span></button>
     </div>
+    <p class="label" id="qp-l" hidden>Saved places, one tap</p>
+    <div class="qp" id="qp" role="group" aria-labelledby="qp-l" hidden></div>
     <form id="form" class="field" hidden>
       <label for="q" id="q-l">Where to?</label>
       <input id="q" name="q" maxlength="200" autocomplete="off" enterkeyhint="send">
