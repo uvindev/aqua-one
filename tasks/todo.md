@@ -2,6 +2,15 @@
 
 Work top to bottom. Each milestone ends with its Verify box.
 
+## Now: resume after the RCs (Uvin, 2026-12-23 12:22)
+- [x] RCs copied to ../rc/1.0.0/ (outside build/), checksums OK; session sheet points there (2287713).
+- [ ] Vision Live reviews (3 lenses + skeptics), fix round with Uvin's self-test bar in the car code, final gate incl. buttons_e2e (workflow running).
+- [x] Privacy: no plate or maker name in the repo or the APKs (5d4a802): 10 car frames and front.jpg get a blank plate, fixtures use ABC 1234, text and design alts cleaned.
+- [ ] gh-pages privacy commit eacd4ec on local branch privacy-gh-pages (hero + 5 Mini App frames blanked, 5 strings); push waits for Uvin.
+- [ ] Old public copies still hold the plate and name: git history of main and gh-pages, the published release APKs (0.x, car.uvin.dev). Uvin decides: history rewrite + force-push, and/or replacing release assets.
+- [ ] GPU + stage-timing probe: blocked 12:28, the Pixel is on its PIN lock screen (on USB, thermal 0). Reruns unchanged once unlocked.
+- [ ] 1.1 A–E, then MobSF, push, release.sh 1.1.0, Check for update; Pixel over USB.
+
 ## Now: 1.0.0 install in the car at 09:30 (Uvin, 2026-12-23 08:31)
 
 - [x] Release candidates by 09:15 from what is green: commit 8108684, car 1.0.0 (33) and Link 1.0.0 (8), in ../rc/1.0.0/ (copied out of build/ at 12:22, checksums re-verified) with SHA256SUMS. Vision Live and Road View were green by 09:00 (car gate, link 129/0, live 10/0, wake 15/0, hq 45/0) and ship switched OFF; buttons_e2e was still running and the workflow was stopped (reviews paused).

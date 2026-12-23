@@ -150,3 +150,8 @@ Dependency security check (no versions bumped; each bump is Uvin's call):
 - **What happened.** Looking for the Pixel on USB, I ran `adb kill-server` while the fix round's final gate was running e2e suites on emulator-5600. Every adb call in flight failed, so that suite's result can't be trusted and is re-run.
 - **Root cause.** I treated adb as mine alone; background agents share the one adb server.
 - **Rule.** Never restart or kill the adb server while any workflow or agent may be using a device. To find a new device, read `adb devices -l` and the USB tree (`ioreg -p IOUSB`) only.
+
+## 2026-12-23 Real plate and maker name were public
+- **What happened.** The rule "No 'Toyota' in anything public" stood, yet the maker's name sat in the README, CLAUDE.md, docs, the car app's plate line and the Link pair screen, and the real plate was in the repo text, the e2e fixtures, the car APK's 10 studio frames, the reference photo, and on the gh-pages hero and Mini App frames. My first privacy commit message also named the maker.
+- **Root cause.** The rule was checked against new code only, never swept across the repo, the bundled images and the pages; and images were never treated as text that can leak.
+- **Rule.** A privacy rule gets a sweep of every public surface: tracked text (`git grep -i`), commit messages, images (look at them), the pages branch and the APK assets. Test fixtures use a dummy plate (ABC 1234). Renders keep a blank plate.
