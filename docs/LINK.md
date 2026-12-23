@@ -72,7 +72,7 @@ X→P {"t":"ok","v":3,"device":"Pixel 8a"}                        or {"t":"bad"}
 | `answer` | `id`, `text` (string or null), `err` (null, `"429"`, `"offline"`, `"error"`) | the answer to `ask` |
 | `next` | `place`, `lat`, `lon`, `at` | the next calendar event with a location starting within 3 h (`READ_CALENDAR`), geocoded on the Pixel; the place and start only, never the title or attendees; on connect and when it changes |
 | `token` | `bot` | once after the first `ok`, if Uvin entered a bot token on the Pixel and it hasn't been sent yet |
-| `act` | `a`, `q` (string, may be empty) | a control on the Pixel: `a` is one of the Mini App actions `go`, `home`, `say`, `spin`, `status`, `brief`, `fuel`, `done`, `lim`, `sp` (below), and from 1.0 `talk`, `mute`, `yt`, `welcome`; at most one a second |
+| `act` | `a`, `q` (string, may be empty) | a control on the Pixel: `a` is one of the Mini App actions `go`, `home`, `say`, `spin`, `status`, `brief`, `fuel`, `done`, `lim`, `sp` (below), and from 1.0 `talk`, `mute`, `yt`, `welcome`, from 1.0.4 `end`; at most one a second |
 | `pong` | | the reply to `ping` |
 | `alert` | `k`: `fatigue` \| `distract` \| `siren` \| `fcw` \| `sign` \| `hot` (1.0.0 final); `v` (int, optional): the fatigue level (1 or 2) for `fatigue`, the limit in km/h for `sign` | a Pixel AI warning (0.10). The car only speaks, sounds or colours a tile; it never acts on one. The same `k` at least 10 s apart: the Pixel doesn't send it sooner, and the car drops a repeat inside 10 s |
 | `stop` | `score` (0–100) | Smooth Landing (0.9): one per stop, after the Pixel's speed falls from 15 km/h or more to under 2 |
@@ -187,7 +187,7 @@ Built 2026-12-22 in Link step 3 (`LeaveByReceiver.kt`). Built and unit-tested on
 
 | Set | Acts |
 |---|---|
-| One tap, any speed | `home`; `go` with a saved place name (any case) or `@lat,lng Name`; `status`; `brief`; `lim`; `talk`; `mute` |
+| One tap, any speed | `home`; `go` with a saved place name (any case) or `@lat,lng Name`; `status`; `brief`; `lim`; `talk`; `mute`; `end` |
 | Parked only (typing or moving pictures) | `say`, `sp`, `fuel`, `done`, `spin`, `yt`, `welcome`; `go` with free text |
 
 At 5 km/h or more the car refuses only the parked set, `acted {ok:false, why:"moving"}`. The 0.8.3 allowlist grows by `talk`, `mute`, `yt`, `welcome`.
@@ -195,6 +195,7 @@ At 5 km/h or more the car refuses only the parked set, `acted {ok:false, why:"mo
 - `look` {id} (car → Pixel, 0.10) shares `answer` with `ask`: the car keeps one pending id; a `look` answer is spoken as it comes, a null text is "Can't see right now."
 - `mute` {q: "on" | "off" | ""}: Captain stops non-safety speech (speed, crash, fatigue, siren and collision always speak; so does the answer to something the driver asked). `""` toggles. The snap carries `mu`.
 - `yt` {q}: a YouTube video id, exactly `[A-Za-z0-9_-]{11}`; parked only; the car opens it in the YouTube app (`vnd.youtube:ID`, else `https://www.youtube.com/watch?v=ID`), never a raw URL, and arms the Cinema moving guard (SPEC › Cinema). `acted` says "Playing in the car." or "YouTube didn't open on the car.".
+- `end` (1.0.4, no `q`, the Pixel only): End trip. The car clears the destination and any waiting route card (the car's End trip buttons, the full-screen map's Clear and "end trip" / "cancel navigation" run the same path) and ends Google Maps' navigation through its notification's Exit action (title "Exit" or "Exit navigation", any case; none: Maps is left alone). `acted` says "Trip ended.". The Pixel shows End trip on the Map tab's sheet and the Drive tab while the snap has `d`.
 - `welcome` {q}: a guest's name (letters and spaces, at most 30), parked only (it was typed). On the Pixel the field has `IME_FLAG_NO_PERSONALIZED_LEARNING` (the keyboard doesn't learn guest names); the name is sent once and the field cleared, never stored.
 
 **New Pixel → car**

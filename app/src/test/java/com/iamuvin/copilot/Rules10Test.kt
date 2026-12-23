@@ -103,6 +103,36 @@ class Rules10Test {
         assertTrue(f.following(20_001))
     }
 
+    @Test fun bringBackOncePerGo() {
+        val b = BringBack()
+        assertFalse(b.due(0, true)); assertFalse(b.due(60_000, true)) // no go: never
+        b.go(1000)
+        assertFalse(b.due(2000, true))     // Maps up but under 3 s: an older route's ticks don't count
+        assertFalse(b.due(3999, false))
+        assertTrue(b.due(4000, true))      // 3 s and Maps navigating
+        assertFalse(b.due(4100, true)); assertFalse(b.due(20_000, false)) // once per go
+        b.go(10_000)
+        assertFalse(b.due(17_999, false))
+        assertTrue(b.due(18_000, false))   // no notification: the 8 s fallback
+        b.go(30_000); b.cancel()           // the driver opened Maps himself (openMaps, Search in Google Maps)
+        assertFalse(b.due(40_000, true))
+        b.go(50_000); b.go(52_000)         // a second go restarts the clock
+        assertFalse(b.due(54_000, true)); assertTrue(b.due(55_000, true))
+    }
+
+    @Test fun mapsExitAction() {
+        assertEquals(1, CarListener.exitIndex(listOf("Mute", "Exit")))
+        assertEquals(0, CarListener.exitIndex(listOf(" EXIT NAVIGATION ", "Exit")))
+        assertEquals(2, CarListener.exitIndex(listOf(null, "Close", "exit")))
+        assertEquals(-1, CarListener.exitIndex(listOf("Exit app", "Exiting", "Mute voice")))
+        assertEquals(-1, CarListener.exitIndex(emptyList()))
+    }
+
+    @Test fun endIsOneTap() {
+        assertTrue("end" in Acts.ANY_SPEED)
+        assertTrue(Acts.allowed("end", "", true, places)); assertTrue(Acts.allowed("end", "", false, places))
+    }
+
     @Test fun cinemaGuardHold() {
         val g = CinemaGuard()
         assertFalse(g.feed(50f, 0)); assertFalse(g.feed(50f, 5000))   // not opened: never

@@ -44,6 +44,7 @@ object Intents {
         Intent("yes", listOf("yes", "yes please", "send it")),
         Intent("map_close", listOf("close the map"), listOf(listOf("close", "map"))), // before map, so "close the map now" never opens it
         Intent("map", listOf("show the map", "open the map"), listOf(listOf("map"))),
+        Intent("end_trip", listOf("end trip", "end the trip", "cancel navigation", "stop navigation")), // 1.0.4: also ends Google Maps' route
         // Only an opening word opens video: "close youtube" or "stop the cinema" must never start it (review).
         Intent("cinema", listOf("open cinema", "play youtube"), listOf(listOf("open", "youtube"), listOf("play", "youtube"), listOf("watch", "youtube"), listOf("put", "youtube"), listOf("open", "cinema")), parked = true),
         Intent("parked", listOf("where did i park", "where is the car"), listOf(listOf("where", "park"), listOf("where", "car"))),

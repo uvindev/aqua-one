@@ -30,6 +30,12 @@ class IntentsTest {
         for (i in Intents.ALL.filter { !it.arg }) for (p in i.phrases) assertMatch(i.id, null, p)
     }
 
+    @Test fun endTrip() {
+        for (t in listOf("end trip", "end the trip please", "Captain, cancel navigation", "stop navigation")) assertMatch("end_trip", null, t)
+        assertMatch("cancel", null, "cancel") // a crash countdown's cancel stays its own
+        assertMatch("trip", null, "how was my trip")
+    }
+
     @Test fun idsAreUnique() {
         assertEquals(Intents.ids().size, Intents.ids().toSet().size)
         assertTrue(Intents.ids().containsAll(listOf("home", "go", "reply", "not_now", "cancel", "english")))

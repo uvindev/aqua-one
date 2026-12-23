@@ -1,7 +1,9 @@
 package com.iamuvin.copilot
 
 import android.app.Notification
+import android.app.PendingIntent
 import android.os.SystemClock
+import android.util.Log
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 
@@ -15,6 +17,7 @@ class CarListener : NotificationListenerService() {
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         diag?.invoke(sbn.packageName, sbn.notification.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString(), sbn.isOngoing)
         if (!fromMaps(sbn)) return
+        keepExit(sbn.notification)
         val e = sbn.notification.extras
         val t = listOfNotNull(e.getCharSequence(Notification.EXTRA_TITLE), e.getCharSequence(Notification.EXTRA_TEXT))
             .joinToString("  ").trim()
@@ -28,8 +31,17 @@ class CarListener : NotificationListenerService() {
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
         if (!fromMaps(sbn)) return
         turn = null
+        exit = null
         onChange?.invoke()
     }
+
+    /** End trip (1.0.4): the notification's Exit action, kept to end Google Maps' navigation; its titles logged when they change. */
+    private fun keepExit(n: Notification) {
+        val titles = n.actions.orEmpty().map { it.title?.toString() }
+        if (titles != seen) { seen = titles; Log.i(MainActivity.TAG, "maps actions: $titles") } // titles only: "Exit", never the route
+        exit = exitIndex(titles).takeIf { it >= 0 }?.let { n.actions[it].actionIntent }
+    }
+    private var seen: List<String?>? = null
 
     // Debug builds also accept `adb shell cmd notification post` so guidance can be tested without driving.
     private fun fromMaps(sbn: StatusBarNotification) =
@@ -48,6 +60,18 @@ class CarListener : NotificationListenerService() {
 
         /** Set by System › Diagnostics during the in-car test: (package, title, ongoing). */
         @Volatile var diag: ((String, String?, Boolean) -> Unit)? = null
+
+        /** The index of the Exit action ("Exit" or "Exit navigation", any case), or -1. */
+        fun exitIndex(titles: List<String?>): Int =
+            titles.indexOfFirst { t -> t?.trim()?.let { it.equals("exit", true) || it.equals("exit navigation", true) } == true }
+
+        /** Ends Google Maps' navigation through its own Exit action; false when there is none (Maps is left alone). */
+        fun exitMaps(): Boolean {
+            val p = exit ?: return false
+            return try { p.send(); exit = null; Log.i(MainActivity.TAG, "maps: exit sent"); true }
+            catch (e: PendingIntent.CanceledException) { exit = null; false }
+        }
+        @Volatile private var exit: PendingIntent? = null
 
         @Volatile var turn: String? = null
         @Volatile var mapsChangedAt = 0L

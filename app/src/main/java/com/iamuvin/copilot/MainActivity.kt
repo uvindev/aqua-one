@@ -212,6 +212,8 @@ class MainActivity : Activity() {
     private val moreCinema by lazyView<View>(R.id.moreCinema)
     private val fpDep by lazyView<TextView>(R.id.fpDep)
     private val fpArr by lazyView<TextView>(R.id.fpArr)
+    private val endTripBtn by lazyView<View>(R.id.endTrip)
+    private val endTripPassBtn by lazyView<View>(R.id.endTripPass)
     private val fpTrack by lazyView<View>(R.id.fpTrack)
     private val fpFill by lazyView<View>(R.id.fpFill)
     private val fpPlane by lazyView<View>(R.id.fpPlane)
@@ -335,7 +337,7 @@ class MainActivity : Activity() {
             R.id.mapOpen, R.id.mapCentre, R.id.nightBtn, R.id.dayBtn, R.id.annSwitch, R.id.annSkip, R.id.annGo,
             R.id.limit50, R.id.limit70, R.id.limit120, R.id.limit150, R.id.moreClose, R.id.moreSystem, R.id.moreApps, R.id.moreCarPlay, R.id.moreParked,
             R.id.appCinema, R.id.moreCinema, R.id.mapRecentre, R.id.mapBack, R.id.mapZoomIn, R.id.mapZoomOut, R.id.mapCentreFull, R.id.mapType,
-            R.id.mapClear, R.id.mapGo, R.id.pinSave, R.id.pinGo)
+            R.id.mapClear, R.id.mapGo, R.id.pinSave, R.id.pinGo, R.id.endTrip, R.id.endTripPass)
             .forEach { press(findViewById(it)) }
         findViewById<View>(R.id.voice).setOnClickListener { if (!askCaptain()) listen() }
         // Rail: Home and In flight switch screens while parked (driving always shows In flight); the rest open sheets.
@@ -387,7 +389,7 @@ class MainActivity : Activity() {
         findViewById<View>(R.id.mapZoomOut).setOnClickListener { zoomMap(-1f) }
         mapType.setOnClickListener { gmap?.let { g -> g.mapType = if (g.mapType == GoogleMap.MAP_TYPE_HYBRID) GoogleMap.MAP_TYPE_NORMAL else GoogleMap.MAP_TYPE_HYBRID; showMapType() } }
         findViewById<View>(R.id.mapGo).setOnClickListener { flightQ?.let { navigate(it, flightLabel) } }
-        findViewById<View>(R.id.mapClear).setOnClickListener { routeTo = null; clearFlight(); cockpit(); syncKey = null }
+        listOf(R.id.mapClear, R.id.endTrip, R.id.endTripPass).forEach { findViewById<View>(it).setOnClickListener { endNav() } } // one tap, parked or moving
         findViewById<View>(R.id.pinGo).setOnClickListener { pinAt?.let { p -> hidePin(); navigate(String.format(Locale.US, "%.6f,%.6f", p.latitude, p.longitude), "Dropped pin") } }
         findViewById<View>(R.id.pinSave).setOnClickListener { pinAt?.let { p -> savePlace(p.latitude, p.longitude, "Save this place") } }
         mapState = savedInstanceState?.getBundle("map")
@@ -433,7 +435,7 @@ class MainActivity : Activity() {
         // The head unit's navigation speed broadcast (what the stock launcher shows during navigation). Last fallback:
         // used only when no GPS, NMEA, CAN or head-unit reading is fresh, and clamped to 0-250 (it can't be authenticated).
         @android.annotation.SuppressLint("InlinedApi") registerReceiver(naviSpeed, IntentFilter(NAVI_SPEED), RECEIVER_EXPORTED)
-        CarListener.onChange = { runOnUiThread { if (CarListener.turn == null) routeTo = null; showTurn(); guide() } } // Maps stopped: no more route checks
+        CarListener.onChange = { runOnUiThread { if (CarListener.turn == null) routeTo = null; showTurn(); guide(); backCheck.run() } } // Maps stopped: no more route checks
         contentResolver.registerContentObserver(Settings.System.getUriFor(LIGHTS_KEY), false, lightsWatch)
         readLights()
 
@@ -1747,6 +1749,7 @@ class MainActivity : Activity() {
             "yes" -> confirmReply()
             "map" -> if (openMap()) speak("Here's the map.")
             "map_close" -> { closeMap(); speak("Map closed.") }
+            "end_trip" -> { endNav(); speak("Trip ended.") }
             "cinema" -> if (openCinema()) speak("Opening YouTube.")
             "parked" -> speak(Offline.answer("parked", null, null, null, parkedPlace(), parkedMinutes(), null))
             "where_am_i" -> speak(hereName()?.let { "We're near $it." } ?: Roads.road?.ref?.let { "We're on the $it." } ?: "I don't know where we are yet.")
@@ -1869,10 +1872,31 @@ class MainActivity : Activity() {
         routeSetAt = SystemClock.elapsedRealtime()
         routeMaps = false
         val i = Intent(Intent.ACTION_VIEW, Uri.parse("google.navigation:q=" + Uri.encode(q)))
-        if (!start(Intent(i).setPackage(MAPS)) && !start(i)) speak("Google Maps isn't available.")
+        if (!start(Intent(i).setPackage(MAPS)) && !start(i)) { speak("Google Maps isn't available."); return }
+        // Maps routes behind the cockpit (1.0.4, option A): back to the front at 3 s with its navigation up, else at 8 s.
+        bringBack.go(SystemClock.elapsedRealtime())
+        ui.removeCallbacks(backCheck); ui.postDelayed(backCheck, 3000); ui.postDelayed(backCheck, 8000)
+    }
+
+    private val bringBack = BringBack()
+    private val backCheck = Runnable {
+        if (!bringBack.due(SystemClock.elapsedRealtime(), CarListener.turn != null)) return@Runnable
+        Log.i(TAG, "maps: cockpit back to the front (maps nav ${CarListener.turn != null}, resumed $resumed)")
+        if (!resumed) startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+    }
+
+    /**
+     * End trip (1.0.4): the End trip buttons, the full-screen map's Clear, "end trip" and the Pixel's act end. No flight,
+     * no waiting route card, and Google Maps' navigation ended through its own Exit action (none: Maps is left alone).
+     */
+    private fun endNav() {
+        bringBack.cancel()
+        routeTo = null; pendingDest = null; clearFlight(); showTurn(); cockpit(); syncKey = null
+        CarListener.exitMaps()
     }
 
     private fun openMaps() {
+        bringBack.cancel() // the driver opened Maps himself: it stays in front
         val i = packageManager.getLaunchIntentForPackage(MAPS) ?: Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0"))
         start(i)
     }
@@ -2283,6 +2307,8 @@ class MainActivity : Activity() {
         val cal = calNext?.takeIf { it.third > now && it.third - now < 3 * 3600_000L }
         setText(etaTo, when { flightQ != null -> "to $flightLabel"; cal != null -> "${cal.first} ${hm(cal.third)}"; else -> "no route" })
         setText(fpDep, dep); setText(fpArr, arr)
+        val end = if (flightQ != null || pendingDest != null || CarListener.turn != null) View.VISIBLE else View.GONE // End trip: something to end
+        if (endTripBtn.visibility != end) { endTripBtn.visibility = end; endTripPassBtn.visibility = end }
         setText(fpArrive, if (left >= 0) hm(now + left * 1000) else "—")
         setText(fpLeft, if (left >= 0) "${(left + 59) / 60} min" else "—")
         setText(fpDist, if (fresh && flightMeters > 0) String.format(Locale.UK, "%.1f km", metresLeft(left) / 1000f) else "—")
@@ -2427,6 +2453,7 @@ class MainActivity : Activity() {
     }
 
     private fun searchMaps(q: String) {
+        bringBack.cancel()
         val i = Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + Uri.encode(q)))
         if (!start(Intent(i).setPackage(MAPS)) && !start(i)) speak("Google Maps isn't available.")
     }
@@ -3673,6 +3700,7 @@ class MainActivity : Activity() {
             "yt" -> if (from != "the Pixel") no("That action isn't supported.") else Acts.ytId(q)?.let { if (openCinema(it)) ok("Playing in the car.") else no("YouTube didn't open on the car.") }
                 ?: no("That isn't a YouTube video id.")
             "welcome" -> if (from != "the Pixel") no("That action isn't supported.") else welcome(q)?.let { no(it) } ?: ok("The welcome is playing in the car.")
+            "end" -> if (from != "the Pixel") no("That action isn't supported.") else { endNav(); ok("Trip ended.") } // Telegram's /start list has no end
             "fuel" -> ok(Logbook.fuel(this, q), "Fuel & Costs")
             "done" -> ok(Logbook.done(this, q), "Service & Reminders")
             "lim" -> q.toIntOrNull()?.takeIf { it in LIMITS }?.let { setLimit(it, spoken = false); ok("Limit set to $it on the car.") }

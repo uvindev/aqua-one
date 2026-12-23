@@ -7,7 +7,7 @@ import kotlin.math.min
 
 /** Car sync for 1.0: which Pixel act runs at which speed, at most one a second. */
 object Acts {
-    val ANY_SPEED = setOf("home", "status", "brief", "lim", "talk", "mute")
+    val ANY_SPEED = setOf("home", "status", "brief", "lim", "talk", "mute", "end") // end: End trip (1.0.4), one tap
     val PARKED = setOf("say", "sp", "fuel", "done", "spin", "yt", "welcome") // welcome: its name was typed (LINK.md 1.0)
     private val YT_ID = Regex("[A-Za-z0-9_-]{11}")
 
@@ -123,6 +123,27 @@ class CinemaGuard(private val minKmh: Float = 8f, private val holdMs: Long = 300
         val s = since ?: now.also { since = it }
         if (now - s < holdMs) return false
         armed = false; since = null
+        return true
+    }
+}
+
+/**
+ * After a go hands the route to Google Maps (1.0.4, Uvin's option A), the cockpit comes back to the front once: when Maps
+ * shows its navigation notification, at least [minMs] after the go (an older route's ticks don't count sooner), or
+ * [fallbackMs] after it, whichever comes first. A Maps the driver opened himself cancels it.
+ */
+class BringBack(private val minMs: Long = 3000L, private val fallbackMs: Long = 8000L) {
+    private var goAt: Long? = null
+
+    fun go(now: Long) { goAt = now }
+    fun cancel() { goAt = null }
+
+    /** True once per go: [mapsNav] is Maps' navigation notification being up now. */
+    fun due(now: Long, mapsNav: Boolean): Boolean {
+        val g = goAt ?: return false
+        val age = now - g
+        if (age < minMs || (!mapsNav && age < fallbackMs)) return false
+        goAt = null
         return true
     }
 }
