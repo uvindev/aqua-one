@@ -41,6 +41,9 @@
         android:networkSecurityConfig="@xml/network_security_config"
         android:supportsRtl="false">
         <meta-data android:name="com.google.android.geo.API_KEY" android:value="${mapsKey}" />
+        <!-- The Maps SDK's renderer loads org.apache.http classes once tiles load (release key only); targetSdk 28+ must
+             ask for the legacy library, or the map thread crashes the app (1.0.0 release, 2026-12-23). -->
+        <uses-library android:name="org.apache.http.legacy" android:required="false" />
 
         <activity
             android:name=".MainActivity"
