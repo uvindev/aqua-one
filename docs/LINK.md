@@ -266,7 +266,7 @@ At 5 km/h or more the car refuses only the parked set, `acted {ok:false, why:"mo
 - **Switch.** Settings › Full Power › Objects to the car (`ai_objs`, default on): only the `objs` lines; detection, the collision warning and `stat` don't depend on it.
 - **Camera start.** The car-on notification's content action opens MainActivity, whose `onResume` restarts LinkService with the camera type when Full Power's conditions hold (§ 0.10 › Foreground types); boot and sticky restarts never ask for it.
 
-**Live camera view (port 7016), parked only.** A second socket, opened by the car only while parked (speed 0) and closed the moment speed goes above 0. The Pixel fails closed: it serves 7016 only after a snap with `s: "parked"` on the current 7014 session (none yet, a dropped link or a re-pair all count as not parked).
+**Live camera view (port 7016), parked only.** A second socket, opened by the car only while parked (speed 0) and closed the moment speed goes above 0. The Pixel fails closed: it serves 7016 only after a snap with `s: "parked"` and a known speed `k` on the current 7014 session (none yet, a speed dropout, a dropped link or a re-pair all count as not parked). The car also offers and keeps the view only while its speed is known.
 - Handshake: as 7014 (`hello`, `chal`, `auth`, `ok`, with the pairing secret), but the proofs carry the port: roles `video-pixel` and `video-player` in place of `pixel` and `player`, so a 7014 handshake relayed to 7016 (or back) fails the proof. Then the session key is `HMAC-SHA256(secret, "aqua-video-v1" ‖ nCar ‖ nPixel)`: a different label, so the two sockets never share a key.
 - Then binary frames both ways: a 4-byte big-endian length, then `iv (12) ‖ AES-256-GCM(ciphertext ‖ tag)`, AAD = direction byte (`0x01` Pixel → car, `0x02` car → Pixel) ‖ 8-byte big-endian counter (each side counts its own frames from 1, as on 7014). Plaintext: 1 type byte, 8-byte big-endian presentation time (µs), payload. Types: `0x01` codec config (SPS/PPS), `0x02` H.264 access unit, `0x03` keyframe request (car → Pixel, empty payload). A frame over 512 KB closes the socket.
 - Video: CameraX Preview surface → MediaCodec H.264, 1280×720, 30 fps, 2.5 Mbps, keyframe every 1 s, `KEY_MAX_B_FRAMES` 0. A keyframe is requested on every (re)connect and on any decode error.
@@ -285,6 +285,37 @@ At 5 km/h or more the car refuses only the parked set, `acted {ok:false, why:"mo
 |---|---|
 | K (`"aqua-video-v1"`) | `5c2a5d64ace3c8de5331fe4ba871a6350de26c6c1515a4efb9786d80ffd81b0d` |
 | Pixel → car, counter 1, iv = 12 × `0x22`, type `0x01`, pts 1000 µs, payload `00 00 00 01 67` | `0000002a222222222222222222222222afe813a099e50232a03e905b943410afe0b55f6d159d4291e62120c7fc60` (hex, length prefix included) |
+
+## Pixel Vision Live (1.0.0, UDP 7017)
+
+Replaces the 15 Hz `objs` above when both ends have it switched on (Pixel: Settings › Vision › Vision Live, `vision_live`; car: System › Features, `vision_live`). Either switch off, or a car that never sends `vlive`, and the 15 Hz `objs` on 7014 run exactly as before. Both switches ship off until the self-test below passes on the devices.
+
+**Who speaks it.** After `ok` on each 7014 session, a car with `vision_live` on sends `{"t":"vlive","tcp":false}`. Only then does the Pixel run the two-pass detector and send datagrams to that car; it stops the 15 Hz `objs` for that session.
+
+**Key.** `K_objs = HMAC-SHA256(secret, "aqua-objs-v1" ‖ nCar ‖ nPixel)`, the 7014 session's nonces, the same construction as the 7014 and 7016 keys. Used for nothing else. A new 7014 session means a new key; datagrams of an old session fail to open.
+
+**Datagram.** Pixel → car only, one per detection pass, from a socket bound to the hotspot address, to the 7014 peer's address, port 7017:
+`seq (8 bytes, big-endian) ‖ AES-256-GCM(K_objs, iv = 4 zero bytes ‖ seq, aad = the 8 seq bytes, plaintext)`.
+- `seq` starts at 1 on each 7014 session and goes up by 1 per pass; never reused under one key.
+- The car's socket listens on 7017 bound to the Pixel's Wi-Fi network. It drops, silently and counted: a source address other than the 7014 peer's; a datagram over 1200 bytes or under 25 (8 + 1 + 16); `seq` ≤ the last one accepted this session; one that fails to open; a plaintext whose `s` differs from the header's `seq`; JSON it can't read.
+- Plaintext, UTF-8 JSON, under 1 KB: `{"s":seq,"t":<capture time, Pixel elapsedRealtimeNanos>,"o":[[id,k,x,Z,vx,vZ],...]}`.
+  - `id` int, stable per track. `k` one of `car`, `bus`, `truck`, `moto`, `bike`, `person` (the class most common in the track's last 10 labels).
+  - `x` metres right of the car's centre line, `Z` metres ahead of our front bumper: the Pixel applies Settings › Vision (camera height 1.25 m, camera to front bumper 1.8 m, camera offset from the centre line 0 m) before sending. `vx`, `vZ` m/s, relative to us (`vZ` < 0: closing). Two decimals.
+  - Confirmed tracks only (3 hits in the last 5 updates), including coasting ones (up to 0.6 s without a hit); at most 12, nearest first. `"o":[]` is a clear road.
+- Road View draws in the README's ego-centre frame: `Z_view = Z + 2.03` (our bumper at 2.03 m), `x_view = x`.
+
+**TCP fallback.** No datagram accepted for 2 s while 7014 is alive and the Pixel says Vision runs (`stat.pps` > 0): the car sends `{"t":"vlive","tcp":true}`; the Pixel then also sends each pass on 7014 as `{"t":"objv","p":<the same plaintext object>}` and keeps sending datagrams. The first datagram accepted after that: the car sends `{"t":"vlive","tcp":false}`. Both paths feed one input with one `seq` rule, so whichever copy comes first wins. The car logs each change: `vision: transport UDP|TCP`.
+
+**Clock.** The car's offset is the pong with the smallest round trip in the last 20 s (from the 2 s pings), not a median. Pixel time = car time + offset. Age at draw = Pixel time now − `t`.
+
+**Pixel status.** `stat` gains `cf` (camera fps), `i50` and `i95` (inference ms, p50 and p95 over the last 5 s) and `pps` (detection passes a second), alongside `th` and `fps`.
+
+**Self-test (car, Vision Live line).** Passes when, over 10 s: at least 20 `objs` a second are accepted, age at draw p50 is under 150 ms, and the transport is UDP, or the TCP fallback is active and logged.
+
+| Vision Live test vectors (secret, nCar, nPixel as above) | |
+|---|---|
+| K_objs (`"aqua-objs-v1"`) | `ec4232fca05131221a99446262db6873ab8b6e627a23fb82c68ddd8890a1668e` |
+| seq 1, plaintext `{"s":1,"t":123456789000,"o":[[7,"car",-0.25,18.4,0,-2.5]]}` | `0000000000000001df101b28af498c88a448dd4f013b8043c40dc9762873fc0532ee8fd8517deca265f189cfde209c9e54858585c0ed819a08bc11e4fbc847c7991019b99d6e1d39aa90b3bed441a5432b39` (82 bytes, the whole datagram) |
 
 ## Captain Aqua (Gemini, free tier)
 

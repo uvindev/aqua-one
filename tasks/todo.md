@@ -2,6 +2,45 @@
 
 Work top to bottom. Each milestone ends with its Verify box.
 
+## Uvin's answers (2026-12-23) and scope freeze
+
+Scope freeze: nothing new goes in beyond 1.1 as briefed. New ideas go under "After 1.1" at the end of this file. Finish, test, release.
+- [ ] 1. Live view close: torn down in the background; nothing may freeze the screen as the car pulls away (Surface contract still kept).
+- [ ] 2. Crash cancel: retried until the countdown ends; if the alert already went out, the car keeps delivering the cancel and the Pixel keeps trying to post "False alarm, I'm OK" for 10 minutes. Crash id on `crash` and `crash_cancel` so a late cancel never touches a newer countdown.
+- [ ] 3. Album art: the 200 ms crossfade at any speed (one change per track).
+- [x] 4. A chat line cut by a turn instruction: dropped (as built in the fix round).
+- [ ] 5. The start-up briefing cut by a turn instruction: said again once after the turn, without the bell.
+- [ ] 6. Self-test with unknown speed: runs, without the forced reconnect.
+- [ ] 7. Live camera offer: on the Pixel tile; the bottom card goes back to "Connect the Pixel" only.
+- [ ] 8. Telegram queue: trip reports and GPX files are kept past the 1 h limit until sent, newest 10.
+- [ ] 9. Road View: the full main area as board 11 (right of the nav rail, 1156x684), with a Road/Map switch; Map when Vision pauses. Board picture expected at docs/design/roadview-board.png (not in the repo or Downloads yet).
+- [ ] 10. Mini App PR #3 merged (gh-pages 3bc8c31, assets ?v=1.0.0): remove PENDING from tools/qa/snapshot_keys.py; append tr[8..10] (Smooth Landing 0-100 or -1, potholes hit, minutes of rain), which app.js tripOk already reads.
+
+## Next: 1.1 road intelligence (brief 2026-12-23, docs/ROAD-INTELLIGENCE-1.1-PROMPT.md)
+
+Plan changed 2026-12-23 (Uvin): finish everything first (car fix round, Vision Live, Road View, all of 1.1), then ONE install of car and Link 1.1.0 and ONE parked session. 1.1's gate is unit tests + emulator checks green. Every feature ships behind its switch, off unless green. In the session, switch on one at a time with the self-test after each: link and music, Vision Live, Road View, dashcam, animals, trip review. Animals stay off until Vision Live passes on the device. One release: 1.1.0. Report at the end: what is on, what is off and why, the Pixel check numbers.
+Pixel checks first, over USB, before 1.1 camera work (tools/camprobe, its own package, never replaces Link): stream combinations; dashcam encoder + Vision analysis together at 30 fps; inference ms and fps; thermal over 10 min. The stream plan comes from those numbers; the parked live view shares the dashcam encoder. If the 8a can't run Guardian Eye's front camera beside the back camera: STOP and give Uvin the options, don't choose. Boards: docs/design/board-12-pixel-dashcam.png, board-13-pixel-trip-review.png. Parts: A dashcam (45 s RAM ring, triggers, MP4 + sidecar, 4 GB / 200 clips, star, share sheet only), B animals (dog, cow, elephant; ground distance only; two Captain lines; amber tags in Road View), C trip review (warning log, Right/Wrong, parked only, wrong rate per rule), D GeoJSON export, E frame export + docs/THREEWHEELER.md. Car and Link 1.1.0.
+To settle before building (from reading the brief against 1.0.0):
+- Camera streams: the dashcam's hidden Preview, Vision's ImageAnalysis, the parked live view's Preview and Guardian Eye's front camera may exceed what one back camera binds at once; the live view could reuse the dashcam encoder's stream instead of a second encoder. Read the 8a's supported combinations at runtime first.
+- Animals need the ground method, which needs Vision Live's gravity pitch and intrinsics: B depends on Vision Live passing.
+
+## Now: Pixel Vision Live + Road View (brief 2026-12-23 morning)
+
+Goal: camera frame to car screen as fast as the hardware allows; Road View drawn from it. Contract: docs/LINK.md › Pixel Vision Live. Sprites and README: docs/design/roadview-sprites/ (road layer added 2026-12-23). Both `vision_live` switches and `road_view` ship OFF until green; the 15 Hz objs on 7014 stay as the fallback.
+
+Done when (each a check):
+- [ ] Link: main rear camera, ImageAnalysis 1280x720 KEEP_ONLY_LATEST, fixed 30 fps (range logged), stabilisation off, focus logged, intrinsics logged (fx ~875 sanity), sensor clock detected and logged, gravity pitch/roll and horizon row.
+- [ ] Link: two alternating passes (full frame padded to 1280x1280; 640x640 horizon crop), boxes mapped back, adaptive 30 → 20 passes/s over 30 ms mean, heat ladder on top.
+- [ ] Link: ground + width distance blend, roll undone, bumper/offset settings (Settings › Vision), Kalman (x, Z, vx, vZ), IoU then road matching, 3 of 5 to show, 0.6 s coast, class = mode of last 10.
+- [ ] Link: UDP 7017 sender (K_objs, seq iv, LINK.md vector passes), objv on 7014 when asked, stat cf/i50/i95/pps.
+- [ ] Car: UDP 7017 receiver (source, size, seq, open, s checks; vector passes), TCP fallback after 2 s and back, transport logged; ClockSync min-RTT over 20 s.
+- [ ] Car: Road View SurfaceView render thread, Choreographer-paced, lockHardwareCanvas; layers road-bg → dashes (scroll with distance) → green band to lead → sprites far to near → ego → overlays; predict to draw time, smoothing min(1, dt/0.08), fade in 150 ms / out 200 ms; lead hysteresis 1.6/1.9 m; no frames when parked and still; jank guard.
+- [ ] Car: Diagnostics Vision line (camera fps, inference p50/p95, passes/s, objs/s, transport, age p50/p95, tracks); self-test Vision Live line (≥ 20 objs/s, age p50 < 150 ms, UDP or logged TCP fallback).
+- [ ] Tests: geometry within 1%; Kalman converge/coast/drop at 0.6 s; clock offset with asymmetric fake link; 30 Hz with 10% drops gives no per-frame step over 0.5 m at 20 m/s; UDP replay/old/tampered rejected; replay harness ready (recording in parked test mode happens in the car session).
+- [ ] Emulator: all e2e suites green, a Vision Live e2e through fake_pixel UDP (and the TCP fallback), Road View jank under 1% over 60 s, monkey clean.
+- [ ] Review: protocol/security, geometry/tracking maths, render/perf; findings fixed.
+- [ ] Car session (parked): self-test Vision Live line passes on the player and the Pixel; replay log recorded in test mode; then the switches may go on.
+
 ## Now: 1.0.0 final (brief 2026-12-22 night: smooth, connected, Pixel Vision)
 
 Contract: docs/LINK.md › "1.0.0 final". Anything not green by morning ships switched off (default off in System). Car 1.0.0 (33), Link 1.0.0 (8).
@@ -10,6 +49,7 @@ Contract: docs/LINK.md › "1.0.0 final". Anything not green by morning ships sw
 - [ ] Part 2 music + Captain: speech levels safety (interrupts) / navigation (waits, never dropped) / chat (dropped after 8 s, never in a call); focus once per burst, abandoned 400 ms after the last line; record "music ducks" vs "music pauses during speech"; music command paths (car → AVRCP sink, Link/Telegram → Pixel session via media); art crossfade 200 ms only
 - [ ] Part 3 smooth: main thread only draws; Choreographer jank % (> 34 ms frames) per minute in Diagnostics, target < 1% driving; no per-frame allocations; cold start < 1.5 s (tasks/coldstart.md)
   - C2 (car, 2026-12-23): Parts 2 and 3 built with the carry-overs (Speech10.kt SpeechRules/DuckWatch/Jank + Speech10Test; Intents.reply/look + hostile corpus in IntentsTest; Exits; MainActivity speech queue, focus burst, duck watch, music paths, art crossfade, touch stamp, jank meter, alert test/hot, diag, exit reasons; Logbook file appends on a worker; SpeedGauge/CarStage no per-frame allocations; coldstart.md 1, 2, 4, 5; R8 strips Log.d/v). Switches in System › Features, default on except art_fade (no media session on the emulator to test it). Unit tests 92/92, link_e2e 103/103 on emulator-5600. Not committed. Open on the player [UNVERIFIED]: HFP client call state by reflection, which package holds the media session, duck vs pause verdict, the crossfade, jank % driving, cold start ×3.
+- [x] Car live view fails closed on a speed dropout: liveOffer and openLive need speedKnown; speedUnknown() calls closeLive("speed unknown"); the snap key carries speedKnown (fix round 2, 2026-12-23).
 - [x] Car 7016 client: proofs use roles `video-pixel` / `video-player` (Link 678ef33; LINK.md 7016). C3's LiveCam uses them and the K vector passes (Vision10Test).
 - [ ] Part 4 Pixel Vision: camera started from the Link screen (notification opens it); MediaPipe ObjectDetector EfficientDet-Lite0 int8 (car, bus, truck, motorcycle, bicycle, person, traffic light); IoU tracker, distance by class width, lane, closing speed; objs 15 Hz latest-wins; Captain Live rules (gap < 1.0 s for 5 s; car ahead pulls away while stopped; bike/person < 15 m; once per event, 30 s, silent in a call except safety); thermal MODERATE → no video + 10 Hz, SEVERE → vision off + "The Pixel is hot, vision paused"; live view parked only on 7016 (H.264 1280x720 30 fps 2.5 Mbps, KEY_LOW_LATENCY only if supported); Road View (board 11) only if docs/design/roadview-sprites/ arrives, else off
   - C3 (car, 2026-12-23): objs on the car's clock (VisionTrack: 12 max, last two frames per id, projected to now, 300 ms stale, Vision paused after 500 ms); Captain Live rules (CaptainLive); live view client on 7016 (LiveCam, VideoWire framing, decoder pick with FEATURE_LowLatency read at runtime); Road View off (no docs/design/roadview-sprites/); fake_pixel <log>.objs stream; link_e2e gap line and Vision paused. Checks: Vision10Test green, build zero new w:, link_e2e green.
@@ -430,3 +470,7 @@ Goal: wire the car to @AquaOneHQ_bot and the "Aqua One HQ" forum group. Private 
 ## M5: Product
 
 - [ ] 3D car catalogue, licences, payments, three languages, ride-hailing mode, shared hazard map
+
+## After 1.1
+
+Ideas that arrive during the freeze go here, not into 1.1.

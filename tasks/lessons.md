@@ -141,3 +141,12 @@ Dependency security check (no versions bumped; each bump is Uvin's call):
 - **Gemini Nano:** not adopted. It is not on the Pixel 8a.
 - **Library: MediaPipe Tasks Vision 1.5.0 + EfficientDet-Lite0 int8 (Link app, 1.0.0 final).** Reason: ML Kit's object detector has only coarse categories (no car, bus, truck, motorcycle), so the collision warning and the objs stream need a COCO model; MediaPipe's ObjectDetector runs it on-device and shares the native framework with tasks-audio (YAMNet) already in the app. ML Kit object detection is removed; ML Kit face detection and text recognition stay. The release APK went from 79.1 MB to 69.2 MB.
 
+
+## 2026-12-23 Rule 5, Road View exception (Pixel Vision Live brief)
+- **Rule 5, Road View.** The brief: "The player draws at its display rate", positions "predicted forward to the moment of drawing", "Never snap", fades of 150 and 200 ms. So Road View animates while moving, as the map redraw and the cover art crossfade are allowed to; everything else stays still. Reason: Road View is a live picture of the traffic around the car, and a still or 1 Hz picture of moving traffic is wrong by up to 20 m at 20 m/s. Limits that keep it inside rule 5's purpose: it draws nothing when parked and still, it ships off (`road_view`) until its tests, the self-test and the jank check pass, and the jank guard switches it off if it costs the speed number frames.
+- Before this brief I had planned a 1 Hz Road View while moving; the brief replaced that plan before any code was written.
+
+## 2026-12-23 adb server restarted under a running e2e
+- **What happened.** Looking for the Pixel on USB, I ran `adb kill-server` while the fix round's final gate was running e2e suites on emulator-5600. Every adb call in flight failed, so that suite's result can't be trusted and is re-run.
+- **Root cause.** I treated adb as mine alone; background agents share the one adb server.
+- **Rule.** Never restart or kill the adb server while any workflow or agent may be using a device. To find a new device, read `adb devices -l` and the USB tree (`ioreg -p IOUSB`) only.
