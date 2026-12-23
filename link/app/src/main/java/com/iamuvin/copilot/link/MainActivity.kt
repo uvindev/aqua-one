@@ -330,6 +330,7 @@ class MainActivity : Activity() {
     private lateinit var limitUp: View
     private lateinit var limitDown: View
     private var cinema: AlertDialog? = null
+    private lateinit var endDrive: View
 
     private fun drive(): View {
         val (sv, col) = page()
@@ -353,6 +354,9 @@ class MainActivity : Activity() {
         col.addView(talk, lp(this, -1, 88, top = 14))
         note = text(this, 13f, 500, Ui.INK2).apply { gravity = Gravity.CENTER; maxLines = 4; visibility = View.GONE }
         col.addView(note, lp(this, -1, -2, top = 10))
+        // End trip (1.0.4): while the car has a destination; one tap at any speed, the car ends Google Maps' route too.
+        endDrive = gated(Ui.pill(this, "End trip", 56, 16f).apply { setOnClickListener { send("end") } }) { act("end") }
+        col.addView(endDrive, lp(this, -1, 56, top = 10))
 
         val mute = gated(big(R.drawable.ic_speaker, "Mute Captain") { send("mute", if (snap?.optBoolean("mu") == true) "off" else "on") }) { act("mute") }
         muteLabel = mute.getChildAt(1) as TextView
@@ -526,6 +530,7 @@ class MainActivity : Activity() {
         val line = noteLine()
         if (line != null) { set(note, line); note.visibility = View.VISIBLE } else note.visibility = View.GONE
         set(muteLabel, if (s?.optBoolean("mu") == true) "Unmute Captain" else "Mute Captain")
+        endDrive.visibility = if (str(s, "d") != null) View.VISIBLE else View.GONE
         val pl = places().map { it.first }.filter { !it.equals("home", ignoreCase = true) }
         chips.forEachIndexed { i, (c, t) ->
             val name = pl.getOrNull(i)
@@ -589,6 +594,7 @@ class MainActivity : Activity() {
     private var pickQ: String? = null
     private lateinit var sheetTitle: TextView
     private lateinit var sheetSub: TextView
+    private lateinit var endMap: View // End trip, only while the snap has a destination
     private lateinit var search: EditText
     private lateinit var results: LinearLayout
     private lateinit var recents: LinearLayout
@@ -625,6 +631,8 @@ class MainActivity : Activity() {
         sheetTitle = text(this, 20f, 700).apply { maxLines = 2 }
         sheetSub = text(this, 13f, color = Ui.INK2, tnum = true)
         panel.addView(sheetTitle, lp(this, -1, -2, top = 8)); panel.addView(sheetSub, lp(this, -1, -2, top = 2))
+        endMap = gated(Ui.pill(this, "End trip", 56, 16f).apply { setOnClickListener { send("end") } }) { act("end") }
+        panel.addView(endMap, lp(this, -1, 56, top = 10))
         // Search (parked only: it's typing): Android's Geocoder, then a pinned go for the picked result.
         search = gated(field("Search a place", 80), link = false) { !driving() }
         search.setOnEditorActionListener { _, _, _ -> find(); true }
@@ -678,6 +686,7 @@ class MainActivity : Activity() {
         set(mapCount, if (pl.size == 1) "1 saved place" else "${pl.size} saved places")
         val d = str(s, "d")
         set(sheetTitle, d ?: "No destination")
+        endMap.visibility = if (d != null) View.VISIBLE else View.GONE
         val tf = if (s?.has("tf") == true) s.optInt("tf", -1) else -1
         val eta = s?.optLong("eta", 0L) ?: 0L
         set(sheetSub, listOfNotNull(

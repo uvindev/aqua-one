@@ -101,7 +101,7 @@ object Share {
  * one that counts (it answers acted ok:false why:"moving"); this only greys buttons.
  */
 object DriveActs {
-    val ANY_SPEED = setOf("home", "status", "brief", "lim", "talk", "mute")
+    val ANY_SPEED = setOf("home", "status", "brief", "lim", "talk", "mute", "end") // end: End trip (1.0.4)
     // welcome: LINK.md › 1.0 lists it as parked (the name was typed); without it the Drive tab's guest box never enables.
     val PARKED = setOf("say", "sp", "fuel", "done", "spin", "yt", "welcome")
 
