@@ -67,8 +67,7 @@ class PixelLink(private val c: Context, private val onMessage: (JSONObject) -> U
     @Volatile private var acks = false
     private val cids = CidSet() // the Pixel's act cids: one set across reconnects, as the Pixel resends across one
 
-    private class Pend(val body: String, val first: Long) { var last = first; var n = 0 }
-    private val pending = LinkedHashMap<String, Pend>() // cid → an unacked command; guarded by itself
+    private val pending = LinkedHashMap<String, Resend.Pend>() // cid → an unacked command; guarded by itself
 
     private class Session(val out: OutputStream, val key: ByteArray) {
         var sent = 0L
@@ -109,12 +108,14 @@ class PixelLink(private val c: Context, private val onMessage: (JSONObject) -> U
 
     /**
      * A car → Pixel command (listen, ask, look, msg_read, msg_reply, crash_cancel, media; LINK.md › Command ids) with a
-     * fresh cid, resent with the same cid until acked (Fast link on). False with no session: the caller falls back.
+     * fresh cid (or the cid [j] already carries: a retry the Pixel must run at most once), resent with the same cid until
+     * acked (Fast link on). False with no session: the caller falls back.
+     * [expired] runs on the writer thread if the resend window closes without an ack (crash_cancel is owed again).
      */
-    fun command(j: JSONObject): Boolean {
-        val cid = hex(ByteArray(8).also(SecureRandom()::nextBytes))
+    fun command(j: JSONObject, expired: (() -> Unit)? = null): Boolean {
+        val cid = j.optString("cid").ifEmpty { hex(ByteArray(8).also(SecureRandom()::nextBytes)) }
         val body = j.put("cid", cid).toString()
-        synchronized(pending) { pending[cid] = Pend(body, SystemClock.elapsedRealtime()) } // before the write: an ack can't beat it
+        synchronized(pending) { pending[cid] = Resend.Pend(body, SystemClock.elapsedRealtime(), expired) } // before the write: an ack can't beat it
         if (!send(body)) { synchronized(pending) { pending.remove(cid) }; return false }
         writer.removeCallbacks(resend); writer.postDelayed(resend, 250)
         return true
@@ -124,16 +125,11 @@ class PixelLink(private val c: Context, private val onMessage: (JSONObject) -> U
     private val resend = object : Runnable {
         override fun run() {
             val now = SystemClock.elapsedRealtime()
-            val again = fast() && acks && session != null
-            synchronized(pending) {
-                val it = pending.values.iterator()
-                while (it.hasNext()) {
-                    val p = it.next()
-                    if (Resend.over(p.first, p.n, now)) it.remove()
-                    else if (again && Resend.due(p.first, p.last, p.n, now)) { p.n++; p.last = now; send(p.body) }
-                }
-                if (pending.isNotEmpty()) writer.postDelayed(this, 250)
+            val again = Resend.may(fast(), session != null, acks)
+            val gone = synchronized(pending) {
+                Resend.tick(pending, again, now) { send(it) }.also { if (pending.isNotEmpty()) writer.postDelayed(this, 250) }
             }
+            gone.forEach { it.expired?.invoke() }
         }
     }
 
@@ -191,6 +187,8 @@ class PixelLink(private val c: Context, private val onMessage: (JSONObject) -> U
                     if (!secret(c).contentEquals(secret)) return@use // re-paired during the handshake: the old secret proves nothing now
                     val sess = Session(out, sessionKey(secret, nCar, nPixel))
                     vision.reset() // this session's Pixel may not run Vision: no "Vision paused" until its first objs
+                    // This session's Pixel may be another app or a rebooted one: no resends until it shows it acks, no old clock offset.
+                    acks = false; clock.reset()
                     session = sess
                     device = ok.optString("device", "Pixel").take(40)
                     connected = true; state = "connected to $device"

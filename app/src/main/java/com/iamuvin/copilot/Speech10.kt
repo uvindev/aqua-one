@@ -20,15 +20,21 @@ object SpeechRules {
 
     /**
      * Whether [next] cuts the line playing. On: safety cuts any other level; a safety line waits for another safety line
-     * (fatigue, then the nearest stop; "Test." then the alert), navigation waits for the current line, chat never cuts.
+     * (fatigue, then the nearest stop; "Test." then the alert); navigation cuts chat (a long answer must not hold a turn
+     * past the junction) and waits for safety or another turn; chat never cuts.
      */
-    fun interrupts(next: Int, cur: Int, on: Boolean) = if (on) next == SAFETY && cur != SAFETY else next > cur
+    fun interrupts(next: Int, cur: Int, on: Boolean) =
+        if (on) (next == SAFETY && cur != SAFETY) || (next == TURN && cur < SAFETY) else next > cur
+
+    /** Whether a waiting line goes because a newer turn instruction ([newestTurn], its queue time) waits: the older one is out of date. */
+    fun superseded(prio: Int, at: Long, newestTurn: Long?) = prio == TURN && newestTurn != null && at < newestTurn
 
     /** Whether a cut line is said again from the start: the greeting, and (on) a turn instruction, which is never dropped. */
     fun requeue(cut: Int, on: Boolean) = cut == GREET || (on && cut == TURN)
 
     /**
-     * Whether a line that has waited [waited] ms is dropped. Safety after 10 s, turns never. On: chat after 8 s, except
+     * Whether a line that has waited [waited] ms is dropped. Safety after 10 s, turns never by age (a newer one
+     * supersedes it, [superseded]). On: chat after 8 s, except
      * while the start-up greeting is owed ([greeting]): then chat waits behind the briefing as before (updates 45 s, the
      * greeting itself never). The caller counts the wait from the end of the start-up greeting at the earliest.
      */

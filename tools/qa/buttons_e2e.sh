@@ -25,12 +25,14 @@ alive() { $A shell pidof $APP >/dev/null && ! $A logcat -d -s AndroidRuntime:E |
 waitfor() { local i; for i in $(seq $(($1 * 2))); do eval "$2" && return 0; sleep 0.5; done; return 1; } # <s> <expr>
 # logq <from line> <python expression>: what the car sent since that line (as in link_e2e). S snaps, A acted, T(type).
 logq() { "$PY" -I - "$L" "$1" "$2" <<'EOP'
-import json, sys
+import json, re, sys
 R = []
 for l in open(sys.argv[1]).read().splitlines()[int(sys.argv[2]):]:
     try: R.append(json.loads(l))
     except ValueError: pass
 S = [o["snap"] for o in R if o.get("t") == "snap"]; A = [o for o in R if o.get("t") == "acted"]; T = lambda t: [o for o in R if o.get("t") == t]
+C = lambda t: [{k: v for k, v in o.items() if k != "cid"} for o in T(t)]  # 1.0.0 final: lines of a type without their cid (as in link_e2e)
+cidok = lambda t: len(T(t)) > 0 and all(re.fullmatch("[0-9a-f]{16}", str(o.get("cid", ""))) for o in T(t))  # each carries a 16-hex cid
 try: sys.exit(0 if eval(sys.argv[3]) else 1)  # only this script's own literal checks
 except Exception as e: print("  logq:", type(e).__name__, e); sys.exit(1)
 EOP
@@ -128,7 +130,7 @@ ctl "clock long-press: System opens" clock "started 'cmp=$APP/.SystemActivity'" 
 ctl "voice pill: listen goes to the Pixel, the heard question is answered" voice "logq \$MARK 'len(T(\"listen\")) == 1' && say | grep -q \"say: It's \""
 reset; inject '{"t":"msg","id":"0a0b0c0d0e0f","from":"Nimal","app":"WhatsApp"}'
 waitfor 8 "isvis turn"
-ctl "turn card (message chip): msg_read with the message id" turn "logq \$MARK 'T(\"msg_read\") == [{\"t\": \"msg_read\", \"id\": \"0a0b0c0d0e0f\"}]'"
+ctl "turn card (message chip): msg_read with the message id" turn "logq \$MARK 'C(\"msg_read\") == [{\"t\": \"msg_read\", \"id\": \"0a0b0c0d0e0f\"}] and cidok(\"msg_read\")'"
 
 echo "== Rail"
 ctl "rail Flight: the in-flight screen" railFlight "isvis flight && ! isvis boarding"
@@ -160,10 +162,13 @@ done
 # CarPlay takes the player's only Wi-Fi radio: online, a tap shows a warning with Open CarPlay; with no phone link app, a line.
 # It must never start here (Close only, never button1). Android Auto (gearhead) is installed but its label matches no PHONE_LINK word.
 more; N=$(mark)
+# Only starts made by Aqua One count: another app's own prompt (YouTube's update screen after More Cinema) is not ours.
+AUID=$($A shell cmd package list packages -U "$APP" | sed -n "s/^package:$APP uid://p" | tr -d '\r')
 if tap moreCarPlay; then sleep 3
+  f0=$fail
   check "More CarPlay: resolves only (the warning sheet, or no phone link app), nothing outside Aqua One started" \
-    "! $A logcat -d | grep 'START u0' | grep -qv 'cmp=$APP/' && { title CarPlay || say | grep -q \"can't find a phone link app\"; } && alive" ||
-    { echo "  starts:"; $A logcat -d | grep 'START u0' | sed 's/^/    /'; echo "  said:"; say | sed 's/^/    /'; } # a failure shows why
+    "! $A logcat -d | grep 'START u0' | grep -E \"from uid $AUID([^0-9]|\\$)\" | grep -qv 'cmp=$APP/' && { title CarPlay || say | grep -q \"can't find a phone link app\"; } && alive"
+  [ "$fail" = "$f0" ] || { echo "  starts:"; $A logcat -d | grep 'START u0' | sed 's/^/    /'; echo "  said:"; say | sed 's/^/    /'; } # a failure shows why
 else check "More CarPlay (not visible)" false; fi; snap moreCarPlay
 
 echo "== Apps"

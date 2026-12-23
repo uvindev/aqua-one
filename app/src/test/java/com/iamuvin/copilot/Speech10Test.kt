@@ -22,8 +22,10 @@ class Speech10Test {
     @Test fun interrupts() {
         for (cur in listOf(INFO, GREET, TURN)) assertTrue(SpeechRules.interrupts(SAFETY, cur, true))
         assertFalse(SpeechRules.interrupts(SAFETY, SAFETY, true)) // fatigue then the nearest stop: the second waits
-        assertFalse(SpeechRules.interrupts(TURN, INFO, true)) // navigation waits for the current line
-        assertFalse(SpeechRules.interrupts(TURN, GREET, true))
+        assertTrue(SpeechRules.interrupts(TURN, INFO, true)) // navigation cuts chat: a long answer never holds a turn
+        assertTrue(SpeechRules.interrupts(TURN, GREET, true))
+        assertFalse(SpeechRules.interrupts(TURN, SAFETY, true)) // ...but waits for a safety line
+        assertFalse(SpeechRules.interrupts(TURN, TURN, true)) // ...and for the turn playing
         assertFalse(SpeechRules.interrupts(INFO, INFO, true))
         assertFalse(SpeechRules.interrupts(GREET, INFO, true))
         assertTrue(SpeechRules.interrupts(TURN, SAFETY, false)) // off: the old order
@@ -38,9 +40,21 @@ class Speech10Test {
         // Queued behind the owed start-up briefing: kept (as before), so a once-only line isn't lost.
         assertFalse(SpeechRules.stale(INFO, 20_000, greeting = true, on = true))
         assertFalse(SpeechRules.stale(GREET, 60_000, greeting = true, on = true))
-        assertFalse(SpeechRules.stale(TURN, 600_000, greeting = false, on = true)) // navigation is never dropped
+        assertFalse(SpeechRules.stale(TURN, 600_000, greeting = false, on = true)) // navigation is never dropped by age...
         assertTrue(SpeechRules.stale(SAFETY, 10_001, greeting = false, on = true))
         assertFalse(SpeechRules.stale(INFO, 20_000, greeting = false, on = false)) // off: 45 s
+    }
+
+    @Test fun newerTurnSupersedesOlder() {
+        // ...a newer turn instruction does it: "In 200 m, turn left" (queued at 1000) goes once "Turn left now" (2000) waits.
+        assertTrue(SpeechRules.superseded(TURN, 1000, 2000))
+        assertFalse(SpeechRules.superseded(TURN, 2000, 2000)) // the newest itself stays
+        assertFalse(SpeechRules.superseded(TURN, 1000, null)) // no turn waiting
+        for (p in listOf(INFO, GREET, SAFETY)) assertFalse(SpeechRules.superseded(p, 1000, 2000)) // only turns supersede turns
+        // A queue as pump() keeps it: the old turn, a chat line and the new turn; only the old turn goes.
+        val q = listOf(TURN to 1000L, INFO to 1500L, TURN to 2000L)
+        val newest = q.filter { it.first == TURN }.maxOf { it.second }
+        assertEquals(listOf(INFO to 1500L, TURN to 2000L), q.filterNot { SpeechRules.superseded(it.first, it.second, newest) })
     }
 
     @Test fun inCall() {

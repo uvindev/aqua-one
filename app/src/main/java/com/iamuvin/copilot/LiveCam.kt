@@ -18,15 +18,22 @@ import java.security.SecureRandom
  * video roles and the "aqua-video-v1" key, then sealed binary frames decoded by MediaCodec onto [surface]. Every frame
  * is fed to the decoder (a skipped access unit would smear the picture until the next keyframe); of the decoded ones
  * only the newest is rendered. A decode error or a full decoder resets it and asks for a keyframe (0x03). [stop] closes
- * the socket, and the reader thread releases the decoder. Nothing is stored or logged but the decoder and the reason.
+ * the socket and waits (at most 500 ms) for the reader thread to release the decoder, so the codec is done with
+ * [surface] before surfaceDestroyed returns. Ended on its own (refused, dropped, no decoder), [onEnd] gets the reason
+ * on the reader thread. Nothing is stored or logged but the decoder and the reason.
  */
-class LiveCam(private val ctx: Context, private val link: PixelLink, private val surface: Surface) {
+class LiveCam(private val ctx: Context, private val link: PixelLink, private val surface: Surface, private val onEnd: (String) -> Unit) {
     @Volatile private var sock: Socket? = null
     @Volatile private var stopped = false
+    private var thread: Thread? = null
 
-    fun start() = Thread(::run, "live-cam").start()
+    fun start() { thread = Thread(::run, "live-cam").also { it.start() } }
 
-    fun stop() { stopped = true; try { sock?.close() } catch (e: Exception) { } }
+    fun stop() {
+        stopped = true
+        try { sock?.close() } catch (e: Exception) { }
+        try { thread?.join(500) } catch (e: InterruptedException) { }
+    }
 
     private fun run() {
         var codec: MediaCodec? = null
@@ -102,6 +109,7 @@ class LiveCam(private val ctx: Context, private val link: PixelLink, private val
             try { codec?.release() } catch (e: Exception) { }
             sock = null
             Log.i(MainActivity.TAG, "video: $why")
+            if (!stopped) onEnd(why)
         }
     }
 

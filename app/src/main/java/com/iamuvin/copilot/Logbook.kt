@@ -59,10 +59,6 @@ object Logbook {
 
     fun tripRunning(c: Context) = p(c).contains("trip")
 
-    private var pendingGpx: java.io.File? = null
-    /** The finished trip's GPX, once, for sending after its report. */
-    fun takeGpx(): java.io.File? = pendingGpx.also { pendingGpx = null }
-
     private fun bumpTrip(c: Context, key: String, by: Double) {
         val trip = cached(c, "trip") ?: return // only during a trip
         putTrip(p(c).edit(), trip.put(key, trip.optDouble(key, 0.0) + by)).apply()
@@ -156,8 +152,11 @@ object Logbook {
         return " $landing, $ph pothole${if (ph == 1) "" else "s"} hit, $rain min of rain."
     }
 
-    /** Ends the current trip. Returns the landing report, or null for no trip or a hop under 200 m. */
-    fun endTrip(c: Context): String? {
+    /**
+     * Ends the current trip. Returns the landing report, or null for no trip or a hop under 200 m. The GPX is built on
+     * the io worker, after the track's last queued points, and handed to [gpxReady] on the main thread, so after the report.
+     */
+    fun endTrip(c: Context, gpxReady: (java.io.File) -> Unit): String? {
         val trip = p(c).getString("trip", null)?.let { JSONObject(it) } ?: return null
         p(c).edit().remove("trip").apply()
         val m = trip.optDouble("m")
@@ -165,8 +164,8 @@ object Logbook {
         val secs = ((trip.optLong("t1") - trip.optLong("t0")) / 1000).coerceAtLeast(0)
         trip.put("secs", secs)
         p(c).edit().putString("last_trip", trip.toString()).apply()
-        try { io.submit {}.get(2, java.util.concurrent.TimeUnit.SECONDS) } catch (e: Exception) { } // the track's last points are on disk first
-        pendingGpx = gpx(c, trip.optLong("t0")) // sent by the caller after the trip report
+        val t0 = trip.optLong("t0")
+        io.execute { gpx(c, t0)?.let { f -> android.os.Handler(android.os.Looper.getMainLooper()).post { gpxReady(f) } } } // one worker: after the appends
         val cost = costPerKm(c)?.let { " Fuel about Rs ${nf((m / 1000 * it).roundToInt())}." }.orEmpty()
         val route = if (trip.has("la0") && trip.has("la1"))
             "\nFrom ${link(trip.optDouble("la0"), trip.optDouble("lo0"))}\nTo ${link(trip.optDouble("la1"), trip.optDouble("lo1"))}" else ""

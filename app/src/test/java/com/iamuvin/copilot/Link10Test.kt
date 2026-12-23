@@ -29,6 +29,10 @@ class Link10Test {
         assertEquals(10L, c.rttMs); assertEquals(11, c.count)
         assertEquals(10, c.recent(20).size); assertEquals(listOf(10L, 10L), c.recent(2))
         assertEquals(0L, ClockSync.median(emptyList()))
+        c.reset() // a new session: a rebooted Pixel's clock, nothing old used
+        assertEquals(-1L, c.rttMs); assertEquals(0L, c.offsetMs); assertEquals(0, c.count); assertEquals(0, c.recent(10).size)
+        c.pong(ts = 1000, px = 5_000, now = 1020)
+        assertEquals(3_990L, c.offsetMs) // the first new pong alone, not the median with the old offsets
     }
 
     @Test fun cidSetRunsOnceKeepsLast64() {
@@ -51,6 +55,37 @@ class Link10Test {
         var l2 = 0L; var n2 = 0; val at2 = mutableListOf<Long>()
         for (now in 0L..6000L step 250L) if (now >= 3000 && Resend.due(0, l2, n2, now)) { n2++; l2 = now; at2 += now }
         assertEquals(listOf(3000L, 4250L), at2) // the window still closes at 5 s
+    }
+
+    @Test fun resendGate() {
+        // Only with Fast link on, a session, and a Pixel that has shown it acks (acks is reset at each new session).
+        assertTrue(Resend.may(fast = true, session = true, acks = true))
+        assertFalse(Resend.may(fast = true, session = true, acks = false)) // an older Pixel would run each resend
+        assertFalse(Resend.may(fast = true, session = false, acks = true)) // no session: nothing goes
+        assertFalse(Resend.may(fast = false, session = true, acks = true))
+    }
+
+    /** PixelLink's 250 ms ticks over one command sent at 0; [again] says per tick whether the gate is open. */
+    private fun run(again: (Long) -> Boolean, ackAt: Long = -1): Triple<List<Long>, Int, Boolean> {
+        var expired = 0
+        val pending = linkedMapOf("c" to Resend.Pend("{\"t\":\"crash_cancel\"}", 0) { expired++ })
+        val sent = mutableListOf<Long>()
+        for (now in 250L..6000L step 250L) {
+            if (now == ackAt) pending.remove("c") // the reader thread's ack
+            Resend.tick(pending, again(now), now) { sent += now }.forEach { it.expired?.invoke() }
+        }
+        return Triple(sent, expired, pending.isEmpty())
+    }
+
+    @Test fun resendTicks() {
+        // Gate open, never acked: three resends, then it expires (crash_cancel is owed again, sent at the next link up).
+        assertEquals(Triple(listOf(1250L, 2500L, 3750L), 1, true), run({ true }))
+        // Never shown acks, or no session the whole time: no resend at all, and the window still closes at 5 s, unacked.
+        assertEquals(Triple(emptyList<Long>(), 1, true), run({ false }))
+        // The gate opens at 3 s (a new session's first pong): the resend goes then.
+        assertEquals(listOf(3000L, 4250L), run({ it >= 3000 }).first)
+        // Acked at 2 s: no more resends and no expiry (crash_cancel is not owed again).
+        assertEquals(Triple(listOf(1250L), 0, true), run({ true }, ackAt = 2000))
     }
 
     @Test fun sameActFromAnySourceRunsOnceWithin3s() {

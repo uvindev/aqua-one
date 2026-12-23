@@ -958,12 +958,14 @@
                         </LinearLayout>
                     </LinearLayout>
                 </LinearLayout>
-                <!-- The Pixel was linked before but isn't here 20 s after start: one tap opens the Wi-Fi panel. -->
+                <!-- The Pixel was linked before but isn't here 20 s after start: one tap opens the Wi-Fi panel. Linked and parked:
+                     "Live camera: tap to view". The right column's width, at its foot (the map stops above it), so the
+                     apps card's second row stays tappable. -->
                 <TextView
                     android:id="@+id/connectPixel"
-                    android:layout_width="match_parent"
+                    android:layout_width="320dp"
                     android:layout_height="64dp"
-                    android:layout_gravity="bottom"
+                    android:layout_gravity="bottom|end"
                     android:background="@drawable/bg_connect_card"
                     android:drawableStart="@drawable/ic_rail_home"
                     android:drawablePadding="16dp"

@@ -23,6 +23,9 @@ class ClockSync(private val n: Int = 8) {
     @Volatile var count = 0
         private set
 
+    /** A new session: its Pixel may have rebooted (a new clock), so nothing from the old one is used. */
+    @Synchronized fun reset() { offs.clear(); rtts.clear(); rttMs = -1L; offsetMs = 0L; count = 0 }
+
     @Synchronized fun pong(ts: Long, px: Long, now: Long) {
         val rtt = now - ts
         if (rtt < 0 || rtt > 60_000) return
@@ -72,6 +75,27 @@ object Resend {
 
     fun due(first: Long, last: Long, n: Int, now: Long) = !over(first, n, now) && now - last >= GAP_MS
     fun over(first: Long, n: Int, now: Long) = n >= MAX || now - first >= WINDOW_MS
+
+    /** Whether a tick may resend: Fast link on, a session, and a Pixel that has shown it acks (an older one would run each resend). */
+    fun may(fast: Boolean, session: Boolean, acks: Boolean) = fast && session && acks
+
+    /** A command waiting for its ack (PixelLink's pending, by cid); [expired] runs if its window closes unacked. */
+    class Pend(val body: String, val first: Long, val expired: (() -> Unit)? = null) { var last = first; var n = 0 }
+
+    /**
+     * One 250 ms tick over [pending] (an ack removes its entry first): what is [due] goes again through [send] when [again]
+     * ([may]); what is [over] leaves and is returned, unacked, for its [Pend.expired]. The caller holds the map's lock.
+     */
+    fun tick(pending: MutableMap<String, Pend>, again: Boolean, now: Long, send: (String) -> Unit): List<Pend> {
+        val gone = mutableListOf<Pend>()
+        val it = pending.values.iterator()
+        while (it.hasNext()) {
+            val p = it.next()
+            if (over(p.first, p.n, now)) { it.remove(); gone += p }
+            else if (again && due(p.first, p.last, p.n, now)) { p.n++; p.last = now; send(p.body) }
+        }
+        return gone
+    }
 }
 
 /** The same act (a + q) from any source (Pixel, Telegram, Mini App) runs once within [windowMs]. Main thread. */

@@ -47,6 +47,7 @@ import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.Looper
 import android.os.PowerManager
 import android.os.Process
@@ -104,7 +105,7 @@ class MainActivity : Activity() {
     private lateinit var tts: TextToSpeech
     private var ttsReady = false
     // ---- Speech queue: one line at a time, by priority (see speak()) ----
-    private class Line(val text: String, val id: String, val prio: Int, val at: Long, val uid: String)
+    private class Line(val text: String, val id: String, val prio: Int, val at: Long, val uid: String, val again: Boolean = false) // again: put back after a cut
     private val lines = mutableListOf<Line>()
     private var speaking: Line? = null
     private var lineSeq = 0
@@ -508,7 +509,7 @@ class MainActivity : Activity() {
     // The co-pilot pill shows whenever no Aqua One screen is visible (CarPlay, Maps, any app); see tick.
     override fun onStart() { super.onStart(); ownScreens++; mapStarted = true; mapView?.onStart() }
     override fun onStop() { ownScreens--; mapStarted = false; mapView?.onStop(); super.onStop() }
-    override fun onPause() { closeLive("left the cockpit"); resumed = false; unlockWifi(); mapView?.onPause(); android.view.Choreographer.getInstance().removeFrameCallback(frames); super.onPause() }
+    override fun onPause() { closeLive("left the cockpit"); resumed = false; mapView?.onPause(); android.view.Choreographer.getInstance().removeFrameCallback(frames); super.onPause() }
 
     /** Part 3 jank meter (System › Features › Jank meter): every frame callback while resumed; no allocation per frame. */
     private val jank = Jank()
@@ -531,7 +532,8 @@ class MainActivity : Activity() {
     private var wifiMode = "none" // what the platform last let us hold: "low latency + high perf"
 
     /**
-     * Part 1: Wi-Fi locks while the cockpit is resumed and the screen is on, released at ACC off and onPause. Both are
+     * Part 1: Wi-Fi locks taken when the cockpit resumes or the car comes on with the screen on, kept while Maps or CarPlay is in front (the
+     * link runs while driving), released at ACC off and onDestroy. Both are
      * taken: low latency (API 29+) and high perf (the fallback). Logged: which the platform let us hold; isHeld is all the
      * API tells, so whether the radio really runs in low-latency mode is [UNVERIFIED] on the player.
      */
@@ -552,7 +554,7 @@ class MainActivity : Activity() {
     private fun unlockWifi() {
         if (wifiLocks.isEmpty()) return
         wifiLocks.forEach { try { it.release() } catch (e: Exception) { } }
-        wifiLocks = emptyList(); wifiLock = "$wifiMode, released (cockpit not in front)" // the accepted mode stays readable from System
+        wifiLocks = emptyList(); wifiLock = "$wifiMode, released (ACC off)" // the accepted mode stays readable from System
         Log.i(TAG, "wifi lock: released")
     }
 
@@ -584,7 +586,7 @@ class MainActivity : Activity() {
         getSystemService(BluetoothManager::class.java)?.adapter?.let { bt -> btProxies.forEach { (p, proxy) -> bt.closeProfileProxy(p, proxy) } }
         Ears.stop()
         carSpeed.stop()
-        link.stop(); pixelDown(); unlockWifi()
+        link.stop(); pixelDown(); unlockWifi(); probeThread.quitSafely()
         unregisterReceiver(naviSpeed)
         mapView?.onDestroy()
         tts.shutdown()
@@ -706,7 +708,7 @@ class MainActivity : Activity() {
         val deadline = SystemClock.elapsedRealtime() + 20_000 // the iPhone reconnects 5-20 s after ACC on
         fun go() {
             if (isDestroyed) return
-            if (!ownerPhone() && kmh < MOVING_KMH && SystemClock.elapsedRealtime() < deadline) { ui.postDelayed({ go() }, 500); return }
+            if (!phoneUp && kmh < MOVING_KMH && SystemClock.elapsedRealtime() < deadline) { ui.postDelayed({ go() }, 500); return }
             val mic = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
             val ask = Ears.ready && mic && kmh < MOVING_KMH // never open the mic for a question while moving
             askWhenReady = !ask && mic && !Ears.state.startsWith("failed") // the model is still loading: ask once it's in
@@ -722,7 +724,7 @@ class MainActivity : Activity() {
      */
     private fun briefing(ask: Boolean): String {
         val name = prefs.getString("name", "").orEmpty()
-        val phone = ownerPhone()
+        val phone = phoneUp // the probe's last read: no binder call on the main thread
         val lines = mutableListOf(
             // Uvin's rule (2026-12-02): the greeting always says the owner's name, phone connected or not.
             (if (name.isNotBlank()) "${greetWord()}, $name." else "${greetWord()}.") + " Welcome aboard IAMUVIN Airlines, flight ${spokenFlight()}. It's ${timeNow()}.",
@@ -821,7 +823,8 @@ class MainActivity : Activity() {
                 })
             }
             breakCheck(el)
-            callNow = inCall()
+            val px = btProxies.toList(); val dot = prefs.getBoolean("conn_dot", true)
+            probe.removeCallbacksAndMessages(null); probe.post { probeNow(px, dot) } // binder reads off the main thread (one waiting at most); the tick reads the last results
             updateGlance()
             applyNight()
             updateStatus()
@@ -1111,7 +1114,6 @@ class MainActivity : Activity() {
 
     /** A real speed reading: a GPS fix with speed. */
     private fun onSpeed(v: Float) {
-        if (v.roundToInt() > 0) closeLive("moving") // the moment the speed shown goes above 0
         speedKnown = true
         gauge.alpha = 1f
         speedAt = SystemClock.elapsedRealtime()
@@ -1139,11 +1141,15 @@ class MainActivity : Activity() {
         gauge.setLimit(limit())
         gaugeBig.setLimit(limit())
         updateGlance()
+        // The moment the speed shown goes above 0. Posted: the views above have scheduled a frame (its sync barrier holds this
+        // message), so the moving number draws before closeLive waits for the decoder (LiveCam.stop, up to 500 ms).
+        if (v.roundToInt() > 0 && liveBox != null) ui.post { closeLive("moving") }
     }
 
     /** No fresh reading for 3 s: show "—", never 0 when the speed isn't known. */
     private fun speedUnknown() {
         speedKnown = false
+        closeLive("speed unknown") // the view is parked only, and parked needs a known 0 (LINK.md › Live camera view)
         // kmh and stage.moving keep the last real reading: a GPS dropout under a flyover is not a stop (rule 5 fails closed)
         speed.text = "—" // one dash: unknown, never a made-up 0
         speedBig.text = "—"
@@ -1417,7 +1423,8 @@ class MainActivity : Activity() {
 
     /**
      * Speech, one line at a time, in three levels (1.0.0 final, SpeechRules): safety (3) cuts any other line; navigation,
-     * a turn instruction (4), waits for the line playing and is never dropped (a cut one is said again); chat, the
+     * a turn instruction (4), cuts chat, waits for safety or another turn, and is never dropped by age (a cut one is said
+     * again) but goes once a newer turn instruction waits; chat, the
      * greeting and "Where to?" (2) before updates and replies (1), is dropped after 8 s in the queue (not while the
      * start-up greeting is owed) and never starts in a phone call. A cut greeting is said again in full. While the mic is
      * open only turn instructions speak; other lines wait 3 s after Google Maps changes its instruction. Speech levels off:
@@ -1449,9 +1456,12 @@ class MainActivity : Activity() {
         val on = prefs.getBoolean("speech_levels", true)
         // Chat ages from the end of the start-up greeting at the earliest: what queued behind the briefing still speaks.
         lines.removeAll { SpeechRules.stale(it.prio, now - maxOf(it.at, greetDoneAt), now < greetBy, on) }
+        // A newer turn instruction supersedes an older one still waiting (queued, cut and said again, or put back after the mic).
+        val newestTurn = lines.filter { it.prio == P_TURN }.maxOfOrNull { it.at }
+        lines.removeAll { SpeechRules.superseded(it.prio, it.at, newestTurn) }
         if (!ttsReady || lines.isEmpty()) return
         val wait = CarListener.mapsChangedAt + 3000 - now
-        val call = on && lines.any { it.prio < P_SAFETY } && inCall() // chat waits out a call; the 1 s tick pumps again
+        val call = on && lines.any { it.prio < P_SAFETY } && callNow // chat waits out a call (the probe's last read); the 1 s tick pumps again
         // Most important first, then the oldest. stopListening() and the tick pump again for what waits.
         val next = lines.filter { SpeechRules.may(it.prio, listening, wait > 0, call, on) }
             .maxWithOrNull(compareBy<Line>({ SpeechRules.rank(it.prio, on) }, { -it.at }))
@@ -1459,7 +1469,7 @@ class MainActivity : Activity() {
         val cur = speaking
         if (cur != null) {
             if (!SpeechRules.interrupts(next.prio, cur.prio, on)) return // finished() pumps again
-            if (SpeechRules.requeue(cur.prio, on)) lines += Line(cur.text, cur.id, cur.prio, cur.at, "${cur.id}#${++lineSeq}") // said again in full
+            if (SpeechRules.requeue(cur.prio, on)) lines += Line(cur.text, cur.id, cur.prio, cur.at, "${cur.id}#${++lineSeq}", again = true) // said again in full
         }
         lines.remove(next)
         play(next)
@@ -1470,11 +1480,11 @@ class MainActivity : Activity() {
 
     /**
      * A phone call is up (chat waits): the hands-free client's current calls when readable (a hidden API, read by
-     * reflection; [UNVERIFIED] on the player), and the audio mode either way.
+     * reflection; [UNVERIFIED] on the player), and the audio mode either way. The probe thread only ([probeNow]).
      */
-    private fun inCall(): Boolean {
+    private fun inCall(proxies: List<Pair<Int, BluetoothProfile>>): Boolean {
         var calls = 0
-        val hfp = btProxies.firstOrNull { it.first == 16 }?.second
+        val hfp = proxies.firstOrNull { it.first == 16 }?.second
         if (hfp != null && callSource != "audio mode") try {
             val devices = hfp.connectedDevices
             if (devices.isNotEmpty()) {
@@ -1505,7 +1515,8 @@ class MainActivity : Activity() {
                 .setAudioAttributes(speechAttrs).build().also { focusGranted = audio.requestAudioFocus(it) }
         }
         // A captain's announcement opens with the cabin bell, then the voice once the strike has rung (Uvin, 1.0).
-        if (l.id == GREET || l.id == FLIGHT || l.id == CABIN || l.id == WELCOME) { bell(); ui.postDelayed({ say(l) }, BELL_LEAD_MS) } else say(l)
+        // Said again after a cut (a turn in the first minute): no second bell.
+        if (!l.again && (l.id == GREET || l.id == FLIGHT || l.id == CABIN || l.id == WELCOME)) { bell(); ui.postDelayed({ say(l) }, BELL_LEAD_MS) } else say(l)
     }
 
     private fun say(l: Line) {
@@ -1962,10 +1973,10 @@ class MainActivity : Activity() {
         songSub.text = sub; songSub2.text = sub
         val cover = m?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART) ?: m?.getBitmap(MediaMetadata.METADATA_KEY_ART)
         // The art changes only with the track (every playback change brings a new copy of the same bitmap): set once, and
-        // a new cover crossfades over the last one in 200 ms (Part 2: the one animation besides the speed, at any speed).
+        // a new cover crossfades over the last one in 200 ms, parked only (Part 2; CLAUDE.md rule 5: nothing else animates while moving).
         val key = "$title|$artist|${m?.getString(MediaMetadata.METADATA_KEY_ALBUM)}|${cover != null}"
         if (key != artKey) {
-            val fade = cover != null && artCover && prefs.getBoolean("art_fade", false) // off until checked on the player (no media session on the emulator)
+            val fade = cover != null && artCover && kmh < MOVING_KMH && prefs.getBoolean("art_fade", false) // off until checked on the player (no media session on the emulator)
             artKey = key; artCover = cover != null
             // Once per track, at display size: the shorter side to the bigger box's 120 dp (centerCrop), never larger than it came.
             // ponytail: scaled on the main thread, a few ms once per track; move to a worker if Diagnostics › Jank shows it.
@@ -2099,25 +2110,45 @@ class MainActivity : Activity() {
         if (v.tag != level) { v.tag = level; v.setCompoundDrawablesRelativeWithIntrinsicBounds(when (level) { 0 -> R.drawable.bg_dot_green; 1 -> R.drawable.bg_dot_amber; 2 -> R.drawable.bg_dot_red; else -> R.drawable.bg_dot_grey }, 0, 0, 0) }
     }
 
-    private var btAudioWas: Int? = null // the profile that listed the A2DP device, logged when it changes (never the name)
+    @Volatile private var btAudioWas: Int? = null // the profile that listed the A2DP device, logged when it changes (never the name)
+    @Volatile private var btName: String? = null // the A2DP device's name (shown, never logged), null: none
+    @Volatile private var wifiBand: String? = null
+    @Volatile private var wifiSpeed = -1
+    @Volatile private var phoneUp = false // ownerPhone() from the probe, for the cockpit's Phone tile
+
+    // Binder calls into system_server (Bluetooth, Wi-Fi, the call state) run here, never on the main thread (16 ms).
+    private val probeThread = HandlerThread("aqua-probe").apply { start() }
+    private val probe = Handler(probeThread.looper)
 
     /**
-     * Part 1: System › Diagnostics › Connections and the cockpit's one dot, every second from [cockpit]. Bluetooth audio is
-     * the A2DP sink (profile 11, the player's) or A2DP (2), whichever lists a device; its name is shown, never logged.
+     * Once a second from the tick, on the probe thread: the call state ([callNow]), the owner's phone ([phoneUp], the
+     * Phone tile), Bluetooth audio, and with the Connections dot on (its only reader) the Wi-Fi band for [connectionsNow].
+     * Bluetooth audio is the A2DP sink (profile 11, the player's) or A2DP (2), whichever lists a device. [proxies] is the
+     * tick's copy of [btProxies].
      */
     @android.annotation.SuppressLint("MissingPermission") // BLUETOOTH is granted at install on the player's Android 11
+    private fun probeNow(proxies: List<Pair<Int, BluetoothProfile>>, dot: Boolean) {
+        if (isDestroyed) return
+        callNow = inCall(proxies)
+        phoneUp = ownerPhone(proxies)
+        val audio = try { proxies.filter { it.first == 11 || it.first == BluetoothProfile.A2DP }.firstNotNullOfOrNull { (p, x) -> x.connectedDevices.firstOrNull()?.let { p to it } } }
+            catch (e: SecurityException) { null }
+        if (audio?.first != btAudioWas) { btAudioWas = audio?.first; Log.i(TAG, "bluetooth audio: " + (audio?.let { "connected, profile ${it.first}" } ?: "none")) }
+        btName = audio?.let { (try { it.second.name } catch (e: SecurityException) { null }) ?: "connected" } // the self-test reads btAudioWas too
+        if (!dot) return
+        @Suppress("DEPRECATION") // getConnectionInfo: the player is API 30, where NetworkCapabilities carries no WifiInfo
+        val wi = try { applicationContext.getSystemService(WifiManager::class.java)?.connectionInfo } catch (e: Exception) { null }
+        wifiBand = wi?.frequency?.let(Connections::band); wifiSpeed = wi?.linkSpeed ?: -1
+    }
+
+    /** Part 1: System › Diagnostics › Connections and the cockpit's one dot, from [cockpit] with the dot on; no binder call here. */
     private fun connectionsNow(): Int {
         val wall = System.currentTimeMillis()
         val tg = Telegram.linked(this)
         val tgAge = Telegram.lastContactAt.takeIf { it > 0 }?.let { (wall - it) / 1000 }
         val liveAge = Live.sentWall.takeIf { it > 0 }?.let { (wall - it) / 1000 }
-        val audio = try { btProxies.filter { it.first == 11 || it.first == BluetoothProfile.A2DP }.firstNotNullOfOrNull { (p, x) -> x.connectedDevices.firstOrNull()?.let { p to it } } }
-            catch (e: SecurityException) { null }
-        if (audio?.first != btAudioWas) { btAudioWas = audio?.first; Log.i(TAG, "bluetooth audio: " + (audio?.let { "connected, profile ${it.first}" } ?: "none")) }
-        val btName = audio?.let { (try { it.second.name } catch (e: SecurityException) { null }) ?: "connected" }
-        @Suppress("DEPRECATION") // getConnectionInfo: the player is API 30, where NetworkCapabilities carries no WifiInfo
-        val wi = try { applicationContext.getSystemService(WifiManager::class.java)?.connectionInfo } catch (e: Exception) { null }
-        val band = wi?.frequency?.let(Connections::band)
+        val btName = btName
+        val band = wifiBand
         val rtt = link.clock.rttMs
         connections = listOf(
             "Pixel " + if (!link.connected) "down" else if (rtt >= 0) "$rtt ms" else "up",
@@ -2125,7 +2156,7 @@ class MainActivity : Activity() {
             "Telegram " + if (!tg) "not linked" else tgAge?.let { "reached $it s ago" } ?: "not reached yet",
             "Live " + (liveAge?.let { "sent $it s ago" } ?: "not sent yet") + ", last ${Live.lastResult}",
             "Bluetooth audio " + (btName ?: "none"),
-            "Wi-Fi " + (if (band != null) "$band, ${wi?.linkSpeed} Mbps" else "not joined") + ", lock $wifiLock",
+            "Wi-Fi " + (if (band != null) "$band, $wifiSpeed Mbps" else "not joined") + ", lock $wifiLock",
         ).joinToString(" · ")
         val ok = listOf(online, !tg || (tgAge != null && tgAge < 60), !tg || (liveAge != null && liveAge < 120 && Live.lastOk), btName != null, band != null)
         return Connections.level(prefs.getBoolean("link_paired", false), link.connected, ok)
@@ -2201,10 +2232,9 @@ class MainActivity : Activity() {
         val vp = visionPaused()
         setText(tilePixelL, when { vp -> "Link · Vision paused"; link.connected -> if (pixelChg) "Link · Pixel charging" else "Link · Pixel battery"; dotOn && carPlayWifi -> "CarPlay has the Wi-Fi"
             prefs.getBoolean("link_paired", false) -> "Link down"; else -> "Pixel not linked" })
-        val level = connectionsNow()
-        if (dotOn) connDot(tilePixel, level) else light(tilePixel, link.connected)
+        if (dotOn) connDot(tilePixel, connectionsNow()) else { light(tilePixel, link.connected); connections = "not read (Connections dot off)" }
         // The same card, linked and parked with Live view on: "Live camera: tap to view" (C3; no Road View board exists).
-        liveOffer = link.connected && !glance && kmh.roundToInt() == 0 && prefs.getBoolean("live_view", true)
+        liveOffer = liveOk()
         setText(connectPixel as TextView, if (liveOffer) "Live camera: tap to view" else "Connect the Pixel: tap to join its hotspot")
         val cp = if (liveOffer || prefs.getBoolean("link_paired", false) && !link.connected && !glance && startedAt > 0
             && SystemClock.elapsedRealtime() - startedAt > 20_000) View.VISIBLE else View.GONE
@@ -2216,7 +2246,7 @@ class MainActivity : Activity() {
         setText(tileNet, if (online) "Online" else "Offline")
         setText(tileNetL, if (online) "Internet via $netRoute" else if (Telegram.linked(this)) "Messages wait" else "No internet")
         light(tileNet, online)
-        val phone = ownerPhone()
+        val phone = phoneUp
         setText(tilePhone, if (phone) "iPhone" else "—")
         setText(tilePhoneL, if (phone) "Phone connected" else "No phone")
         light(tilePhone, phone)
@@ -2642,7 +2672,7 @@ class MainActivity : Activity() {
 
     // ---- Aqua One Link: the Pixel 8a (docs/LINK.md) ----------------------------------------------
 
-    private val link by lazy(LazyThreadSafetyMode.NONE) { PixelLink(this, ::onPixel) { up -> Log.i(TAG, "link ${if (up) "up" else "down"}"); if (up) { syncKey = null; syncPlaces = null; startMark("link"); chatSent = null; mockDenied = false; if (crashCancelOwed) cancelCrash(fromPixel = false); linkUp() } else pixelDown(); cockpit() } }
+    private val link by lazy(LazyThreadSafetyMode.NONE) { PixelLink(this, ::onPixel) { up -> Log.i(TAG, "link ${if (up) "up" else "down"}"); if (up) { syncKey = null; syncPlaces = null; startMark("link"); chatSent = null; mockDenied = false; if (crashCancelOwed) { if (crashLeft > 0) cancelCrash(fromPixel = false) else sendCancel() }; linkUp() } else pixelDown(); cockpit() } }
     private val actOnce = ActDedupe() // the same act from any source once within 3 s
     private var wifiBackAt = 0L // elapsedRealtime the Wi-Fi last came back, for the "linked N ms after" log
     private var carPlayWifi = false // CarPlay (the phone-link app) took the Wi-Fi: the link tile says so until it returns
@@ -2655,7 +2685,7 @@ class MainActivity : Activity() {
         if (wifiBackAt > 0) { Log.i(TAG, "link: up ${SystemClock.elapsedRealtime() - wifiBackAt} ms after the Wi-Fi came back"); wifiBackAt = 0L }
         if (selfTestDue && prefs.getBoolean("selftest_auto", true)) {
             selfTestDue = false
-            ui.postDelayed({ if (link.connected && kmh < MOVING_KMH) selfTest() else Log.i(TAG, "self-test: skipped (moving or no link)") }, 30_000)
+            ui.postDelayed({ if (link.connected && speedKnown && kmh < MOVING_KMH) selfTest() else Log.i(TAG, "self-test: skipped (moving, speed unknown or no link)") }, 30_000)
         }
     }
     private var selfTesting = false
@@ -2700,7 +2730,9 @@ class MainActivity : Activity() {
                     val rtts = link.clock.recent((link.clock.count - before).coerceIn(0, SelfTest.PINGS))
                     add(SelfTest.rttOk(rtts), "Pixel round trip", "Pixel round trip: median ${ClockSync.median(rtts)} ms over ${rtts.size} of ${SelfTest.PINGS} pings (pass under ${SelfTest.RTT_MS} ms)")
                 }
-                if (link.connected) {
+                // Parked is checked again here: the round trip took 2 s, and a forced close while moving drops speed and Maps' GPS.
+                if (link.connected && (!speedKnown || kmh >= MOVING_KMH)) add(null, "Reconnect", "Reconnect after a forced close: skipped (moving or speed unknown)")
+                else if (link.connected) {
                     val t0 = SystemClock.elapsedRealtime()
                     link.kick()
                     var down = false; var ms = -1L
@@ -2781,7 +2813,7 @@ class MainActivity : Activity() {
             if (link.send(PixelLink.placesLine(home, p.keys().asSequence().map { it to p.optString(it) }.toList()))) syncPlaces = pk
         }
         val tf = if (routeTo != null && trafficMin >= 0 && el - trafficAt < 15 * 60_000) trafficMin else -1
-        val key = "${kmh >= MOVING_KMH}|${limit()}|${pendingDest != null}|$pendingLabel|$tf|$pk|${Ears.ready}|${muted()}"
+        val key = "${kmh >= MOVING_KMH}|$speedKnown|${limit()}|${pendingDest != null}|$pendingLabel|$tf|$pk|${Ears.ready}|${muted()}"
         if (key != syncKey || el - syncAt >= if (kmh >= MOVING_KMH) 5_000 else 60_000) {
             if (link.send(JSONObject().put("t", "snap").put("snap", snapJson()))) { syncKey = key; syncAt = el }
         }
@@ -2885,24 +2917,25 @@ class MainActivity : Activity() {
     /** The Pixel went away: back to the player's own sources, silently; Google Maps gets the real GPS provider again. */
     // ---- Captain Live and the live camera view (1.0.0 final Part 4, C3) --------------------------------------
 
-    @Volatile private var callNow = false // the 1 s tick's inCall(), for Captain Live on the link's reader thread
+    @Volatile private var callNow = false // the probe's inCall() once a second: pump() and Captain Live (the link's reader thread)
     private val liveRules = CaptainLive() // reader thread only
 
     /** After each objs, on the link's reader thread: the rare line is posted to the main thread, never the objects. */
     private fun captainLive(now: Long) {
-        if (!prefs.getBoolean("captain_live", true)) return
+        if (!prefs.getBoolean("captain_live", true) || !speedKnown) return // a dropout holds kmh: neither moving nor stopped is known
         for (l in liveRules.feed(now, link.vision.at(now), kmh.toDouble(), callNow)) ui.post { if (!isDestroyed) speak(l.text, safety = l.safety) }
     }
 
     private fun visionPaused() = link.connected && prefs.getBoolean("vision_objs", true) && link.vision.paused(SystemClock.elapsedRealtime())
 
-    private var liveOffer = false
+    private var liveOffer = false // [liveOk] at the last cockpit refresh (the card's text and tap)
+    private fun liveOk() = link.connected && !glance && speedKnown && kmh.roundToInt() == 0 && prefs.getBoolean("live_view", true)
     private var liveCam: LiveCam? = null
     private var liveBox: FrameLayout? = null
 
     /** Full screen over the cockpit, made on the first tap (no SurfaceView at cold start); a tap closes it. Parked only. */
     private fun openLive() {
-        if (!liveOffer || liveBox != null) return
+        if (!liveOk() || liveBox != null) return // checked now: liveOffer is up to 1 s old
         val box = FrameLayout(this).apply {
             setBackgroundColor(android.graphics.Color.BLACK)
             contentDescription = "Live camera, tap to close"
@@ -2910,7 +2943,10 @@ class MainActivity : Activity() {
         }
         val sv = android.view.SurfaceView(this)
         sv.holder.addCallback(object : android.view.SurfaceHolder.Callback {
-            override fun surfaceCreated(h: android.view.SurfaceHolder) { if (liveBox === box) liveCam = LiveCam(this@MainActivity, link, h.surface).also { it.start() } }
+            override fun surfaceCreated(h: android.view.SurfaceHolder) {
+                // Ended on its own (refused, dropped, no decoder): the box closes and says why, never a black screen left up.
+                if (liveBox === box) liveCam = LiveCam(this@MainActivity, link, h.surface) { why -> ui.post { if (liveBox === box) closeLive(why, said = true) } }.also { it.start() }
+            }
             override fun surfaceChanged(h: android.view.SurfaceHolder, f: Int, w: Int, ht: Int) {}
             override fun surfaceDestroyed(h: android.view.SurfaceHolder) { liveCam?.stop(); liveCam = null }
         })
@@ -2925,12 +2961,16 @@ class MainActivity : Activity() {
         Log.i(TAG, "video: opened")
     }
 
-    private fun closeLive(why: String) {
+    /** [said]: the stream ended by itself, so the reason shows briefly (parked; never while moving). */
+    private fun closeLive(why: String, said: Boolean = false) {
         val box = liveBox ?: return
         liveBox = null
+        val t0 = SystemClock.elapsedRealtime()
         liveCam?.stop(); liveCam = null
         (root as ViewGroup).removeView(box)
+        Log.i(TAG, "video: stop took ${SystemClock.elapsedRealtime() - t0} ms") // main thread: to check on the player (16 ms)
         Log.i(TAG, "video: view closed ($why)")
+        if (said && kmh < MOVING_KMH) Toast.makeText(this, "Live camera closed: ${if (why == "closed") "the Pixel ended it" else why}", Toast.LENGTH_SHORT).show()
     }
 
     private fun pixelDown() {
@@ -3329,8 +3369,8 @@ class MainActivity : Activity() {
      * the driver's name ("Uvin's iPhone"), and kept in prefs: nothing about the phone is built into the APK.
      */
     @android.annotation.SuppressLint("MissingPermission") // BLUETOOTH is granted at install on the player's Android 11
-    private fun ownerPhone(): Boolean {
-        val devices = try { btProxies.flatMap { it.second.connectedDevices } } catch (e: SecurityException) { return false }
+    private fun ownerPhone(proxies: List<Pair<Int, BluetoothProfile>> = btProxies): Boolean {
+        val devices = try { proxies.flatMap { it.second.connectedDevices } } catch (e: SecurityException) { return false }
         prefs.getString("owner_bt", null)?.let { saved -> if (devices.any { it.address == saved }) return true } // else maybe a new phone
         val name = prefs.getString("name", "").orEmpty().trim()
         if (name.length < 2) return false
@@ -3434,7 +3474,9 @@ class MainActivity : Activity() {
         val j = try { JSONObject(data) } catch (e: Exception) { null }
         val q = clean((j?.opt("q") as? String).orEmpty())
         // 1.0.0 final: the same act (a + q) from any source runs once within 3 s, so a Telegram tap and the same Pixel tap never both run.
-        if (prefs.getBoolean("link_fast", true) && !actOnce.first(j?.optString("a").orEmpty(), q, SystemClock.elapsedRealtime())) { ok("Already done."); return }
+        // A Telegram Confirm is Uvin's own tap on an act that may already be recorded (the Mini App's ask): it is recorded
+        // here too, so the same Pixel act within 3 s doesn't run again, but never refused by the rule itself.
+        if (prefs.getBoolean("link_fast", true) && !actOnce.first(j?.optString("a").orEmpty(), q, SystemClock.elapsedRealtime()) && !(confirmed && from == "Telegram")) { ok("Already done."); return }
         when (j?.optString("a")) {
             "go" -> { val g = Acts.parseGo(q); when {
                 g == null -> no("Type a place to go to.")
@@ -3647,7 +3689,7 @@ class MainActivity : Activity() {
         if (CarListener.turn == null) routeTo = null // trip over and Maps not navigating: stop the route check (a fuel stop keeps it)
         // B3: where a real trip (200 m+) ended, read before Logbook.endTrip removes it; never with a 1970 clock.
         val last = prefs.getString("trip", null)?.let { try { JSONObject(it) } catch (e: Exception) { null } }
-        val report = Logbook.endTrip(this)
+        val report = Logbook.endTrip(this) { Telegram.sendFile(this, it, "Route of this trip (GPX)", "Trips") } // after the report, never before
         report?.let { Telegram.send(this, it, "Trips") }
         if (report != null && last != null && last.has("la1") && clockOk()) saveTripEnd(SmartDest.TripEnd(wallNow(), last.optDouble("la1"), last.optDouble("lo1")))
         // Cinema opened during this stop is for the drive that follows it: only an older opening ends with the trip.
@@ -3656,7 +3698,6 @@ class MainActivity : Activity() {
         Live.force = true // trip over: the Mini App shows it at once
         moveStartAt = 0L
         turbulenceSaid = false; altSaid.clear() // each trip gets its own turbulence and altitude calls
-        Logbook.takeGpx()?.let { Telegram.sendFile(this, it, "Route of this trip (GPX)", "Trips") } // after the report, never before
         speedAlerted = false
         warnedHazards.clear()
         warnedPotholes.clear(); warnedFloods.clear() // each pothole and flood spot once a trip
@@ -3766,7 +3807,9 @@ class MainActivity : Activity() {
 
     private var crashEnd = 0L // elapsedRealtime the Pixel's countdown ends; 0 = none
     private var crashLeft = -1 // seconds left on screen; 0 = the Pixel is sending (Close only); -1 = none
-    private var crashCancelOwed = false // tapped or said while the link was down: sent at the next link up
+    private var crashCancelOwed = false // not acked yet (no link, or its cid expired): sent at the next link up
+    private var cancelBy = 0L // elapsedRealtime the cancelled countdown would have ended: crash_cancel is owed until then
+    private var cancelCid: String? = null // one cid per crash: every retry is the same command, so the Pixel runs it at most once
     private val crashListenNext = Runnable { crashListen() }
 
     /** Once a second while a countdown or its Close screen is up: the number from the Pixel's end time, never a drifting count. */
@@ -3792,7 +3835,7 @@ class MainActivity : Activity() {
         if (crashLeft > 0) return
         crashEnd = SystemClock.elapsedRealtime() + ms.coerceIn(1_000L, 60_000L)
         crashLeft = 60
-        crashCancelOwed = false
+        crashCancelOwed = false; cancelBy = 0L; cancelCid = null // a cancel of an earlier countdown is no longer owed
         crashText.text = "Your Telegram gets a message from the Pixel at 0."
         crashCancel.text = "Cancel"
         hideAnnounce()
@@ -3825,8 +3868,9 @@ class MainActivity : Activity() {
     private fun cancelCrash(fromPixel: Boolean) {
         if (crashLeft < 0) return
         val counting = crashLeft > 0
-        if (counting && !fromPixel && !link.command(JSONObject().put("t", "crash_cancel"))) {
-            crashCancelOwed = true // still counting on the Pixel: say so, keep the screen, send at the next link up
+        if (counting && !fromPixel) cancelBy = crashEnd
+        if (counting && !fromPixel && !sendCancel()) {
+            // still counting on the Pixel: say so, keep the screen, send at the next link up
             speak("I can't reach the Pixel. Cancel it on the Pixel's screen.", safety = true)
             return
         }
@@ -3841,6 +3885,22 @@ class MainActivity : Activity() {
         if (!counting) return
         speak(if (fromPixel) "Crash call cancelled on the Pixel." else "Cancelled. Glad you're all right.", safety = true) // speaks when muted
         Log.i(TAG, "crash: cancelled ${if (fromPixel) "on the Pixel" else "in the car"}")
+    }
+
+    /**
+     * crash_cancel, resent until acked: no session, or a cid whose resend window closes unacked (a half-dead socket),
+     * leaves it owed, sent again now if the link is up or else at the next link up, until the countdown would have ended.
+     * Every retry carries the same cid: one the Pixel already ran (its ack lost) is acked again, never run against a newer
+     * countdown the car hasn't seen.
+     */
+    private fun sendCancel(): Boolean {
+        if (SystemClock.elapsedRealtime() >= cancelBy) { crashCancelOwed = false; return false } // the Pixel's countdown is over
+        val cid = cancelCid ?: PixelLink.hex(ByteArray(8).also(java.security.SecureRandom()::nextBytes)).also { cancelCid = it }
+        val sent = link.command(JSONObject().put("t", "crash_cancel").put("cid", cid)) {
+            ui.post { if (!isDestroyed && SystemClock.elapsedRealtime() < cancelBy) { crashCancelOwed = true; if (link.connected) sendCancel() } }
+        }
+        crashCancelOwed = !sent
+        return sent
     }
 
     /**
@@ -4087,7 +4147,7 @@ class MainActivity : Activity() {
         val off = if (offAt > 0) now - offAt else -1L // -1: no ACC off seen in this process
         offAt = 0L
         link.resume()
-        if (resumed) lockWifi()
+        lockWifi() // also with Maps or CarPlay in front (a same-flight wake never brings the cockpit back); screen off: onResume takes it
         val same = off in 0 until FLAP_MS
         openStart(now, "wake, off " + (if (off < 0) "unknown" else secs(off)) + if (same) ", same flight" else "")
         if (same) {
@@ -4147,7 +4207,7 @@ class MainActivity : Activity() {
             if (startT0 == 0L) return
             link.gatewayAt.takeIf { it >= startT0 }?.let { startMark("gateway", it) }
             Telegram.flushedAt.takeIf { it >= startT0 }?.let { startMark("telegram", it) }
-            if ("phone" !in startMarks && ownerPhone()) startMark("phone")
+            if ("phone" !in startMarks && phoneUp) startMark("phone") // the probe's last read (1 s): no binder call here
             if (SystemClock.elapsedRealtime() - startT0 >= START_WINDOW) closeStart() else ui.postDelayed(this, 250)
         }
     }
@@ -4176,7 +4236,7 @@ class MainActivity : Activity() {
         override fun onStopped() { satsInView = 0; satsUsed = 0 }
     }
 
-    private var speedKnown = false
+    @Volatile private var speedKnown = false // Captain Live reads it on the link's reader thread
     private var gnssSeenAt = 0L
     private var nmeaAt = 0L
     private var carSpeedAt = -60_000L
