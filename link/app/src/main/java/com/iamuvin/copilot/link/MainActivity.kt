@@ -531,7 +531,8 @@ class MainActivity : Activity() {
         val line = noteLine()
         if (line != null) { set(note, line); note.visibility = View.VISIBLE } else note.visibility = View.GONE
         set(muteLabel, if (s?.optBoolean("mu") == true) "Unmute Captain" else "Mute Captain")
-        endDrive.visibility = if (str(s, "d") != null) View.VISIBLE else View.GONE
+        // A destination, or Google Maps navigating without one (a route the car's own Maps search started): End trip ends either.
+        endDrive.visibility = if (str(s, "d") != null || str(s, "nav") != null) View.VISIBLE else View.GONE
         val pl = places().map { it.first }.filter { !it.equals("home", ignoreCase = true) }
         chips.forEachIndexed { i, (c, t) ->
             val name = pl.getOrNull(i)
@@ -697,7 +698,7 @@ class MainActivity : Activity() {
         set(mapCount, if (pl.size == 1) "1 saved place" else "${pl.size} saved places")
         val d = str(s, "d")
         set(sheetTitle, d ?: "No destination")
-        endMap.visibility = if (d != null) View.VISIBLE else View.GONE
+        endMap.visibility = if (d != null || str(s, "nav") != null) View.VISIBLE else View.GONE
         val tf = if (s?.has("tf") == true) s.optInt("tf", -1) else -1
         val eta = s?.optLong("eta", 0L) ?: 0L
         set(sheetSub, listOfNotNull(
