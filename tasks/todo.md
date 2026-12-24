@@ -30,6 +30,8 @@ Left for after 1.1.0 (the review loop was stopped before it ran):
 - [ ] Review of the Link H and I.5 code (never ran).
 - [ ] Commits wait for Uvin's Terminal (signing key).
 
+- [x] Installed 2026-12-24 10:17 over adb (install -r, same signer 7878bb1c…, data kept): player car 1.1.1 (39), Pixel Link from the 1.1.1 tree (1.1.0 (13), My Roads hidden). Both start, link up, self-test 7 passed / 1 failed (Bluetooth audio: no phone), voice loaded 29.3 s, no crash. Mini App: nothing to update (gh-pages at eacd4ec, 31 fields rendered, 1.1 adds no keys).
+
 ### Car 1.1.1 (39), 2026-12-24 (Link stays 1.1.0 (13): no Link change)
 New car switches, all OFF: pixel_music (H), road_marks (I.1), my_roads (I.2); night_map now swaps res/raw/map_night.json (no colour scheme).
 Left:
