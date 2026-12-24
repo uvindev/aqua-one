@@ -32,6 +32,16 @@ Left for after 1.1.0 (the review loop was stopped before it ran):
 
 - [x] Installed 2026-12-24 10:17 over adb (install -r, same signer 7878bb1c…, data kept): player car 1.1.1 (39), Pixel Link from the 1.1.1 tree (1.1.0 (13), My Roads hidden). Both start, link up, self-test 7 passed / 1 failed (Bluetooth audio: no phone), voice loaded 29.3 s, no crash. Mini App: nothing to update (gh-pages at eacd4ec, 31 fields rendered, 1.1 adds no keys).
 
+### Car 1.1.7 (45) + Link 1.1.4 (17), 2026-12-24 (route, road name and self-learning; install when the player and Pixel are back)
+- [x] Route line follows the road taken: off the drawn line (100 m, 3 fixes, moving) the car asks Google for a new route and redraws; the 5-min traffic check refreshes it too (Rules10Test offRouteRedraw).
+- [x] Road name while driving: the public Overpass server times out / 502s (3 of 3 tries), so the Pixel sends the Geocoder's street name (`road`); the road line and "What road is this" fall back to it.
+- [x] Self-learning, all four (Uvin: "all"), each behind its own car switch, OFF until seen in the car (LearnTest, ReviewTest):
+  - A `learn_bumps`: after each trip, the jolts within 15 m of Uvin's own bump marks (voice "bump here" or "that's a bump") set the cut (g from the 25th percentile, km/h up to the 75th + 5; 5 samples or nothing). Jolts inside it at one spot on 2 different days become a learned speed bump (`jolt` kind: "Speed bump ahead."). Fixed on the way: a "bump here" mark now stops hard hits there confirming a pothole (bumpNear).
+  - B `usual_speed`: usual speed per 50 m cell and direction (usual.json, player only, 90 days), one pass per trip, rising fast and falling slowly so queues don't count. "You usually slow down ahead, to about N." 150–250 m ahead at 25 km/h or more over it (4+ trips); "You're faster than usual here." at 1.25× and +15 km/h. Not called a bend: a junction or a school drops the speed too.
+  - C `dest_guess`: the start-up "Where to?" becomes "Office?" when one place had 3+ trip ends at this weekday and time (±90 min, 60 days); "yes" sets the course, a waiting message reply keeps its own "yes".
+  - D `trip_review`: every road warning logged (warns.json, player only, 200); the Pixel's Map tab › Trip review (parked) shows the newest 30 with Right / Wrong (LINK.md › Trip review). 2 Wrongs drop a spot; a rule wrong half the time over 10+ marks gets a higher bar. Pixel AI alerts are not tuned by taps.
+- [ ] In the car: turn on the four switches, drive, check "learn:" in logcat after a trip end, a start-up guess, a Trip review list on the Pixel.
+
 ### Car 1.1.6 (44) + Link 1.1.3 (16), 2026-12-24 (installed 13:31)
 - [x] Blend: Captain speaks over the music without audio focus while the phone is the source; the Pixel fades 21 → 7 and back (seen 13:32, Spotify kept playing). Root cause in lessons.md.
 - [x] Play also through the Bluetooth sink session (it takes focus back); a play on the phone itself gets one Bluetooth play after 0.8 s if the car's player stays stopped.

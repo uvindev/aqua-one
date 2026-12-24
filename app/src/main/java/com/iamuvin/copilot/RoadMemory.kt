@@ -44,7 +44,7 @@ object Potholes {
 
     /** What the Captain says 150 to 250 m before a confirmed spot of [kind]. */
     fun line(kind: String) = when (kind) {
-        "bump" -> "Speed bump ahead."
+        "bump", BumpLearn.JOLT -> "Speed bump ahead."
         "rough" -> "Rough road ahead."
         "dog" -> "Dogs often here."
         else -> "Pothole ahead."
@@ -73,9 +73,9 @@ object Potholes {
         return out
     }
 
-    /** True when a bump-labelled hit is within [SAME_M] of (la, lo). */
+    /** True when a speed bump (a "that's a bump" label, a bump voice mark or a learned one) is within [SAME_M] of (la, lo). */
     fun bumpNear(hits: List<Hit>, la: Double, lo: Double): Boolean =
-        hits.any { it.bump && Geo.metres(la, lo, it.la, it.lo) <= SAME_M }
+        hits.any { (it.bump || it.kind == "bump" || it.kind == BumpLearn.JOLT) && Geo.metres(la, lo, it.la, it.lo) <= SAME_M }
 
     /** hits[i] is a pothole: no bump label near it, and another hit within [SAME_M] was felt on a different day. */
     fun confirmed(hits: List<Hit>, i: Int): Boolean {

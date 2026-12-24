@@ -160,6 +160,11 @@ class SystemActivity : Activity() {
         left.addView(flag("jolt_log", "Jolt log: every Pixel bump and jolt with speed and g, sent with the trip GPX (for the speed bump threshold)"))
         left.addView(flag("my_roads", "My Roads: on roads driven 3+ days in 30, warn every known spot ahead once a trip", on = false))
         left.addView(flag("map_memory", "Map remembers the day and night Road/Satellite picks after a restart", on = false))
+        // 1.1.7 self-learning, each off until green in the car.
+        left.addView(flag("learn_bumps", "Speed bumps learn themselves: your bump marks set the jolt size, then bumps felt on 2 days warn", on = false))
+        left.addView(flag("usual_speed", "Usual speed: \"You usually slow down ahead\" and \"faster than usual here\", from your drives", on = false))
+        left.addView(flag("dest_guess", "Start-up guess: \"Office?\" from 3 or more trips at this weekday and time, yes sets the course", on = false))
+        left.addView(flag("trip_review", "Trip review on the Pixel: Right or Wrong on each warning; 2 Wrongs drop a spot, a rule wrong half the time gets a higher bar", on = false))
 
         left.addView(label("Update", top = 20))
         left.addView(action("Check for update") { checkUpdate() })

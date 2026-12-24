@@ -47,6 +47,20 @@ object Review {
         return all.count { it.t > now - 30 * DAY_MS && it.t <= now } * 100.0 / km30
     }
 
+    /** What the car said, for a Trip review row (car 1.1.7 rule names). */
+    fun label(type: String) = when (type) {
+        "pothole" -> "Pothole ahead"
+        "bump" -> "Speed bump ahead"
+        "jolt" -> "Speed bump ahead (learned)"
+        "rough" -> "Rough road ahead"
+        "dog" -> "Dogs often here"
+        "flood" -> "Flooding reported ahead"
+        "hazard" -> "Hazard ahead"
+        "slow" -> "You usually slow down ahead"
+        "fast" -> "Faster than usual here"
+        else -> type.replaceFirstChar { it.uppercase() }
+    }
+
     /** "4 warnings, 1 marked wrong": the trip report line. */
     fun tripLine(trip: List<Warning>) = "${trip.size} warning${if (trip.size == 1) "" else "s"}, ${wrong(trip)} marked wrong"
 

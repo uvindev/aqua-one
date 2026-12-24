@@ -8,7 +8,7 @@ import kotlin.math.min
 /** Car sync for 1.0: which Pixel act runs at which speed, at most one a second. */
 object Acts {
     val ANY_SPEED = setOf("home", "status", "brief", "lim", "talk", "mute", "end") // end: End trip (1.0.4), one tap
-    val PARKED = setOf("say", "sp", "fuel", "done", "spin", "yt", "welcome", "dp") // welcome: its name was typed (LINK.md 1.0); dp: Remove (1.0.4)
+    val PARKED = setOf("say", "sp", "fuel", "done", "spin", "yt", "welcome", "dp", "warns", "warn_mark") // welcome: its name was typed (LINK.md 1.0); dp: Remove (1.0.4); warns: Trip review (1.1.7)
     private val YT_ID = Regex("[A-Za-z0-9_-]{11}")
 
     /** A go target: coordinates from "@lat,lng Name", or a free-text place with [la] and [lo] null. */
@@ -63,6 +63,17 @@ object Acts {
 
 /** The live map camera by speed (B1), and when a drag stops it following the car. */
 object LiveMapRules {
+    // 1.1.7 off the route: this far from the drawn line on this many fixes in a row (GPS scatter is under it), at most once a minute.
+    const val OFF_ROUTE_M = 100.0
+    const val OFF_ROUTE_FIXES = 3
+    const val REROUTE_MS = 60_000L
+
+    /** Fixes in a row off the line: one more when [metres] is past [OFF_ROUTE_M], else back to 0. */
+    fun offCount(n: Int, metres: Double) = if (metres > OFF_ROUTE_M) n + 1 else 0
+
+    /** Ask Google for a new route from here: off the line long enough, and not within a minute of the last ask. */
+    fun reroute(n: Int, sinceLastMs: Long) = n >= OFF_ROUTE_FIXES && sinceLastMs >= REROUTE_MS
+
     const val NEAR_KMH = 40f   // under this, street zoom 17
     const val MID_KMH = 70f    // under this, 16; else 15
     const val TILT_KMH = 5f    // from this, tilt 45°
@@ -169,14 +180,7 @@ object SmartDest {
     // ponytail: weekday and time of day are separate checks (the spec), so a Tuesday 23:30 end counts for Tuesday 00:30
     // and a Monday 23:30 end doesn't; compare minute of week if late-night trips matter.
     fun rank(ends: List<TripEnd>, places: Map<String, Pair<Double, Double>>, now: Long, zone: ZoneId, n: Int = 3): List<String> {
-        val z = Instant.ofEpochMilli(now).atZone(zone)
-        val nowS = z.toLocalTime().toSecondOfDay()
-        val near = ends.filter {
-            val e = Instant.ofEpochMilli(it.t).atZone(zone)
-            val d = abs(e.toLocalTime().toSecondOfDay() - nowS)
-            now - it.t in 0..DAYS * DAY_MS && e.dayOfWeek == z.dayOfWeek && min(d, DAY_S - d) <= WINDOW_S
-        }
-        val counts = places.mapValues { (_, p) -> near.count { Geo.metres(it.la, it.lo, p.first, p.second) <= NEAR_M } }
+        val counts = counts(ends, places, now, zone)
         val out = LinkedHashSet<String>()
         counts.filter { it.value > 0 }.keys
             .sortedWith(compareByDescending<String> { counts.getValue(it) }.thenBy(String.CASE_INSENSITIVE_ORDER) { it })
@@ -184,6 +188,25 @@ object SmartDest {
         listOf("home", "office").forEach { w -> places.keys.firstOrNull { it.equals(w, ignoreCase = true) }?.let { out += it } }
         out += places.keys.sortedWith(String.CASE_INSENSITIVE_ORDER)
         return out.take(n)
+    }
+
+    const val GUESS_MIN = 3
+
+    /** 1.1.7 C: the one place to offer at start, only from real history: the top place with [GUESS_MIN] or more trip ends now; else null. */
+    fun guess(ends: List<TripEnd>, places: Map<String, Pair<Double, Double>>, now: Long, zone: ZoneId): String? =
+        counts(ends, places, now, zone).filter { it.value >= GUESS_MIN }.entries
+            .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.key }).firstOrNull()?.key
+
+    /** Trip ends near each place on now's weekday within ±[WINDOW_S] of now's time of day, over the last [DAYS] days. */
+    private fun counts(ends: List<TripEnd>, places: Map<String, Pair<Double, Double>>, now: Long, zone: ZoneId): Map<String, Int> {
+        val z = Instant.ofEpochMilli(now).atZone(zone)
+        val nowS = z.toLocalTime().toSecondOfDay()
+        val near = ends.filter {
+            val e = Instant.ofEpochMilli(it.t).atZone(zone)
+            val d = abs(e.toLocalTime().toSecondOfDay() - nowS)
+            now - it.t in 0..DAYS * DAY_MS && e.dayOfWeek == z.dayOfWeek && min(d, DAY_S - d) <= WINDOW_S
+        }
+        return places.mapValues { (_, p) -> near.count { Geo.metres(it.la, it.lo, p.first, p.second) <= NEAR_M } }
     }
 
     /** [ends] plus [e], the newest [cap] kept. */

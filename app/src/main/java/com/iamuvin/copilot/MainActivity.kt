@@ -765,7 +765,7 @@ class MainActivity : Activity() {
         if (todayMetres >= 500) (todayMetres / 1000f).roundToInt().coerceAtLeast(1).let { k -> lines += "Today: $k kilometre${if (k == 1) "" else "s"} so far." }
         Logbook.nextReminder(this, withinDays = 14, withinKm = 500)?.let { r -> if (lines.none { it.contains(r) }) lines += "Reminder: $r." }
         if (!sinhala()) lines += Sinhala.SEAT_BELT // every start, as on a flight (Uvin, 2026-12-21); in Sinhala it's its own line (greetAndAsk)
-        lines += if (ask) "All systems go. Where to?" else "All systems go."
+        lines += if (!ask) "All systems go." else guessDest()?.let { "All systems go. ${it.replaceFirstChar { c -> c.titlecase(Locale.UK) }}?" } ?: "All systems go. Where to?"
         return lines.joinToString(" ")
     }
 
@@ -1092,11 +1092,13 @@ class MainActivity : Activity() {
         if (mps != null && SystemClock.elapsedRealtime() - carSpeedAt > 2000) { speedSource = when (l.provider) { FUSED -> "fused"; IPHONE -> "iPhone"; PIXEL -> "Pixel"; else -> "GPS" }; onSpeed(v) } // the car's own speed wins while fresh
         watchHazards(l, v)
         watchPotholes(l, v)
+        watchUsual(l, v)
         roadCells(l, v)
         watchFloods(l)
         Roads.check(this, l.latitude, l.longitude, kmh >= MOVING_KMH, online) { runOnUiThread { if (!isDestroyed) onRoad() } }
         if (kmh >= MOVING_KMH) Roads.traffic(this, l.latitude, l.longitude, bearing, online) { runOnUiThread { if (!isDestroyed) onRoad() } }
         routeCheck(l)
+        offRouteCheck(l)
         if (fixAt - weatherAt > (if (kmh >= MOVING_KMH) WEATHER_DRIVING else WEATHER_EVERY)) fetchWeather()
         followMap(l)
     }
@@ -1235,6 +1237,7 @@ class MainActivity : Activity() {
     private fun whatRoad() {
         val l = lastLoc
         val osm = Roads.road?.takeIf { System.currentTimeMillis() - it.at < 120_000 && (it.name != null || it.ref != null) }
+        if (osm == null) pixelRoad?.takeIf { SystemClock.elapsedRealtime() - pixelRoadAt < 60_000 }?.let { speak("This is $it."); return }
         if (osm != null || l == null || !online || !Vault.has(this, "tomtom_key")) { speak(osmRoadLine()); return }
         Thread {
             val r = try { Roads.reverse(this, l.latitude, l.longitude) } catch (e: Exception) { null }
@@ -1251,8 +1254,8 @@ class MainActivity : Activity() {
             r.limit?.let { "the limit is $it" } ?: "no speed limit is mapped").joinToString(", ") + "."
     } ?: "I haven't read the road yet. It needs a GPS fix and internet."
 
-    private fun roadLine(): String? = Roads.road?.takeIf { System.currentTimeMillis() - it.at < 300_000 }?.let { r ->
-        listOfNotNull(r.name ?: r.ref, r.limit?.let { "limit $it" }).joinToString(" · ").ifEmpty { null }
+    private fun roadLine(): String? = Roads.road?.takeIf { System.currentTimeMillis() - it.at < 300_000 }.let { r ->
+        listOfNotNull(roadName(), r?.limit?.let { "limit $it" }).joinToString(" · ").ifEmpty { null }
     }
 
     /** Champagne under the limit, amber from limit+1, red from limit+10, 3 km/h hysteresis. Red chimes once a minute. */
@@ -1738,7 +1741,11 @@ class MainActivity : Activity() {
         if (m?.id == "cancel" && crashLeft > 0) { cancelCrash(fromPixel = false); return } // Crash Call, from any listen
         val dest = awaitingDest // the answer to "Where to?"
         awaitingDest = false
+        val guess = destGuess?.takeIf { dest && SystemClock.elapsedRealtime() - destGuessAt < 90_000 } // the answer to "Office?"
+        if (dest) destGuess = null
         when {
+            // A message reply waiting keeps its "yes" (confirmReply): never a course set by mistake.
+            guess != null && m?.id == "yes" && (replyText == null || SystemClock.elapsedRealtime() - replyAt > 30_000) -> answering(echo) { goTo(guess) }
             // Replies to what the driver said (answering keeps a talk's echo): they speak even muted or repeated.
             dest && (m?.id == "cancel" || m?.id == "not_now") -> answering(echo) { speak("Okay. I'm here when you need me.") }
             m != null -> doIntent(m.id, m.arg)
@@ -1969,6 +1976,35 @@ class MainActivity : Activity() {
             "Open CarPlay" to { go(); Unit })
     }
 
+    private var offRouteN = 0
+    private var rerouteAt = -LiveMapRules.REROUTE_MS
+    private var routePts: Pair<String, List<Pair<Double, Double>>>? = null // the drawn line, decoded once
+
+    /**
+     * 1.1.7: the map's route line follows the road taken. Off the drawn line (100 m, 3 fixes in a row, moving), ask Google
+     * for the route from here and draw that; Google Maps reroutes its own guidance by itself.
+     */
+    private fun offRouteCheck(l: Location) {
+        val line = flightLine ?: run { offRouteN = 0; return }
+        val q = flightQ ?: return
+        if (kmh < MOVING_KMH || !satFix(l) || !online || !Vault.has(this, "google_key")) return
+        val pts = routePts?.takeIf { it.first == line }?.second ?: LiveMapRules.decode(line).also { routePts = line to it }
+        offRouteN = LiveMapRules.offCount(offRouteN, Roads.distanceToLine(l.latitude, l.longitude, pts))
+        val now = SystemClock.elapsedRealtime()
+        if (!LiveMapRules.reroute(offRouteN, now - rerouteAt)) return
+        rerouteAt = now; offRouteN = 0
+        val to = flightTo ?: q
+        Log.i(TAG, "route: off the line, asking for a new one")
+        Thread {
+            val r = try { Roads.routeDelay(this, l.latitude, l.longitude, to) } catch (e: Exception) { null }
+            runOnUiThread {
+                if (r?.polyline == null || flightQ != q || isDestroyed) return@runOnUiThread
+                flightLine = r.polyline; flightSecs = r.secs; flightMeters = r.metres; flightAt = SystemClock.elapsedRealtime()
+                cockpit(); syncKey = null
+            }
+        }.start()
+    }
+
     /** Traffic on the way (Google Routes), every 5 minutes while driving to exact coordinates. Speaks a delay of 5+ minutes, again when it moves by 3. */
     private fun routeCheck(l: Location) {
         val to = routeTo ?: return
@@ -1987,7 +2023,7 @@ class MainActivity : Activity() {
                 if (r == null || isDestroyed) return@runOnUiThread
                 val delayMin = (r.secs - r.staticSecs) / 60
                 trafficMin = delayMin.coerceAtLeast(0) // the Mini App shows it with the route
-                if (to == flightTo) { flightSecs = r.secs; flightMeters = r.metres; flightAt = SystemClock.elapsedRealtime() }
+                if (to == flightTo) { flightSecs = r.secs; flightMeters = r.metres; flightAt = SystemClock.elapsedRealtime(); r.polyline?.let { flightLine = it } } // the line from here, too
                 trafficAt = SystemClock.elapsedRealtime()
                 val eta = SimpleDateFormat(if (DateFormat.is24HourFormat(this)) "HH:mm" else "h:mm a", Locale.US).format(Date(System.currentTimeMillis() + r.secs * 1000L))
                 if (delayMin >= 5 && (routeDelaySaid < 0 || kotlin.math.abs(delayMin - routeDelaySaid) >= 3)) {
@@ -2863,8 +2899,7 @@ class MainActivity : Activity() {
 
     /** The two chips: SmartDest's top places for now (home, office, then the rest by name when there is no history). */
     private fun refreshDests() {
-        val all = (places().let { p -> p.keys().asSequence().map { it to p.getString(it) }.toList() } + listOfNotNull(prefs.getString("home", null)?.let { "home" to it }))
-            .mapNotNull { (k, at) -> at.split(',').let { p -> p.getOrNull(0)?.toDoubleOrNull()?.let { a -> p.getOrNull(1)?.toDoubleOrNull()?.let { o -> k to (a to o) } } } }.toMap()
+        val all = placeCoords()
         val ranked = SmartDest.rank(if (clockOk()) tripEnds() else emptyList(), all, wallNow(), ZoneId.systemDefault(), 2)
         // Fewer than two saved: Home and Office stay, and a tap says how to save them (planFlight).
         val names = (ranked + listOf("home", "office")).distinctBy { it.lowercase(Locale.UK) }.take(2)
@@ -2878,6 +2913,20 @@ class MainActivity : Activity() {
             b.contentDescription = title
         }
         showDestSel()
+    }
+
+    /** Saved places and home, name to (lat, lng). */
+    private fun placeCoords(): Map<String, Pair<Double, Double>> = (places().let { p -> p.keys().asSequence().map { it to p.getString(it) }.toList() } + listOfNotNull(prefs.getString("home", null)?.let { "home" to it }))
+        .mapNotNull { (k, at) -> at.split(',').let { p -> p.getOrNull(0)?.toDoubleOrNull()?.let { a -> p.getOrNull(1)?.toDoubleOrNull()?.let { o -> k to (a to o) } } } }.toMap()
+
+    private var destGuess: String? = null // 1.1.7 C: the place offered at start, waiting for "yes"
+    private var destGuessAt = 0L
+
+    /** 1.1.7 C (dest_guess): the place Uvin drives to at this weekday and time, 3+ times in 60 days; null otherwise. */
+    private fun guessDest(): String? {
+        destGuess = null
+        if (!prefs.getBoolean("dest_guess", false) || !clockOk() || flightQ != null) return null
+        return SmartDest.guess(tripEnds(), placeCoords(), wallNow(), ZoneId.systemDefault())?.also { destGuess = it; destGuessAt = SystemClock.elapsedRealtime() }
     }
 
     /** The chip of the planned destination lit. */
@@ -3037,6 +3086,12 @@ class MainActivity : Activity() {
     private var pixelLowSaid = false
     private var pixelPlace: String? = null
     private var pixelPlaceAt = 0L
+    private var pixelRoad: String? = null // the Pixel's street name (Geocoder), when OpenStreetMap has none fresh
+    private var pixelRoadAt = 0L
+
+    /** The road's name: OpenStreetMap's if fresh (5 min), else the Pixel's street from the last minute. */
+    private fun roadName(): String? = Roads.road?.takeIf { System.currentTimeMillis() - it.at < 300_000 }?.let { it.name ?: it.ref }
+        ?: pixelRoad?.takeIf { SystemClock.elapsedRealtime() - pixelRoadAt < 60_000 }
     private var baroAlt: Double? = null
     private var baroAt = 0L
     private var mockReady = false
@@ -3133,6 +3188,7 @@ class MainActivity : Activity() {
                 }
             }
             "place" -> j.optString("name").take(40).takeIf { it.isNotBlank() }?.let { pixelPlace = clean(it); pixelPlaceAt = now }
+            "road" -> j.optString("name").take(40).takeIf { it.isNotBlank() }?.let { pixelRoad = clean(it); pixelRoadAt = now } // 1.1.7
             // The next calendar event with a location within 3 h (place and time only, never the title): offered on the Captain card.
             "next" -> {
                 val la = j.optDouble("lat", Double.NaN); val lo = j.optDouble("lon", Double.NaN)
@@ -3961,6 +4017,14 @@ class MainActivity : Activity() {
                     ok("Saved \"$name\" on the car." + if (unknown.isEmpty()) " Say take me to $name." else " Pick it in Navigate: voice doesn't know \"${unknown.first()}\".")
                 }
             }
+            // 1.1.7 D, the Pixel only: the Trip review list, and Uvin's Right (1), Wrong (-1) or clear (0) on one warning, "t m".
+            "warns" -> if (from != "the Pixel") no("That action isn't supported.") else if (!prefs.getBoolean("trip_review", false)) no("Trip review is off in the car's System.")
+                else if (sendWarns()) ok("Sent.") else no("I can't reach the Pixel.")
+            "warn_mark" -> if (from != "the Pixel") no("That action isn't supported.") else if (!prefs.getBoolean("trip_review", false)) no("Trip review is off in the car's System.") else {
+                val p = q.split(' ')
+                val m = p.getOrNull(1)?.toIntOrNull()?.takeIf { it in -1..1 }
+                (if (m == null) null else p[0].toLongOrNull()?.let { markWarn(it, m) })?.let { ok(it) } ?: no("That warning isn't on the car.")
+            }
             // R4 (1.0.4), the Pixel only like end: Remove a saved place by name; Home stays (keepWhy).
             "dp" -> if (from != "the Pixel") no("That action isn't supported.") else {
                 val name = placeName(q)
@@ -4133,6 +4197,8 @@ class MainActivity : Activity() {
             if (f.renameTo(out)) Telegram.sendFile(this, out, "Jolts this trip: time, kind, lat, lon, km/h, g (for the speed bump threshold)", "Trips")
         }
         filesDir.listFiles { x -> x.name.startsWith("jolts-") }?.sortedByDescending { it.name }?.drop(10)?.forEach { it.delete() } // ponytail: 10 kept, sent or not
+        learnBumps(); usualSeen.clear()
+        if (prefs.getBoolean("trip_review", false)) sendWarns() // the Pixel's Trip review has the trip at once
         report?.let { Telegram.send(this, it, "Trips") }
         if (report != null && last != null && last.has("la1") && clockOk()) saveTripEnd(SmartDest.TripEnd(wallNow(), last.optDouble("la1"), last.optDouble("lo1")))
         // Cinema opened during this stop is for the drive that follows it: only an older opening ends with the trip.
@@ -4167,7 +4233,7 @@ class MainActivity : Activity() {
         if (v < MOVING_KMH) return
         val h = Logbook.hazardNear(this, l.latitude, l.longitude)
         if (h >= 0 && warnedHazards.add(h)) {
-            speak("Hazard ahead.", safety = true)
+            roadWarn("hazard", "Hazard ahead.")
             Telegram.send(this, "Hazard warning: a marked hazard is within 300 m. ${mapLink(l)}", "Alerts")
         }
     }
@@ -4199,7 +4265,8 @@ class MainActivity : Activity() {
         val mine = prefs.getBoolean("my_roads", false) && clockOk() && roadIdx?.let { MyRoads.mine(it, MyRoads.cell(l.latitude, l.longitude), today()) } == true
         val i = Potholes.ahead(potholes(), l.latitude, l.longitude, bearing.toDouble(), v, warnedPotholes, any = mine) ?: return
         warnedPotholes += Potholes.cluster(potholes(), i, 2 * Potholes.SAME_M) // GPS scatter can spread one pothole past 15 m
-        roadWarn(Potholes.line(potholes()[i].kind))
+        val h = potholes()[i]
+        roadWarn(h.kind.ifEmpty { "pothole" }, Potholes.line(h.kind), h.t)
     }
 
     // ---- My Roads (1.1 I.2): 50 m cells by day, live from GPS; myroads.json on the player only, never sent or logged ----
@@ -4215,7 +4282,12 @@ class MainActivity : Activity() {
             val j = JSONObject(java.io.File(filesDir, "myroads.json").readText())
             for (k in j.keys()) { val a = j.getJSONArray(k); m[k] = (0 until a.length()).map { a.getInt(it) }.toMutableSet() }
         } catch (e: Exception) { } // none yet, or unreadable: start empty
-        ui.post { roadIdx = m }
+        val u = HashMap<String, Usual.Cell>()
+        try {
+            val j = JSONObject(java.io.File(filesDir, "usual.json").readText())
+            for (k in j.keys()) { val a = j.getJSONArray(k); u[k] = Usual.Cell(a.getDouble(0), a.getInt(1), a.getInt(2)) }
+        } catch (e: Exception) { }
+        ui.post { roadIdx = m; usual = u }
     }.start()
 
     /** The cells crossed since the last moving satellite fix, under today's date; saved every 5 min and at trip end. */
@@ -4223,7 +4295,10 @@ class MainActivity : Activity() {
         val idx = roadIdx ?: return
         if (v < MOVING_KMH || !satFix(l) || !clockOk() || !Logbook.tripRunning(this)) { cellAt = null; return }
         val p = cellAt ?: l
-        MyRoads.add(idx, MyRoads.cellsAlong(p.latitude, p.longitude, l.latitude, l.longitude), today())
+        val cells = MyRoads.cellsAlong(p.latitude, p.longitude, l.latitude, l.longitude)
+        MyRoads.add(idx, cells, today())
+        // 1.1.7 B: the first fix of a trip in each cell and direction is that trip's pass.
+        if (prefs.getBoolean("usual_speed", false)) usual?.let { u -> if (bearing >= 0) for (c in cells) Usual.key(c, bearing.toDouble()).let { k -> if (usualSeen.add(k)) Usual.add(u, k, v.toDouble(), today()) } }
         cellAt = l
         if (SystemClock.elapsedRealtime() - cellsSavedAt > 5 * 60_000) saveRoadIdx()
     }
@@ -4232,9 +4307,14 @@ class MainActivity : Activity() {
         val idx = roadIdx ?: return
         cellsSavedAt = SystemClock.elapsedRealtime()
         val copy = idx.mapValues { it.value.toList() } // copied here, written on a worker
+        val ucopy = usual?.takeIf { prefs.getBoolean("usual_speed", false) }?.let { u -> Usual.prune(u, today()); u.mapValues { (_, c) -> Triple(c.kmh, c.n, c.day) } }
         Thread {
             val j = JSONObject(); copy.forEach { (k, d) -> j.put(k, org.json.JSONArray(d)) }
             try { java.io.File(filesDir, "myroads.json.tmp").apply { writeText(j.toString()); renameTo(java.io.File(filesDir, "myroads.json")) } } catch (e: Exception) { }
+            if (ucopy != null) {
+                val uj = JSONObject(); ucopy.forEach { (k, c) -> uj.put(k, org.json.JSONArray().put(Math.round(c.first * 10) / 10.0).put(c.second).put(c.third)) }
+                try { java.io.File(filesDir, "usual.json.tmp").apply { writeText(uj.toString()); renameTo(java.io.File(filesDir, "usual.json")) } } catch (e: Exception) { }
+            }
         }.start()
     }
 
@@ -4250,8 +4330,102 @@ class MainActivity : Activity() {
         Thread { try { if (f.length() < 200_000) f.appendText(line) } catch (e: java.io.IOException) { } }.start()
     }
 
-    /** Every road-memory warning is said here (part C's trip review logs from this one place, 1.1 I.6). */
-    private fun roadWarn(line: String) = speak(line, safety = true)
+    /** Every road warning is said here, and logged for the Pixel's Trip review (1.1 I.6, 1.1.7 D): [spot] its hit's t, 0 for none. */
+    // [safety] false: advice (usual speed), spoken as an info line, never over a turn instruction, a call or mute.
+    private fun roadWarn(type: String, line: String, spot: Long = 0L, safety: Boolean = true) {
+        if (clockOk() && prefs.getBoolean("trip_review", false)) { Warns.add(warns(), Warns.Warn(Warns.nextId(warns(), wallNow()), type, spot)); saveWarns() }
+        speak(line, safety = safety)
+    }
+
+    // ---- 1.1.7 D: the warning log (warns.json, on the player only) and Uvin's Right/Wrong from the Pixel ----
+    private var warnList: MutableList<Warns.Warn>? = null
+    private fun warns(): MutableList<Warns.Warn> = warnList ?: try {
+        val a = org.json.JSONArray(java.io.File(filesDir, "warns.json").readText())
+        (0 until a.length()).mapNotNull { i -> a.optJSONArray(i)?.let { w -> Warns.Warn(w.optLong(0), w.optString(1), w.optLong(2), w.optInt(3)) } }.toMutableList()
+    } catch (e: Exception) { mutableListOf<Warns.Warn>() }.also { warnList = it }
+
+    private val warnIo = java.util.concurrent.Executors.newSingleThreadExecutor() // saves in order: an older copy never lands last
+
+    private fun saveWarns() {
+        val a = org.json.JSONArray()
+        warns().forEach { a.put(org.json.JSONArray().put(it.t).put(it.type).put(it.spot).put(it.mark)) }
+        warnIo.execute { try { java.io.File(filesDir, "warns.json.tmp").apply { writeText(a.toString()); renameTo(java.io.File(filesDir, "warns.json")) } } catch (e: Exception) { } }
+    }
+
+    /** The newest 30 warnings to the Pixel (LINK.md › Trip review): time, rule and mark, no place. */
+    private fun sendWarns(): Boolean {
+        val a = org.json.JSONArray()
+        warns().takeLast(30).forEach { a.put(org.json.JSONArray().put(it.t).put(it.type).put(it.mark)) }
+        return link.send(JSONObject().put("t", "warns").put("w", a))
+    }
+
+    /** A Right or Wrong (or 0, cleared) on warning [t]; a spot marked Wrong twice is dropped from Pothole Memory. */
+    private fun markWarn(t: Long, m: Int): String? {
+        val w = warns().firstOrNull { it.t == t } ?: return null
+        w.mark = m; saveWarns()
+        val h = potholes(); val i = h.indexOfFirst { it.t == w.spot }
+        if (m == Warns.WRONG && i >= 0) {
+            val gone = Potholes.cluster(h, i, 2 * Potholes.SAME_M) // as watchPotholes groups one spot
+            if (Warns.drop(warns(), gone)) { dropSpots(h.filter { it.t !in gone }); return "Marked wrong. That spot is gone." }
+        }
+        return when (m) { Warns.WRONG -> "Marked wrong."; Warns.RIGHT -> "Marked right."; else -> "Cleared." }
+    }
+
+    // ---- 1.1.7 B (usual_speed): Uvin's usual speed per cell and direction (usual.json, on the player only, never sent or logged) ----
+    @Volatile private var usual: MutableMap<String, Usual.Cell>? = null
+    private val usualSeen = HashSet<String>() // cells passed this trip
+    private val slowGate = AlertGate(90_000L)
+    private val fastGate = AlertGate(10 * 60_000L)
+
+    private fun watchUsual(l: Location, v: Float) {
+        val u = usual ?: return
+        if (!prefs.getBoolean("usual_speed", false) || bearing < 0 || !satFix(l)) return
+        val now = SystemClock.elapsedRealtime()
+        // A rule Uvin marks Wrong half the time or more gets a higher bar (Warns.raised).
+        val slow = Usual.slowAhead(u, l.latitude, l.longitude, bearing.toDouble(), v.toDouble(), if (Warns.raised(warns(), "slow")) 35.0 else 25.0)
+        if (slow != null) { if (slowGate.allow("slow", now)) roadWarn("slow", "You usually slow down ahead, to about $slow.", safety = false); return }
+        val k = Usual.key(MyRoads.cell(l.latitude, l.longitude), bearing.toDouble())
+        if (Usual.faster(u, k, v.toDouble(), if (Warns.raised(warns(), "fast")) 1.4 else 1.25) && fastGate.allow("fast", now))
+            roadWarn("fast", "You're faster than usual here.", safety = false)
+    }
+
+    /** Pothole Memory without the spots Uvin removed; each is remembered (bump_no, the newest 50) so learn_bumps never makes it a bump again. */
+    private fun dropSpots(keep: List<Potholes.Hit>) {
+        val gone = potholes().filter { g -> keep.none { it.t == g.t } }
+        if (gone.isNotEmpty()) {
+            val a = org.json.JSONArray(); (noBumps() + gone.map { it.la to it.lo }).takeLast(50).forEach { a.put(org.json.JSONArray().put(it.first).put(it.second)) }
+            prefs.edit().putString("bump_no", a.toString()).apply()
+        }
+        savePotholes(keep)
+    }
+
+    /** The spots Uvin removed: BumpLearn.found never makes a bump within 30 m of one. */
+    private fun noBumps(): List<Pair<Double, Double>> = try {
+        val a = org.json.JSONArray(prefs.getString("bump_no", "[]"))
+        (0 until a.length()).mapNotNull { i -> a.optJSONArray(i)?.let { it.optDouble(0) to it.optDouble(1) } }
+    } catch (e: Exception) { emptyList() }
+
+    /** 1.1.7 A (learn_bumps), after each trip on a worker: Uvin's bump marks set the jolt cut; new speed bumps join Pothole Memory. */
+    private fun learnBumps() {
+        if (!prefs.getBoolean("learn_bumps", false) || !clockOk()) return
+        val hits = potholes()
+        val marks = hits.filter { it.bump || it.kind == "bump" } // his own: a learned bump never teaches the cut
+        val no = noBumps()
+        val zone = ZoneId.systemDefault()
+        fun day(t: Long) = java.time.Instant.ofEpochMilli(t).atZone(zone).toLocalDate().toEpochDay().toInt()
+        Thread {
+            val jolts = filesDir.listFiles { x -> x.name.startsWith("jolts") }.orEmpty()
+                .flatMap { f -> try { f.readLines().mapNotNull(BumpLearn::parse) } catch (e: java.io.IOException) { emptyList() } }
+            val cut = BumpLearn.cut(jolts, marks) ?: return@Thread
+            val found = BumpLearn.found(jolts, cut, hits, ::day, no)
+            Log.i(TAG, String.format(Locale.US, "learn: bump cut %.2f-%.2f g at %.0f km/h or less, %d new", cut.gLo, cut.gHi, cut.kmhMax, found.size))
+            if (found.isNotEmpty()) ui.post {
+                var h = potholes()
+                found.forEach { j -> h = Potholes.add(h, Potholes.Hit(j.t, j.la, j.lo, day(j.t), kind = BumpLearn.JOLT)) }
+                savePotholes(h)
+            }
+        }.start()
+    }
 
     /** "Captain, pothole / bump / rough road / dog here" (1.1 I.1, road_marks): a confirmed spot where the car is now. */
     private fun markSpot(kind: String) {
@@ -4269,7 +4443,7 @@ class MainActivity : Activity() {
         if (!prefs.getBoolean("road_marks", true)) { speak("Voice marks are off in System."); return }
         val l = freshPos() ?: run { speak("I don't have a GPS fix yet."); return }
         val h = Potholes.remove(potholes(), l.latitude, l.longitude, bearing.toDouble())
-        if (h != null) { savePotholes(h); speak("Removed."); return }
+        if (h != null) { dropSpots(h); speak("Removed."); return }
         val f = floods().filterNot { (la, lo) -> Geo.metres(l.latitude, l.longitude, la, lo) <= Potholes.RELABEL_M &&
             (bearing < 0 || Geo.diff(Geo.bearing(l.latitude, l.longitude, la, lo), bearing.toDouble()) > 90) }
         if (f.size == floods().size) { speak("I don't have a spot behind us."); return }
@@ -4312,7 +4486,7 @@ class MainActivity : Activity() {
         val spots = floods()
         val i = Monsoon.ahead(spots, l.latitude, l.longitude, bearing.toDouble(), warnedFloods) ?: return
         warnedFloods += Monsoon.key(spots[i].first, spots[i].second)
-        speak("Flooding reported ahead.", safety = true)
+        roadWarn("flood", "Flooding reported ahead.")
     }
 
     /** The owner's Telegram chat (0 once unlinked) to the Pixel at each link up and on any change (LINK.md › tg). */

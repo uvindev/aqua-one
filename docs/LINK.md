@@ -355,6 +355,18 @@ The car extrapolates `pos` from the arrival time while `st` is `play`. It shows 
 
 **Blend (1.1.5, car → Pixel).** `duck {on}`: `on: true` when Captain starts a spoken burst while music plays, `false` when the burst ends. This head unit answers any audio-focus request with a permanent LOSS for Bluetooth (its AudioConflictManager, seen 2026-12-24), which pauses the phone and never resumes; so with music playing the car speaks without focus, and the Pixel fades its own media volume to about 35% over 0.3 s and back over 0.8 s (`Blend`, `NowPlayingTest`). No `duck off` within 30 s (a dropped link): the volume comes back anyway. Car switches `blend` and `blend_duck`.
 
+**Road name (1.1.7, Pixel → car).** `road {name}` (≤ 40, brackets turned into parentheses): the street from the Pixel's Geocoder (`Address.thoroughfare`), moving only, at most every 15 s and after 100 m, sent when it changes. The car's road line and "What road is this" use OpenStreetMap's name when fresh, else this one from the last minute (the public Overpass server timed out or answered 502 on 3 of 3 tries, 2026-12-24).
+
+**Trip review (1.1.7 D, Pixel ↔ car, parked only).** Car switch `trip_review` (off by default; off, nothing is logged and both acts are refused). The car logs every road warning it says (pothole, bump, learned bump `jolt`, rough, dog, flood, hazard, `slow`, `fast`) to `warns.json` on the player, the newest 200. No place goes over the link.
+
+| Message | Fields | When |
+|---|---|---|
+| `warns` (car → Pixel) | `w: [[t, rule, mark], …]`: the newest 30, `t` wall ms (also the warning's id), `mark` 1 Right, -1 Wrong, 0 none | at each trip end while `trip_review` is on, and in answer to `act warns` |
+| `act warns` (Pixel → car) | `q` empty | `acted`, then `warns`. "Trip review is off in the car's System." when the switch is off |
+| `act warn_mark` (Pixel → car) | `q`: `"<t> <mark>"` | `acted {ok, why}`: "Marked right.", "Marked wrong.", "Cleared.", or "Marked wrong. That spot is gone." on a spot's second Wrong |
+
+Both acts are parked only, the Pixel only (refused from Telegram and the Mini App), one a second, like `roads`. On the car, two Wrongs on one Pothole Memory spot drop it, and a rule gets a higher bar when, among its last 20 marked warnings, there are 10 or more and half or more are Wrong (`slow`: 35 km/h over the usual speed instead of 25; `fast`: 1.4 times instead of 1.25). Pixel AI alerts (`alert`) are not logged here and never tuned by a tap. Link shows Trip review on the Map tab under My Roads once a car has sent `warns` (pref `review_car`); while driving, `Review.WHILE_DRIVING` and nothing to tap. A tap on the mark already set clears it. Link shows a mark only once the car's `acted` for it is ok.
+
 ## Captain Aqua (Gemini, free tier)
 
 - **Request:** REST `generateContent` on `gemini-flash-latest`, with the key as the `x-goog-api-key` header and no `X-Android-*` headers. The key is bound to a service account and works only with the Gemini API. 3 s connect timeout, 10 s read timeout.

@@ -55,4 +55,10 @@ class ReviewTest {
         val rates = Review.wrongRates(gaps + w(20, now, "person", Warning.WRONG) + w(21, now, "elephant"))
         assertEquals(listOf("Gap rule: 2 of 15 wrong", "Elephant rule: 0 of 1 wrong", "Person rule: 1 of 1 wrong"), rates)
     }
+
+    @Test fun carRuleLabels() {
+        assertEquals("You usually slow down ahead", Review.label("slow"))
+        assertEquals("Speed bump ahead (learned)", Review.label("jolt"))
+        assertEquals("Newrule", Review.label("newrule")) // a rule from a newer car still shows
+    }
 }

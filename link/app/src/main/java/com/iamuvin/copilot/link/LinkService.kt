@@ -533,6 +533,12 @@ class LinkService : Service(), LocationListener, SensorEventListener {
                         val n = m.optString("n")
                         spotPages.add(n, m.optInt("i", -1), m.optInt("of", 0), page)?.let { spots = n to it }
                     }
+                    // 1.1.7 D Trip review: the car's newest warnings, [t, rule, mark] each. Memory only, never logged.
+                    "warns" -> m.optJSONArray("w")?.let { a ->
+                        if (!prefs(this).getBoolean(K_REVIEW_CAR, false)) prefs(this).edit().putBoolean(K_REVIEW_CAR, true).apply() // the car has it on: show Trip review
+                        warns = (0 until a.length()).mapNotNull { i -> a.optJSONArray(i)?.let { w -> w.optLong(0).takeIf { it > 0 }?.let { t ->
+                            Warning(t, t, 0.0, 0.0, w.optString(1).take(16), "", null, w.optInt(2).coerceIn(-1, 1)) } } }.takeLast(30)
+                    }
                     "listen" -> main.post(::listen)
                     "ask" -> ask(m)
                     "look" -> ai.look(m.opt("id").takeIf { it != JSONObject.NULL }) // 0.10: one back frame to Gemini
@@ -1047,7 +1053,7 @@ class LinkService : Service(), LocationListener, SensorEventListener {
         if (wake?.isHeld != true) wake = (wake ?: getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "aqua:link")).apply { acquire(12 * 3600_000L) } // a long drive
         grav = null; lastImu.clear(); lastBaro = 0L; lastBat = 0L; batSent = ""
-        placeAt = 0L; placeLoc = null; placeSent = null; nextSent = null
+        placeAt = 0L; placeLoc = null; placeSent = null; nextSent = null; roadSent = null; roadLoc = null
         io.removeCallbacks(calendarTick)
         io.post(calendarTick)
         io.removeCallbacks(statTick)
@@ -1138,6 +1144,29 @@ class LinkService : Service(), LocationListener, SensorEventListener {
             "ts" to l.time,
         ))
         place(l)
+        road(l)
+    }
+
+    private var roadAt = 0L
+    private var roadLoc: Location? = null
+    private var roadSent: String? = null
+
+    /**
+     * 1.1.7: the street name for the car's road line (Google's map data through the Geocoder; the public OpenStreetMap
+     * server the car asks often times out). Moving only: every 15 s at most, after 100 m; sent when it changes.
+     */
+    private fun road(l: Location) {
+        val now = System.currentTimeMillis()
+        if (!Geocoder.isPresent() || !l.hasSpeed() || l.speed < 1.5f || now - roadAt < 15_000) return
+        if (roadLoc?.let { it.distanceTo(l) < 100f } == true) return
+        roadAt = now; roadLoc = l
+        Geocoder(this).getFromLocation(l.latitude, l.longitude, 1, object : Geocoder.GeocodeListener {
+            override fun onGeocode(list: MutableList<Address>) {
+                val name = list.firstOrNull()?.thoroughfare?.let { NowPlaying.cut(it, 40) }?.ifBlank { null } ?: return
+                io.post { if (name != roadSent) { roadSent = name; send(Wire.line("t" to "road", "name" to name)) } }
+            }
+            override fun onError(msg: String?) {}
+        })
     }
 
     /** At most once a minute, after moving 300 m; sent only when the name changes. */
@@ -1439,6 +1468,7 @@ class LinkService : Service(), LocationListener, SensorEventListener {
         @Volatile var roads: List<MyRoads.Road>? = null
         @Volatile var spots: Pair<String, List<MyRoads.Spot>>? = null
         val spotPages = MyRoads.Pages() // MainActivity starts it before act spots; the reader thread fills it
+        @Volatile var warns: List<Warning>? = null // 1.1.7 D: the car's newest warnings for Trip review
         @Volatile var talkNote: Note? = null // what the Pixel heard, or why it couldn't listen
         @Volatile var talking = false
 
@@ -1483,6 +1513,7 @@ class LinkService : Service(), LocationListener, SensorEventListener {
         const val K_NP = "now_playing" // 1.1 H: np and the cover to the car (also needs K_MUSIC); off until seen on the Pixel
         const val K_ROADS_CAR = "roads_car" // a car has sent roads: My Roads shows only from then on (car 1.1.1 doesn't answer yet)
         const val K_ROADS = "my_roads" // 1.1 I.5: the Map tab's My Roads section; off until seen with a 1.1 car
+        const val K_REVIEW_CAR = "review_car" // 1.1.7 D: a car has sent warns (its trip_review switch is on): Trip review shows from then on
         const val K_MAP_DARK = "map_dark" // 1.1 F.3: the Map tab's map follows the phone's dark theme; off until seen with tiles
         const val K_STAT = "stat" // stat to the car while Full Power runs
         const val K_FAST = "link_fast" // 1.0.0 final: the 6 s dead rule and act resends (to a car that acks)

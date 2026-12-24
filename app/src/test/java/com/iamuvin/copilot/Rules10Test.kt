@@ -254,4 +254,15 @@ class Rules10Test {
         assertEquals("eta", Offline.intent("when are we arriving"))
         assertEquals(null, Offline.intent("tell me about beta blockers"))
     }
+
+    /** 1.1.7: 3 fixes in a row past 100 m off the line ask for a new route, at most once a minute; back on the line resets. */
+    @Test fun offRouteRedraw() {
+        var n = 0
+        n = LiveMapRules.offCount(n, 150.0); n = LiveMapRules.offCount(n, 140.0)
+        assertFalse(LiveMapRules.reroute(n, 120_000))        // 2 fixes: not yet
+        n = LiveMapRules.offCount(n, 130.0)
+        assertTrue(LiveMapRules.reroute(n, 120_000))         // 3 fixes off the line
+        assertFalse(LiveMapRules.reroute(n, 30_000))         // asked 30 s ago
+        assertEquals(0, LiveMapRules.offCount(n, 40.0))      // back on the line
+    }
 }

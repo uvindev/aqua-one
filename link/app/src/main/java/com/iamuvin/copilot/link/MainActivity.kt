@@ -668,6 +668,11 @@ class MainActivity : Activity() {
         roadsBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         roadsCard.addView(roadsBox)
         panel.addView(roadsCard)
+        reviewCard = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        label(reviewCard, "Trip review")
+        reviewBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        reviewCard.addView(reviewBox)
+        panel.addView(reviewCard)
         col.addView(sv, lp(this, -1, 0, 1f))
         return col
     }
@@ -726,6 +731,7 @@ class MainActivity : Activity() {
             Rules.traffic(tf), noteLine()).joinToString(" · ")) // noteLine: the car's answer to End trip or Remove, here too
         recentsRefresh()
         roadsRefresh()
+        reviewRefresh()
         for (box in listOf(results, recents)) for (i in 0 until box.childCount) { // their Go buttons: tag = the go's q
             val go = (box.getChildAt(i) as? ViewGroup)?.getChildAt(1) ?: continue // a plain note row has none
             val e = LinkService.connected && snap != null && act("go", go.tag as String)
@@ -762,6 +768,78 @@ class MainActivity : Activity() {
             if (carMarker == null) pl.firstOrNull()?.let { g.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(it.second, it.third), 13f)) }
         }
         set(mapNote, if (carMarker == null && pl.isEmpty()) "Waiting for the car's position" else "")
+    }
+
+    // ---- Trip review (1.1.7 D, board 13): the car's newest warnings, Right or Wrong on each, parked only ----
+
+    private lateinit var reviewCard: LinearLayout
+    private lateinit var reviewBox: LinearLayout
+    private var reviewKey = ""
+    private var reviewAskedAt = 0L
+    private var marking: Pair<Warning, Long>? = null // a warn_mark sent, shown once the car's acted is ok
+
+    private fun askWarns() { if (send("warns")) reviewAskedAt = SystemClock.elapsedRealtime(); reviewKey = "" }
+
+    /** A tap on the mark already set clears it. Shown at once; the car keeps it (and drops a spot after 2 Wrongs). */
+    private fun markWarn(w: Warning, m: Int) {
+        val to = if (w.mark == m) Warning.UNMARKED else m
+        val marked = Review.mark(w, to, !driving()) ?: return
+        if (send("warn_mark", "${w.id} $to")) marking = marked to SystemClock.elapsedRealtime()
+    }
+
+    private fun reviewRefresh() {
+        val on = LinkService.prefs(this).getBoolean(LinkService.K_REVIEW_CAR, false)
+        reviewCard.visibility = if (on) View.VISIBLE else View.GONE
+        marking?.let { (w, at) -> LinkService.acted?.takeIf { it.a == "warn_mark" && it.at >= at }?.let { a ->
+            marking = null
+            if (a.ok) LinkService.warns = LinkService.warns?.map { if (it.id == w.id) w else it }
+            else flash = LinkService.Note(a.why ?: "The car didn't mark it", SystemClock.elapsedRealtime())
+        } }
+        val ws = LinkService.warns
+        val no = LinkService.acted?.takeIf { reviewAskedAt != 0L && it.at >= reviewAskedAt && it.a == "warns" && !it.ok }
+        val key = when {
+            !on -> "off"
+            driving() -> "drive" // rule 5: nothing to tap
+            no != null -> "no:" + (no.why ?: "The car didn't send them")
+            ws != null -> "list:" + System.identityHashCode(ws)
+            !LinkService.connected || snap == null -> "nolink"
+            else -> "ask"
+        }
+        if (key == reviewKey) return
+        reviewKey = key
+        reviewBox.removeAllViews()
+        fun note(s: String) = reviewBox.addView(text(this, 13f, color = Ui.INK3, s = s).apply { maxLines = 3 }, lp(this, -1, -2, top = 6))
+        fun button(label: String, onClick: () -> Unit) =
+            reviewBox.addView(Ui.pill(this, label, 52, 15f).apply { setOnClickListener { onClick() } }, lp(this, -1, 52, top = 8))
+        when {
+            key == "off" -> Unit
+            key == "drive" -> note(Review.WHILE_DRIVING)
+            key == "nolink" -> note("Link the car to review its warnings")
+            key == "ask" -> button("Show the car's warnings", ::askWarns)
+            key.startsWith("no:") -> { note(key.removePrefix("no:")); button("Try again", ::askWarns) }
+            ws != null -> {
+                note(Review.tripLine(ws) + ". Wrong twice on one spot drops it.")
+                val fmt = java.text.SimpleDateFormat("EEE HH:mm", java.util.Locale.UK)
+                ws.asReversed().forEach { w ->
+                    reviewBox.addView(LinearLayout(this).apply {
+                        gravity = Gravity.CENTER_VERTICAL
+                        setPadding(0, dp(this@MainActivity, 6), 0, dp(this@MainActivity, 6))
+                        addView(LinearLayout(this@MainActivity).apply {
+                            orientation = LinearLayout.VERTICAL
+                            addView(text(this@MainActivity, 15f, 600, s = Review.label(w.type)).apply { maxLines = 2 })
+                            addView(text(this@MainActivity, 12f, color = Ui.INK3, tnum = true, s = fmt.format(java.util.Date(w.t))), lp(this@MainActivity, -2, -2, top = 2))
+                        }, lp(this@MainActivity, 0, -2, 1f))
+                        for ((m, name) in listOf(Warning.RIGHT to "Right", Warning.WRONG to "Wrong")) addView(Ui.pill(this@MainActivity, name, 52, 15f).apply {
+                            alpha = if (w.mark == Warning.UNMARKED || w.mark == m) 1f else 0.4f
+                            isSelected = w.mark == m
+                            contentDescription = "$name: ${Review.label(w.type)}" + if (w.mark == m) ", marked" else ""
+                            setOnClickListener { markWarn(w, m) }
+                        }, lp(this@MainActivity, 92, 52).apply { marginStart = dp(this@MainActivity, 8) })
+                    }, lp(this, -1, -2))
+                }
+                button("Refresh", ::askWarns)
+            }
+        }
     }
 
     // ---- My Roads (1.1 I.5): the car's roads and their spots, parked only; a road's spots go on the map above ----
