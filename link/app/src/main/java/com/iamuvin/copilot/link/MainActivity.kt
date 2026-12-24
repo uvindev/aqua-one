@@ -382,6 +382,8 @@ class MainActivity : Activity() {
             val c = big(R.drawable.ic_pin, "") { chipNames[i]?.let { send("go", it, go = true) } }
             chips += c to (c.getChildAt(1) as TextView)
             gated(c) { chipNames[i]?.let { act("go", it) } == true }
+            // 1.1.2: a long press offers Remove, as the place's pin on the Map tab does (parked only, as act dp).
+            c.setOnLongClickListener { chipNames[i]?.takeIf { act("dp", "x") }?.let { askRemove(it); true } ?: false }
         }
         row(col, chips[0].first, chips[1].first)
         row(col, chips[2].first, chips[3].first)

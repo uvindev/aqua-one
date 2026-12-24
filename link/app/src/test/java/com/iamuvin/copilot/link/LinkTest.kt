@@ -232,6 +232,13 @@ class LinkTest {
     private val upright = floatArrayOf(0f, 9.81f, 0f)
     private fun kinds(lin: FloatArray, grav: FloatArray = upright) = Imu.classify(lin, grav).toMap()
 
+    /** 1.1.2: a vertical jolt from 0.25 g up to the bump line goes as "jolt"; 0.5 g and up stays "bump"; under 0.25 g nothing. */
+    @Test fun imuJolt() {
+        assertEquals(mapOf("jolt" to 0.31), kinds(floatArrayOf(0f, 3f, 0f)))
+        assertEquals(mapOf("bump" to 0.61), kinds(floatArrayOf(0f, 6f, 0f)))
+        assertEquals(emptyMap<String, Double>(), kinds(floatArrayOf(0f, 2f, 0f)))
+    }
+
     @Test fun imuBrake() {
         assertEquals(mapOf("brake" to 0.41), kinds(floatArrayOf(0f, 0f, 4f)))  // thrown backwards, towards the screen
         assertEquals(emptyMap<String, Double>(), kinds(floatArrayOf(0f, 0f, -4f))) // accelerating is not braking

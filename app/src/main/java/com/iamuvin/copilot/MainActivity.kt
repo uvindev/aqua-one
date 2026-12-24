@@ -1201,7 +1201,8 @@ class MainActivity : Activity() {
     }
 
     /** The road's legal limit from OpenStreetMap while it's fresh (2 min), else a sign the Pixel read on this road, else the chip. */
-    private fun limit() = roadLimit() ?: sign?.takeIf { it.second == Roads.road?.id }?.first ?: prefs.getInt("speed_limit", 70)
+    private fun limit() = SpeedLimit.of(chosen, Roads.road?.id, roadLimit(), sign, prefs.getInt("speed_limit", 70))
+    private var chosen: Pair<Int, Long?>? = null // a limit Uvin set (chip, voice, Pixel, Telegram) and the OSM way it was set on
     private var sign: Pair<Int, Long?>? = null // a Pixel sign limit (0.10) and the OSM way it was read on
 
     private fun roadLimit() = Roads.road?.takeIf { System.currentTimeMillis() - it.at < 120_000 }?.limit
@@ -1271,6 +1272,7 @@ class MainActivity : Activity() {
 
     private fun setLimit(v: Int, spoken: Boolean) {
         prefs.edit().putInt("speed_limit", v).apply()
+        chosen = v to Roads.road?.id // wins over the mapped limit on this road, so a change from the Pixel shows at once
         showLimit()
         if (speedKnown) colourSpeed(kmh)
         if (spoken) speak("Limit $v.")
@@ -3088,7 +3090,7 @@ class MainActivity : Activity() {
                 if (b <= 20 && !pixelChg && !pixelLowSaid) { pixelLowSaid = true; speak("The Pixel's battery is at $b percent.") }
                 if (b > 25 || pixelChg) pixelLowSaid = false
             }
-            "imu" -> when (j.optString("ev")) {
+            "imu" -> when (j.optString("ev").also { joltLog(it, j.optDouble("g")) }) {
                 "brake" -> if (kmh >= MOVING_KMH) { harshAt = now; Logbook.onHarsh(this, brake = true) }
                 "bump" -> if (kmh >= MOVING_KMH) {
                     harshAt = now // the cabin reads Turbulence for a minute
@@ -4095,6 +4097,11 @@ class MainActivity : Activity() {
         // B3: where a real trip (200 m+) ended, read before Logbook.endTrip removes it; never with a 1970 clock.
         val last = prefs.getString("trip", null)?.let { try { JSONObject(it) } catch (e: Exception) { null } }
         val report = Logbook.endTrip(this) { Telegram.sendFile(this, it, "Route of this trip (GPX)", "Trips") } // after the report, never before
+        java.io.File(filesDir, "jolts.csv").takeIf { it.length() > 0 }?.let { f -> // the jolt log goes once, then starts again
+            val out = java.io.File(filesDir, "jolts-${wallNow()}.csv")
+            if (f.renameTo(out)) Telegram.sendFile(this, out, "Jolts this trip: time, kind, lat, lon, km/h, g (for the speed bump threshold)", "Trips")
+        }
+        filesDir.listFiles { x -> x.name.startsWith("jolts-") }?.sortedByDescending { it.name }?.drop(10)?.forEach { it.delete() } // ponytail: 10 kept, sent or not
         report?.let { Telegram.send(this, it, "Trips") }
         if (report != null && last != null && last.has("la1") && clockOk()) saveTripEnd(SmartDest.TripEnd(wallNow(), last.optDouble("la1"), last.optDouble("lo1")))
         // Cinema opened during this stop is for the drive that follows it: only an older opening ends with the trip.
@@ -4200,12 +4207,24 @@ class MainActivity : Activity() {
         }.start()
     }
 
+    /**
+     * 1.1.2 jolt log (jolt_log): every Pixel bump and smaller jolt while moving, with place, speed and g, so the speed
+     * bump threshold comes from real drives. On the player only, sent to Uvin's own Telegram (Trips) with the trip's GPX.
+     */
+    private fun joltLog(ev: String, g: Double) {
+        if ((ev != "bump" && ev != "jolt") || kmh < MOVING_KMH || !prefs.getBoolean("jolt_log", true)) return
+        val l = freshPos() ?: return
+        val line = String.format(Locale.US, "%d,%s,%.6f,%.6f,%.0f,%.2f\n", wallNow(), ev, l.latitude, l.longitude, kmh, g)
+        val f = java.io.File(filesDir, "jolts.csv")
+        Thread { try { if (f.length() < 200_000) f.appendText(line) } catch (e: java.io.IOException) { } }.start()
+    }
+
     /** Every road-memory warning is said here (part C's trip review logs from this one place, 1.1 I.6). */
     private fun roadWarn(line: String) = speak(line, safety = true)
 
     /** "Captain, pothole / bump / rough road / dog here" (1.1 I.1, road_marks): a confirmed spot where the car is now. */
     private fun markSpot(kind: String) {
-        if (!prefs.getBoolean("road_marks", false)) { speak("Voice marks are off in System."); return }
+        if (!prefs.getBoolean("road_marks", true)) { speak("Voice marks are off in System."); return }
         val l = freshPos() ?: run { speak("I don't have a GPS fix yet."); return }
         val t = wallNow()
         val h = Potholes.Hit(t, l.latitude, l.longitude, java.time.Instant.ofEpochMilli(t).atZone(java.time.ZoneId.systemDefault()).toLocalDate().toEpochDay().toInt(), kind = kind)
@@ -4216,7 +4235,7 @@ class MainActivity : Activity() {
 
     /** "Captain, remove that": the nearest spot within 50 m behind, a pothole's whole cluster, or a flood spot. */
     private fun removeSpot() {
-        if (!prefs.getBoolean("road_marks", false)) { speak("Voice marks are off in System."); return }
+        if (!prefs.getBoolean("road_marks", true)) { speak("Voice marks are off in System."); return }
         val l = freshPos() ?: run { speak("I don't have a GPS fix yet."); return }
         val h = Potholes.remove(potholes(), l.latitude, l.longitude, bearing.toDouble())
         if (h != null) { savePotholes(h); speak("Removed."); return }
@@ -4573,7 +4592,6 @@ class MainActivity : Activity() {
         val t0 = SystemClock.elapsedRealtime()
         closeStart()
         offAt = t0 // time off is measured on elapsedRealtime, never the wall clock
-        link.bye()
         unlockWifi()
         saveToday()
         val wasLive = prefs.getLong("hq_live", 0L) != 0L
@@ -4584,6 +4602,10 @@ class MainActivity : Activity() {
         val fresh = lastLoc?.takeIf { it.provider != "parked" } // the restored spot from the last stop is not news: no fix this drive, no new spot
         if (!wasLive) fresh?.let { Telegram.send(this, "Parked. ${mapLink(it)}", "Parked") }
         fresh?.let { prefs.edit().putString("parked", "${it.latitude},${it.longitude}").putLong("parked_at", wallNow()).apply() }
+        // The trip is over and the spot saved: one last snap (pt, la, lo) so the Pixel's Walk to car has this stop, not the
+        // one before the drive (no parked snap goes during a trip), then the bye.
+        link.send(JSONObject().put("t", "snap").put("snap", snapJson()))
+        link.bye()
         updateHq()
         // The iPhone keeps its GPS on until the share ends: say so, to save its battery.
         if (System.currentTimeMillis() - phoneSeenAt < 10 * 60_000L) Telegram.send(this, "Car off. Tap Stop Sharing on your live location to save your iPhone's battery.")

@@ -16,6 +16,7 @@ object Imu {
     // Calibration knobs (LINK.md). The real mount and suspension may need them nudged after a drive.
     const val BRAKE_G = 0.36f
     const val BUMP_G = 0.5f
+    const val JOLT_G = 0.25f // 1.1.2: smaller vertical jolts (speed bumps taken slowly) go to the car as "jolt" for its log
     const val CORNER_G = 0.4f
 
     /** [lin] TYPE_LINEAR_ACCELERATION and [grav] TYPE_GRAVITY in m/s², device axes. Returns kind to g, rounded. */
@@ -25,7 +26,7 @@ object Imu {
         val up = floatArrayOf(grav[0] / gn, grav[1] / gn, grav[2] / gn)
         val out = ArrayList<Pair<String, Double>>(1)
         val vert = dot(lin, up)
-        if (abs(vert) >= BUMP_G * G) out += "bump" to g(vert)
+        if (abs(vert) >= BUMP_G * G) out += "bump" to g(vert) else if (abs(vert) >= JOLT_G * G) out += "jolt" to g(vert)
         val fwd = fwdOf(up) ?: return out
         val lat = floatArrayOf(
             up[1] * fwd[2] - up[2] * fwd[1],

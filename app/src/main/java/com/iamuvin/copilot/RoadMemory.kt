@@ -172,3 +172,9 @@ class AlertGate(private val gapMs: Long = 10_000L) {
         return true
     }
 }
+
+/** The speed alert limit: Uvin's own choice on the road it was set on, else the mapped limit, else a read sign on its road, else the chip. */
+object SpeedLimit {
+    fun of(chosen: Pair<Int, Long?>?, way: Long?, mapped: Int?, sign: Pair<Int, Long?>?, chip: Int): Int =
+        chosen?.takeIf { it.second == way }?.first ?: mapped ?: sign?.takeIf { it.second == way }?.first ?: chip
+}

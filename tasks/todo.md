@@ -32,6 +32,13 @@ Left for after 1.1.0 (the review loop was stopped before it ran):
 
 - [x] Installed 2026-12-24 10:17 over adb (install -r, same signer 7878bb1c…, data kept): player car 1.1.1 (39), Pixel Link from the 1.1.1 tree (1.1.0 (13), My Roads hidden). Both start, link up, self-test 7 passed / 1 failed (Bluetooth audio: no phone), voice loaded 29.3 s, no crash. Mini App: nothing to update (gh-pages at eacd4ec, 31 fields rendered, 1.1 adds no keys).
 
+### Car 1.1.3 (41) + Link 1.1.1 (14), 2026-12-24 (verify.sh ok 11:11; car 1.1.2 (40) installed on the player 10:41)
+- [x] Walk to car: the car sends one last snap (pt, la, lo) at car off before the bye; before, no parked snap went after a trip, so the Pixel kept the spot from before the drive.
+- [x] Speed alert from the Pixel: a limit Uvin sets (Pixel, chip, voice, Telegram) wins on its OSM way over the mapped limit (SpeedLimit, RoadMemoryTest); the mapped limit returns on the next way.
+- [x] Link: long-press a Drive place tile → Remove (parked only, act dp). Testspot still to remove on the Pixel.
+- [x] road_marks on by default; jolt_log on: Pixel jolts 0.25–0.5 g as imu "jolt", the car logs bump + jolt (time, place, km/h, g) to jolts.csv, sent with the trip GPX to Telegram › Trips. Next: set the speed bump threshold from a drive with "bump here" marks.
+- [ ] Install car 1.1.3 on the player and Link 1.1.1 on the Pixel (both went off adb at 11:11).
+
 ### Car 1.1.1 (39), 2026-12-24 (Link stays 1.1.0 (13): no Link change)
 New car switches, all OFF: pixel_music (H), road_marks (I.1), my_roads (I.2); night_map now swaps res/raw/map_night.json (no colour scheme).
 Left:

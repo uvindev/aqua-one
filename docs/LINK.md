@@ -65,7 +65,7 @@ X→P {"t":"ok","v":3,"device":"Pixel 8a"}                        or {"t":"bad"}
 |---|---|---|
 | `fix` | `lat`, `lon`, `acc` (m), `spd` (m/s or null), `brg` (deg or null), `alt` (m or null), `ts` | 1 Hz from the Pixel's GNSS/fused location, only while connected |
 | `bat` | `pct` (0–100), `chg` (bool) | on connect, on change, at most once a minute |
-| `imu` | `ev`: `brake` \| `bump` \| `corner`, `g` (peak, in g) | brake: longitudinal ≤ −0.36 g; bump: vertical jolt ≥ 0.5 g; corner: lateral ≥ 0.4 g; each kind at most every 3 s |
+| `imu` | `ev`: `brake` \| `bump` \| `corner` \| `jolt` (1.1.2), `g` (peak, in g) | brake: longitudinal ≤ −0.36 g; bump: vertical jolt ≥ 0.5 g; jolt: vertical 0.25 to 0.5 g (the car only logs it, `jolt_log`); corner: lateral ≥ 0.4 g; each kind at most every 3 s |
 | `place` | `name` | the Geocoder's locality, else sub-locality, else thoroughfare; when it changes, looked up at most once a minute |
 | `baro` | `alt` (m) | every 5 s when the Pixel has a barometer (`SensorManager.getAltitude`, standard pressure) |
 | `heard` | `text` (string or null) | the answer to `listen` |

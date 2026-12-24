@@ -167,4 +167,13 @@ class RoadMemoryTest {
         assertEquals("bump", Intents.match("that's a bump", emptySet())!!.id)
         assertEquals("remove_spot", Intents.match("captain remove that", emptySet())!!.id)
     }
+
+    /** A limit set from the Pixel (or a chip) wins on its road over the mapped 60, and the mapped limit returns on the next road. */
+    @Test fun chosenLimitWinsOnItsRoad() {
+        assertEquals(60, SpeedLimit.of(null, 7L, 60, null, 70))            // mapped beats the chip
+        assertEquals(70, SpeedLimit.of(70 to 7L, 7L, 60, null, 70))        // Uvin raised it on this road
+        assertEquals(50, SpeedLimit.of(70 to 7L, 8L, 50, null, 70))        // a new road: its mapped limit again
+        assertEquals(40, SpeedLimit.of(null, 8L, null, 40 to 8L, 70))      // a sign on its road
+        assertEquals(120, SpeedLimit.of(120 to null, null, null, null, 120)) // no OSM road at all
+    }
 }
