@@ -95,7 +95,11 @@ class MainActivity : Activity() {
         // Edge to edge is forced at target 35+: pages clear the status bar, the tab bar clears the gesture bar.
         root.setOnApplyWindowInsetsListener { _, i ->
             val b = i.getInsets(WindowInsets.Type.systemBars())
-            root.setPadding(b.left, 0, b.right, 0)
+            // 1.1.2: the keyboard (Map search, Name this place) takes its height off the bottom and the tab bar steps aside, so
+            // the page's scroll view keeps the field being typed in on screen. The map stays (GONE loses its surface: black).
+            val ime = i.getInsets(WindowInsets.Type.ime()).bottom
+            root.setPadding(b.left, 0, b.right, ime)
+            bar.visibility = if (ime > 0) View.GONE else View.VISIBLE
             bar.setPadding(bar.paddingLeft, bar.paddingTop, bar.paddingRight, dp(this, 4) + b.bottom)
             pages.forEachIndexed { n, p -> if (n != 1) (p as ViewGroup).getChildAt(0).let { it.setPadding(it.paddingLeft, b.top + dp(this, 8), it.paddingRight, it.paddingBottom) } }
             mapTop.setPadding(0, b.top + dp(this, 12), 0, 0)

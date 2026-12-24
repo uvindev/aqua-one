@@ -1554,8 +1554,9 @@ class MainActivity : Activity() {
                 .setAudioAttributes(speechAttrs).build().also { focusGranted = audio.requestAudioFocus(it) }
         }
         // A captain's announcement opens with the cabin bell, then the voice once the strike has rung (Uvin, 1.0).
+        // Only at the start (Uvin, 2026-12-24): greeting, boarding, a guest welcome; cabin calls and warnings ring no bell.
         // Said again after a cut (a turn in the first minute): no second bell.
-        if (!l.again && (l.id == GREET || l.id == FLIGHT || l.id == CABIN || l.id == WELCOME)) { bell(); ui.postDelayed({ say(l) }, BELL_LEAD_MS) } else say(l)
+        if (!l.again && (l.id == GREET || l.id == FLIGHT || l.id == WELCOME)) { bell(); ui.postDelayed({ say(l) }, BELL_LEAD_MS) } else say(l)
     }
 
     private fun say(l: Line) {
