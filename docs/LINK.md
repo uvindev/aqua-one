@@ -319,6 +319,38 @@ Replaces the 15 Hz `objs` above when both ends have it switched on (Pixel: Setti
 | K_objs (`"aqua-objs-v1"`) | `ec4232fca05131221a99446262db6873ab8b6e627a23fb82c68ddd8890a1668e` |
 | seq 1, plaintext `{"s":1,"t":123456789000,"o":[[7,"car",-0.25,18.4,0,-2.5]]}` | `0000000000000001df101b28af498c88a448dd4f013b8043c40dc9762873fc0532ee8fd8517deca265f189cfde209c9e54858585c0ed819a08bc11e4fbc847c7991019b99d6e1d39aa90b3bed441a5432b39` (82 bytes, the whole datagram) |
 
+## 1.1 additions: Pixel music in the car, My Roads (brief 2026-12-24, parts H and I)
+
+Every line stays under the 4 KB cap (sealing grows a line by a third), and Pixel → car text has `[` `{` `]` `}` turned into `(` `)` as the car does (`PixelLink.unbracket`), so a title can never trip the car's 32-bracket parse limit. No title, artist or app name is logged on either side, put in the snap, or sent to Telegram or the Mini App.
+
+**Now playing (Pixel → car).** The Pixel reads its own active media session (any app) through `MediaSessionManager.getActiveSessions` with MsgListener's notification access, from LinkService (MsgListener itself never logs: verify.sh). The playing session first, else the first one.
+
+| `t` | Fields | When |
+|---|---|---|
+| `np` | `app` (source app label, ≤ 40), `ti` (title, ≤ 120), `ar` (artist, ≤ 80), `dur` (ms, 0 unknown), `pos` (ms, at sending), `st`: `play` \| `pause` \| `buf` \| `none`, `tid` (8 hex: the track id, from app, title, artist and duration), `art` (number of `npa` chunks that follow, 0 for none) | on link up, then whenever the session, track, state or position jump changes, at most 2 a second; `st: "none"` (other fields empty) when no session plays or is paused |
+| `npa` | `tid`, `i` (0-based), `n`, `d` (base64 of the cover JPEG, ≤ 2400 characters) | right after an `np` whose `tid` changed, only then: the cover scaled to 256 px on the long side, JPEG, quality lowered until it fits 16 chunks, else no art (`art: 0`) |
+
+The car extrapolates `pos` from the arrival time while `st` is `play`. It shows a cover only when all `n` chunks of the current `tid` arrived, and drops chunks of any other `tid`.
+
+**Music commands (car → Pixel).** `mc {cid, a: play|pause|next|previous|seek, ms}` (`ms` only for `seek`, the position in ms). A command: in the Pixel's command set, acked, run once per cid, resent by the car as other commands. The Pixel runs it on the session its last `np` described, else the first active one. The car sends `mc` only while the link is up and the last `np` on this session had `st` other than `none`; otherwise its buttons and voice use the player's Bluetooth sink session (AVRCP), as before. `media` stays for Telegram and Mini App music. Audio stays on Bluetooth.
+
+**My Roads (Pixel → car, parked only).** Through `act` (cid, ack, the car's moving rule: `acted {ok: false, why: "moving"}` while moving). The car refuses them from Telegram and the Mini App.
+
+| `act` `a` | `q` | The car answers |
+|---|---|---|
+| `roads` | empty | `acted`, then `roads {r: [{n, ph, bu, fl, be}]}`: Uvin's roads (a stretch driven on 3 or more days in the last 30), by name (`n` ≤ 40, "Unnamed road" when OpenStreetMap had none), with counts of potholes, bumps, flood spots and bends; most spots first, at most 18 |
+| `spots` | a road name, or empty for every known spot | `acted`, then `spots {n, i, of, s: [{id, k, la, lo, f, l, h}]}` pages (`i` of `of`, from 0), at most 30 spots each: `id` (the spot's id), `k`: `pothole` \| `bump` \| `flood` \| `rough` \| `dog` \| `bend`, `la` `lo` at 5 decimals, `f` `l` first and last seen (wall ms, 0 unknown), `h` hits. The 1.1 GeoJSON export (part D) reads the same pages with `q` empty |
+| `spot_del` | a spot id | `acted {ok, why: "Spot removed."}`; the spot is gone from the car's memory (a pothole's whole cluster) |
+
+**Pixel side as built (1.1).** `NowPlaying.kt` and `MyRoads.kt` hold the pure parts (NowPlayingTest, MyRoadsTest); LinkService and MainActivity do the wiring.
+
+- **Switches on the Pixel, all off by default until seen working with a 1.1 car:** Settings › "Now playing to the car" (`now_playing`; it also needs Music control), › Map and My Roads › "My Roads" (`my_roads`) and "Dark map at night" (`map_dark`: the Map tab's map gets `MapColorScheme.FOLLOW_SYSTEM`, else `LIGHT`). `mc` is gated by Music control, as `media` is.
+- **np:** LinkService follows the active sessions (`addOnActiveSessionsChangedListener` with MsgListener's component) and the picked session's `MediaController.Callback`, on its own `link-np` thread, while a car is linked and both switches are on; it unregisters when the car goes, a switch goes off, or the service stops. It sends np afresh on every link up. `pos` is PlaybackState's position moved on by its speed since its update. A position jump means more than 2 s from where the last np puts it. `app` is the app's label, or its package name when Android's package visibility hides the app (the manifest queries `MediaBrowserService` apps). No notification access: np says `none`.
+- **npa:** sent only right after an np whose `tid` changed (and on link up). That np's `art` is the chunk count. **Every later np for the same `tid` carries `art: 0`: the car keeps the cover it has.** A cover that the app sets only after its track's first metadata isn't sent until the next track. The cover comes from `ALBUM_ART`, else `ART`, else `DISPLAY_ICON`, as JPEG at quality 80, 65, 50, 35, 20 until it fits.
+- **mc:** in the command set (ack, run once per cid through the same `CidSet`). `seek` needs `ms` ≥ 0; an unknown `a` is ignored. It runs on the session the last np described, else the first active one.
+- **My Roads:** the Map tab's panel shows it under Recent. Parked only (`Review.WHILE_DRIVING` while driving, nothing to tap). It covers no link, `acted ok: false` (the car's `why`, such as an older car's "isn't supported"), and no `roads` within 8 s. A road's spots go on the Map tab's map as orange markers and in a list with Delete. After a `spot_del` is acted ok, Link asks for the road's spots again at least 1.1 s later (both sides allow one act a second). Link takes any `spots` page of up to 30 spots and `of` up to 64. It drops pages for a road it didn't ask about.
+- **For the car: page size.** A sealed line over 4096 bytes makes Link drop the link (`Wire.readLine`). A 30-spot page with 4-digit ids, 13-digit times and a 40-character name is 3019 bytes plain, about 4063 sealed. Longer ids or non-ASCII names go over. Cut pages by size (about 2900 bytes plain), not only at 30 spots.
+
 ## Captain Aqua (Gemini, free tier)
 
 - **Request:** REST `generateContent` on `gemini-flash-latest`, with the key as the `x-goog-api-key` header and no `X-Android-*` headers. The key is bound to a service account and works only with the Gemini API. 3 s connect timeout, 10 s read timeout.

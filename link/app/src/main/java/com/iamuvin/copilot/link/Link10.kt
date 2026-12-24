@@ -16,6 +16,8 @@ class CidSet(private val max: Int = 64) {
 
     companion object {
         val CID = Regex("^[0-9A-Fa-f]{16}$") // any case: an unacked cid would run again on every resend (review)
+        /** The car's lines that are commands: acked, run once per cid (LinkService). mc: 1.1 music commands. */
+        val COMMANDS = setOf("listen", "ask", "look", "msg_read", "msg_reply", "crash_cancel", "media", "mc")
     }
 }
 

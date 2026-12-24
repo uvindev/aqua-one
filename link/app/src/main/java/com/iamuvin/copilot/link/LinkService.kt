@@ -26,7 +26,11 @@ import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
 import android.location.LocationRequest
+import android.graphics.Bitmap
+import android.media.MediaMetadata
+import android.media.session.MediaController
 import android.media.session.MediaSessionManager
+import android.media.session.PlaybackState
 import android.graphics.drawable.Icon
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -128,12 +132,13 @@ class LinkService : Service(), LocationListener, SensorEventListener {
     // weak reference to a listener. Locked with the install in session, so a stale handshake can't slip in between.
     private val repaired = SharedPreferences.OnSharedPreferenceChangeListener { _, k ->
         if (k == "w_$K_PAIR") { // a new car: its owner's chat comes with its first tg
-            synchronized(this) { pairing++; player?.close(); video?.close(); snap = null; places = null; acted = null; parkedNow = false }
+            synchronized(this) { pairing++; player?.close(); video?.close(); snap = null; places = null; acted = null; parkedNow = false; roads = null; spots = null }
             io.post { pending.clear(); io.removeCallbacks(resend) } // acts for the old car never reach the new one
             prefs(this).edit().remove(K_CHAT).apply()
             io.post(::live)
         }
         if (k in Ai.KEYS) main.post { ai.update() } // a Full Power switch or the Camera check's tick
+        if (k == K_MUSIC || k == K_NP) np.post(::npStart) // follow the media sessions, or stop
     }
     @Volatile private var pairing = 0 // written under synchronized(this)
     @Volatile private var player: Player? = null
@@ -263,6 +268,7 @@ class LinkService : Service(), LocationListener, SensorEventListener {
         video?.close()
         io.post(::stopSensors)
         ioThread.quitSafely()
+        np.post(::npStop); npThread.quitSafely()
         main.removeCallbacks(stallWatch); writeThread.quitSafely()
         main.post { cutOff = null; stopHearing() } // no heard: the socket is closed
         ai.destroy()
@@ -476,6 +482,7 @@ class LinkService : Service(), LocationListener, SensorEventListener {
             old?.close()
             Log.i(TAG, "link: player connected")
             io.post(::live)
+            np.post(::npStart) // np on link up (1.1 H)
             sendToken(p)
             LinkApp.drain(this) { p.write(Wire.line("t" to "diag", "line" to it)) } // throws if the socket died: kept
             while (true) {
@@ -483,7 +490,7 @@ class LinkService : Service(), LocationListener, SensorEventListener {
                 val t = m.optString("t")
                 // Command ids (LINK.md › 1.0.0 final): ack every one, run each once. A line without a cid (an older car) just runs.
                 val cid = m.optString("cid")
-                if (t in COMMANDS && CidSet.CID.matches(cid)) {
+                if (t in CidSet.COMMANDS && CidSet.CID.matches(cid)) {
                     p.v10 = true
                     p.write(Wire.line("t" to "ack", "cid" to cid))
                     if (cids.seen(cid)) continue
@@ -509,6 +516,21 @@ class LinkService : Service(), LocationListener, SensorEventListener {
                     }
                     // Music (1.0.0 final): Telegram or the Mini App's command, on this phone's own player. Acked above either way.
                     "media" -> m.optString("a").takeIf { it in Music.CAR }?.let { a -> main.post { media(this, a) } }
+                    // 1.1 H: the car's music buttons and voice, on the session the last np described. Acked above.
+                    "mc" -> { val a = m.optString("a"); val ms = m.optLong("ms", -1L); np.post { npCommand(a, ms) } }
+                    // 1.1 I.5 My Roads: the car's answers to act roads and spots, for the Map tab. Memory only, never logged.
+                    "roads" -> m.optJSONArray("r")?.let { a ->
+                        roads = objs(a).mapNotNull { MyRoads.road(it.optString("n"), it.optInt("ph"), it.optInt("bu"), it.optInt("fl"), it.optInt("be")) }
+                            .take(MyRoads.MAX_ROADS)
+                    }
+                    "spots" -> m.optJSONArray("s")?.let { a ->
+                        val page = objs(a).mapNotNull {
+                            MyRoads.spot(it.optString("id"), it.optString("k"), it.optDouble("la", Double.NaN), it.optDouble("lo", Double.NaN),
+                                it.optLong("f"), it.optLong("l"), it.optInt("h"))
+                        }
+                        val n = m.optString("n")
+                        spotPages.add(n, m.optInt("i", -1), m.optInt("of", 0), page)?.let { spots = n to it }
+                    }
                     "listen" -> main.post(::listen)
                     "ask" -> ask(m)
                     "look" -> ai.look(m.opt("id").takeIf { it != JSONObject.NULL }) // 0.10: one back frame to Gemini
@@ -552,6 +574,7 @@ class LinkService : Service(), LocationListener, SensorEventListener {
                     io.removeCallbacks(idle)
                     io.postDelayed(idle, Flight.OFF_AFTER)
                     if (p.vlive) main.post { ai.update() } // back to the 15 Hz camera until the next session's vlive
+                    np.post(::npStop) // no np without a car
                     io.post(::live) // the car actions go with the link (C5); the flight itself waits the 60 s
                 }
             }
@@ -649,6 +672,122 @@ class LinkService : Service(), LocationListener, SensorEventListener {
 
     /** Peer input, before and after auth. Throwable: org.json recurses, so deep nesting is a StackOverflowError. */
     private fun parse(line: String) = if (!Wire.shallow(line)) null else try { JSONObject(line) } catch (e: Throwable) { null }
+
+    private fun objs(a: JSONArray) = (0 until a.length()).mapNotNull { a.optJSONObject(it) }
+
+    // ---- 1.1 H: now playing to the car (LINK.md › 1.1 additions). The Pixel's own media session, any app, through
+    // MsgListener's notification access (MsgListener itself never logs). Its own thread: the cover's JPEG never runs on io,
+    // where the crash rule runs. Nothing about what plays is logged here either.
+    private val npThread = HandlerThread("link-np").apply { start() }
+    private val np = Handler(npThread.looper)
+    private var npOn = false // np thread, as everything below: the sessions listener is registered
+    private var npCtl: MediaController? = null // the followed session, the one the last np described: mc runs on it
+    private var npLast: NowPlaying.Np? = null
+    private var npAt = 0L // elapsedRealtime of the last np
+    private val npSessions = MediaSessionManager.OnActiveSessionsChangedListener { npFollow(it.orEmpty()) }
+    private val npCb = object : MediaController.Callback() {
+        override fun onPlaybackStateChanged(state: PlaybackState?) = npQueue()
+        override fun onMetadataChanged(metadata: MediaMetadata?) = npQueue()
+        override fun onSessionDestroyed() = npFollow(npSessionsNow())
+    }
+    private val npTick = Runnable { npSend() }
+
+    /** A car linked, Music control on and Now playing on (default off until seen on the Pixel). */
+    private fun npWanted() = player != null && prefs(this).getBoolean(K_MUSIC, true) && prefs(this).getBoolean(K_NP, false)
+
+    private fun npComponent() = ComponentName(this, MsgListener::class.java)
+
+    private fun npSessionsNow(): List<MediaController> = try {
+        getSystemService(MediaSessionManager::class.java).getActiveSessions(npComponent())
+    } catch (e: SecurityException) { emptyList() }
+
+    /** On link up and on a switch: follow the sessions and send np afresh (a new car gets the cover too), or stop. */
+    private fun npStart() {
+        if (!npWanted()) { npStop(); return }
+        npLast = null; npAt = 0L
+        if (!npOn) try {
+            getSystemService(MediaSessionManager::class.java).addOnActiveSessionsChangedListener(npSessions, npComponent(), np)
+            npOn = true
+        } catch (e: SecurityException) { Log.i(TAG, "now playing: no notification access") } // np says none, mc still tries
+        npFollow(npSessionsNow())
+    }
+
+    private fun npStop() {
+        np.removeCallbacks(npTick)
+        npCtl?.unregisterCallback(npCb); npCtl = null
+        if (npOn) { getSystemService(MediaSessionManager::class.java).removeOnActiveSessionsChangedListener(npSessions); npOn = false }
+        npLast = null
+    }
+
+    /** The playing session first, else the first (Music.pick); [MediaController.Callback] moves to it. */
+    // ponytail: re-picked when the active list changes or the followed session ends, not on every other session's state.
+    private fun npFollow(list: List<MediaController>) {
+        if (!npWanted()) return
+        val c = list.getOrNull(Music.pick(list.map { it.playbackState?.state ?: 0 }))
+        if (c?.sessionToken != npCtl?.sessionToken) {
+            npCtl?.unregisterCallback(npCb)
+            npCtl = c
+            c?.registerCallback(npCb, np)
+        }
+        npQueue()
+    }
+
+    /** One pending np, latest state wins, at most 2 a second. */
+    private fun npQueue() { np.removeCallbacks(npTick); np.postDelayed(npTick, NowPlaying.wait(npAt, SystemClock.elapsedRealtime())) }
+
+    /** np when the session, track, state or a position jump changed; on a new track its cover first, as npa chunks after it. */
+    // ponytail: a cover that arrives after its track's first metadata waits for the next track; resend on art if the car needs it.
+    private fun npSend() {
+        if (!npWanted()) return
+        val c = npCtl
+        val now = SystemClock.elapsedRealtime()
+        val ps = c?.playbackState
+        val st = NowPlaying.st(ps?.state ?: 0)
+        val md = c?.metadata
+        val cur = if (c == null) NowPlaying.NONE else NowPlaying.of(appLabel(c.packageName),
+            md?.getString(MediaMetadata.METADATA_KEY_TITLE) ?: md?.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE),
+            md?.getString(MediaMetadata.METADATA_KEY_ARTIST) ?: md?.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST),
+            md?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L,
+            NowPlaying.pos(ps?.position ?: 0L, ps?.lastPositionUpdateTime ?: 0L, ps?.playbackSpeed ?: 1f, st == "play", now), st)
+        val prev = npLast
+        if (!NowPlaying.changed(prev, npAt, cur, now)) return
+        val art = if (NowPlaying.withArt(prev, cur)) art(md) else emptyList()
+        npLast = cur; npAt = now
+        send(NowPlaying.line(cur, art.size))
+        art.forEachIndexed { i, d -> send(NowPlaying.npa(cur.tid, i, art.size, d)) }
+    }
+
+    /** The cover as npa chunks: 256 px on the long side, JPEG, quality lowered until it fits 16; else none. np thread. */
+    private fun art(md: MediaMetadata?): List<String> {
+        val b = md?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART) ?: md?.getBitmap(MediaMetadata.METADATA_KEY_ART)
+            ?: md?.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON) ?: return emptyList()
+        return try {
+            val (w, h) = NowPlaying.scaled(b.width, b.height)
+            val s = if (w == b.width && h == b.height) b else Bitmap.createScaledBitmap(b, w, h, true)
+            val out = java.io.ByteArrayOutputStream()
+            val chunks = NowPlaying.QUALITIES.firstNotNullOfOrNull { q ->
+                out.reset()
+                s.compress(Bitmap.CompressFormat.JPEG, q, out)
+                NowPlaying.chunks(java.util.Base64.getEncoder().encodeToString(out.toByteArray()))
+            }
+            if (s !== b) s.recycle()
+            chunks.orEmpty()
+        } catch (e: RuntimeException) { emptyList() } // a hardware or recycled bitmap: no cover
+    }
+
+    /** The source app's label; its package name when Android hides the app from us (package visibility). */
+    private fun appLabel(pkg: String) = try {
+        packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, PackageManager.ApplicationInfoFlags.of(0))).toString()
+    } catch (e: PackageManager.NameNotFoundException) { pkg }
+
+    /** mc (1.1 H): [a] on the session the last np described, else the first active one. Never logs what plays. np thread. */
+    private fun npCommand(a: String, ms: Long) {
+        val act = NowPlaying.mc(a, ms) ?: return
+        if (!prefs(this).getBoolean(K_MUSIC, true)) return
+        val t = (npCtl ?: npSessionsNow().firstOrNull() ?: return).transportControls
+        when (act) { "play" -> t.play(); "pause" -> t.pause(); "next" -> t.skipToNext(); "previous" -> t.skipToPrevious(); "seek" -> t.seekTo(ms) }
+        Log.i(TAG, "now playing: mc $act")
+    }
 
     /** Queued on the io thread: never a socket write on the main thread. A failed write drops the player. Any thread. */
     // Socket writes run on their own thread (review 2026-12-22): a car that stops reading fills the send buffer, and a
@@ -1276,6 +1415,10 @@ class LinkService : Service(), LocationListener, SensorEventListener {
         @Volatile var acted: Acted? = null
         class Acted(val a: String, val ok: Boolean, val why: String?, val at: Long)
         @Volatile var said: Note? = null // the car's reply to the last talk
+        // 1.1 I.5 My Roads: the car's last roads line, and the last complete spots answer (road name to spots). Memory only.
+        @Volatile var roads: List<MyRoads.Road>? = null
+        @Volatile var spots: Pair<String, List<MyRoads.Spot>>? = null
+        val spotPages = MyRoads.Pages() // MainActivity starts it before act spots; the reader thread fills it
         @Volatile var talkNote: Note? = null // what the Pixel heard, or why it couldn't listen
         @Volatile var talking = false
 
@@ -1317,11 +1460,13 @@ class LinkService : Service(), LocationListener, SensorEventListener {
         @Volatile private var acts: ((String, String) -> Unit)? = null
 
         const val K_MUSIC = "music_ctl" // the car's media and the Drive tab's music buttons
+        const val K_NP = "now_playing" // 1.1 H: np and the cover to the car (also needs K_MUSIC); off until seen on the Pixel
+        const val K_ROADS = "my_roads" // 1.1 I.5: the Map tab's My Roads section; off until seen with a 1.1 car
+        const val K_MAP_DARK = "map_dark" // 1.1 F.3: the Map tab's map follows the phone's dark theme; off until seen with tiles
         const val K_STAT = "stat" // stat to the car while Full Power runs
         const val K_FAST = "link_fast" // 1.0.0 final: the 6 s dead rule and act resends (to a car that acks)
         const val K_LIVE = "live_view" // 1.0.0 final: the parked live camera view on 7016
         private const val DEAD_MS = 6000 // 1.0.0 final: no line from the car for 6 s = dead
-        private val COMMANDS = setOf("listen", "ask", "look", "msg_read", "msg_reply", "crash_cancel", "media")
         private var mediaDenied = false // main thread: "no notification access" logged once
 
         /**

@@ -10,6 +10,26 @@ Work top to bottom. Each milestone ends with its Verify box.
 - [ ] Player: turn Google Maps' own voice off once (Maps › Settings › Navigation › Mute) and its picture-in-picture off (Maps › Settings › Navigation › Show picture-in-picture; the bring-back already sends no user-leave hint); check the Exit action's title in the `maps actions:` log line on the first real route.
 - [ ] R3 (Home and places don't save): not started.
 
+## Now: 1.1 additions F–I (brief 2026-12-24: night map, satellite, Pixel music, My Roads)
+
+Uvin added F–I to 1.1 (widens the scope freeze, his call). Branch `feat/1.1-fghi` from `fix/link-r8-2` (car and Link 1.0.4) with the A–E pure files (06d9208) applied; worktree in the session scratchpad. Commits wait for Uvin: the sandbox can't read the SSH signing key. Contract: docs/LINK.md › 1.1 additions. Each item behind its own switch, off unless green (unit tests + emulator check).
+- [ ] F night map: `night_map` (off: debug builds load no tiles, so the dark scheme can't be seen before the car). Pure NightMap look (night, day choice, night choice) → type, scheme, scrim; applied in applyNight and getMapAsync; 35% scrim over the map in the card and full screen; Link map tab FOLLOW_SYSTEM.
+- [ ] G satellite: `map_memory`: day and night choices kept separately in prefs.
+- [ ] H Pixel music: Link np/npa (art chunked: 4 KB cap) + mc in the command set; car `pixel_music`: music card + Now Playing panel (cover, title, artist, app, 1 Hz progress, 64 px buttons, Player app button), Music tile opens the panel, pure route Pixel vs AVRCP; Link music line about YouTube Premium.
+- [ ] I My Roads (car): voice marks (pothole, bump, flood, rough road, dog here; remove that), 50 m cell index by day (3 days in 30), spot warnings in driving order once per trip, bends with usual speed (+15 km/h warns), animal-spot rule (pure, wired with B); Link › My Roads (roads, spots on the map, delete, parked only) over act roads/spots/spot_del.
+- [ ] I.6 wiring rides on C and D: every My Roads warning goes through one car function C will log; D reads `spots` with q empty.
+- [ ] Tests in the brief; review (adversarial, per item) and fix round; verify.sh; emulator check (fake_pixel np injection).
+
+### 1.1.0 cut at 08:12 (Uvin, 2026-12-24: deadline 08:20, cut, don't add)
+Shipped in car 1.1.0 (38) and Link 1.1.0 (13), verify.sh ok 08:12:44. All new switches OFF: night_map, map_memory (car); now_playing, my_roads (Link). A–E pure files ride along unwired.
+Left for after 1.1.0 (the review loop was stopped before it ran):
+- [ ] F rework (Uvin 2026-12-24): drop setMapColorScheme on the car map (dark scheme does nothing with JSON styling); add res/raw/map_night.json (dark, POIs and transit hidden; draft in the session scratchpad) and swap it with the day style in applyNight(). Link map has no JSON style: FOLLOW_SYSTEM stays.
+- [ ] F/G review (never ran), then switch night_map on in the car (Uvin).
+- [ ] H car side not built: np/npa parsing, Now Playing panel, Music tile, mc routing with AVRCP fallback. Link side built (off). npa: drop an incomplete set when the tid changes (Uvin).
+- [ ] I car side not built: voice marks, cell index, warnings, bends, animal rule, act roads/spots/spot_del. Link › My Roads built (off). My Roads cell history stays on the player only: never in the snapshot, Telegram, the Mini App or logs (Uvin).
+- [ ] Review of the Link H and I.5 code (never ran).
+- [ ] Commits wait for Uvin's Terminal (signing key).
+
 ## Now: resume after the RCs (Uvin, 2026-12-23 12:22)
 - [x] RCs copied to ../rc/1.0.0/ (outside build/), checksums OK; session sheet points there (2287713).
 - [ ] Vision Live reviews (3 lenses + skeptics), fix round with Uvin's self-test bar in the car code, final gate incl. buttons_e2e (workflow running).

@@ -996,6 +996,8 @@
         android:layout_width="0dp"
         android:layout_height="0dp"
         android:visibility="gone">
+        <!-- Night map (1.1 F): a 35% shade over satellite at night, just above the MapView (added at 0), under the controls. Never animates or takes touches. -->
+        <View android:id="@+id/mapScrim" android:layout_width="match_parent" android:layout_height="match_parent" android:background="#59000000" android:importantForAccessibility="no" android:visibility="gone" />
         <TextView android:id="@+id/mapRecentre" style="@style/MapBtn" android:layout_width="wrap_content" android:layout_gravity="bottom|end" android:layout_margin="12dp" android:paddingHorizontal="20dp" android:text="Re-centre" android:visibility="gone" />
         <FrameLayout
             android:id="@+id/mapFullUi"

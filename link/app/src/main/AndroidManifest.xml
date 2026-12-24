@@ -36,6 +36,8 @@
     <!-- The speech service must be visible to this app's queries (SpeechRecognizer.isRecognitionAvailable). -->
     <queries>
         <intent><action android:name="android.speech.RecognitionService" /></intent>
+        <!-- 1.1 H: np's source app label (Spotify, YouTube Music...). An app not seen this way shows as its package name. -->
+        <intent><action android:name="android.media.browse.MediaBrowserService" /></intent>
     </queries>
 
     <!-- networkSecurityConfig: HTTPS only, Telegram pinned (res/xml). LinkApp: the crash hook, for every way the process starts. -->

@@ -152,6 +152,8 @@ class SystemActivity : Activity() {
         left.addView(flag("live_view", "Live camera view from the Pixel, parked only (tap the card)"))
         left.addView(flag("vision_live", "Pixel Vision Live: 30 passes a second over UDP 7017 (off: the 15 Hz objs)", on = false))
         left.addView(flag("road_view", "Road View in flight (needs Vision Live; draws after its own self-test passes)", on = false))
+        left.addView(flag("night_map", "Night map: dark Road map at night, satellite under a 35% shade, day pick kept", on = false))
+        left.addView(flag("map_memory", "Map remembers the day and night Road/Satellite picks after a restart", on = false))
 
         left.addView(label("Update", top = 20))
         left.addView(action("Check for update") { checkUpdate() })

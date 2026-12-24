@@ -81,6 +81,7 @@ import com.google.android.gms.maps.MapView
 import com.google.android.gms.maps.model.BitmapDescriptorFactory
 import com.google.android.gms.maps.model.CameraPosition
 import com.google.android.gms.maps.model.LatLng
+import com.google.android.gms.maps.model.MapColorScheme
 import com.google.android.gms.maps.model.MapStyleOptions
 import com.google.android.gms.maps.model.Marker
 import com.google.android.gms.maps.model.MarkerOptions
@@ -203,6 +204,7 @@ class MainActivity : Activity() {
     private val mapBox by lazyView<TapFrame>(R.id.mapBox)
     private val mapFullUi by lazyView<View>(R.id.mapFullUi)
     private val mapRecentre by lazyView<View>(R.id.mapRecentre)
+    private val mapScrim by lazyView<View>(R.id.mapScrim)
     private val mapSpeed by lazyView<TextView>(R.id.mapSpeed)
     private val mapType by lazyView<TextView>(R.id.mapType)
     private val mapSheet by lazyView<View>(R.id.mapSheet)
@@ -388,7 +390,12 @@ class MainActivity : Activity() {
         findViewById<View>(R.id.mapBack).setOnClickListener { closeMap() }
         findViewById<View>(R.id.mapZoomIn).setOnClickListener { zoomMap(1f) }
         findViewById<View>(R.id.mapZoomOut).setOnClickListener { zoomMap(-1f) }
-        mapType.setOnClickListener { gmap?.let { g -> g.mapType = if (g.mapType == GoogleMap.MAP_TYPE_HYBRID) GoogleMap.MAP_TYPE_NORMAL else GoogleMap.MAP_TYPE_HYBRID; showMapType() } }
+        mapType.setOnClickListener {
+            if (gmap == null) return@setOnClickListener
+            nightMap.tap(night == true, prefs.getBoolean("night_map", false)) // the choice for this period (one choice with the switch off)
+            if (prefs.getBoolean("map_memory", false)) prefs.edit().putInt("map_type_day", nightMap.day).putInt("map_type_night", nightMap.night).apply()
+            applyMap()
+        }
         findViewById<View>(R.id.mapGo).setOnClickListener { flightQ?.let { navigate(it, flightLabel) } }
         listOf(R.id.mapClear, R.id.endTrip, R.id.endTripPass).forEach { findViewById<View>(it).setOnClickListener { if (!endNav()) speak(MAPS_ON) } } // one tap, parked or moving
         findViewById<View>(R.id.pinGo).setOnClickListener { pinAt?.let { p -> hidePin(); navigate(String.format(Locale.US, "%.6f,%.6f", p.latitude, p.longitude), "Dropped pin") } }
@@ -494,6 +501,7 @@ class MainActivity : Activity() {
         if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED)
             try { startForegroundService(Intent(this, CopilotService::class.java)) } catch (e: Exception) { Log.w(TAG, "service: $e") }
         resumed = true; mapView?.onResume()
+        applyMap() // a night_map switch flipped in System takes effect on return
         bringBack.cancel() // the driver came back himself
         if (prefs.getBoolean("jank_watch", true)) { frameAt = 0L; android.view.Choreographer.getInstance().run { removeFrameCallback(frames); postFrameCallback(frames) } }
         lockWifi()
@@ -959,6 +967,7 @@ class MainActivity : Activity() {
         nightBtn.isSelected = n
         dayBtn.isSelected = !n
         stage.lights = n
+        applyMap()
     }
 
     // ---- GPS and weather ----------------------------------------------------------------------
@@ -2512,7 +2521,7 @@ class MainActivity : Activity() {
         val v = MapView(this, GoogleMapOptions().mapType(GoogleMap.MAP_TYPE_HYBRID).mapToolbarEnabled(false)
             .zoomControlsEnabled(false).compassEnabled(false))
         mapBox.addView(v, 0, FrameLayout.LayoutParams(-1, -1))
-        mapBox.map = v; mapBox.onTap = { if (!mapFull) openMap() } // the card opens on our own tap check, not the Maps SDK's click
+        mapBox.map = v; mapBox.scrim = mapScrim; mapBox.onTap = { if (!mapFull) openMap() } // the card opens on our own tap check, not the Maps SDK's click
         v.onCreate(mapState); mapState = null
         if (mapStarted) v.onStart()
         if (resumed) v.onResume()
@@ -2531,7 +2540,7 @@ class MainActivity : Activity() {
             g.setOnMarkerClickListener { true } // true: no info window and no animated camera move (rule 5 map exception)
             g.setOnMapClickListener { if (mapFull && SystemClock.uptimeMillis() - mapOpenedAt > 600) hidePin() } // the card's own tap opens it (TapFrame)
             g.setOnMapLongClickListener { p -> if (kmh < MOVING_KMH) dropPin(p) } // parked only
-            showMapType()
+            applyMap()
             lastLoc?.let { mapMovedAt = 0L; followMap(it) }
             mapSecond()
         }
@@ -2601,6 +2610,22 @@ class MainActivity : Activity() {
         val l = lastLoc
         if (follow.following(SystemClock.elapsedRealtime()) && l != null) camera(g, LatLng(l.latitude, l.longitude))
         else g.moveCamera(CameraUpdateFactory.zoomBy(d))
+    }
+
+    /** Night map (1.1 F/G): the Road/Satellite choices for day and night, saved with map_memory on (keys new: map_day is deleted at start). */
+    private val nightMap by lazy { NightMap.load(prefs.getBoolean("map_memory", false), prefs.getInt("map_type_day", 0), prefs.getInt("map_type_night", 0)) }
+
+    /** The map type, colour scheme and night shade for now; each set only on a change, the shade shown or hidden at once (no fade). */
+    private fun applyMap() {
+        val g = gmap ?: return
+        val l = nightMap.look(night == true, prefs.getBoolean("night_map", false))
+        val t = if (l.type == NightMap.ROAD) GoogleMap.MAP_TYPE_NORMAL else GoogleMap.MAP_TYPE_HYBRID
+        if (g.mapType != t) g.mapType = t
+        // Switch off: the scheme is never set (1.0). Whether the POI/transit style blocks DARK is [UNVERIFIED]: debug builds load no tiles.
+        l.scheme?.let { val s = if (it == NightMap.DARK) MapColorScheme.DARK else MapColorScheme.LIGHT; if (g.mapColorScheme != s) g.mapColorScheme = s }
+        val v = if (l.scrim) View.VISIBLE else View.GONE
+        if (mapScrim.visibility != v) mapScrim.visibility = v
+        showMapType()
     }
 
     private fun showMapType() { mapType.text = if (gmap?.mapType == GoogleMap.MAP_TYPE_NORMAL) "Satellite" else "Road" } // what a tap gives
@@ -4993,6 +5018,7 @@ class MainActivity : Activity() {
  */
 class TapFrame(c: Context, a: android.util.AttributeSet?) : FrameLayout(c, a) {
     var map: View? = null
+    var scrim: View? = null // the night shade covers the box but is not a control
     var onTap: (() -> Unit)? = null
     private val slop = android.view.ViewConfiguration.get(c).scaledTouchSlop
     private val tapMs = android.view.ViewConfiguration.getTapTimeout() + 300L
@@ -5012,10 +5038,10 @@ class TapFrame(c: Context, a: android.util.AttributeSet?) : FrameLayout(c, a) {
     private fun onButton(g: android.view.ViewGroup, x: Float, y: Float): Boolean {
         for (i in g.childCount - 1 downTo 0) {
             val v = g.getChildAt(i)
-            if (v === map || v.visibility != View.VISIBLE) continue
+            if (v === map || v === scrim || v.visibility != View.VISIBLE) continue
             if (x < v.left || x >= v.right || y < v.top || y >= v.bottom) continue
             if (v.isClickable || v !is android.view.ViewGroup) return true // a control (some take touches with press(), not clickable)
-            if (v is android.view.ViewGroup && onButton(v, x - v.left, y - v.top)) return true
+            if (onButton(v, x - v.left, y - v.top)) return true // v is a ViewGroup here (smart cast)
         }
         return false
     }

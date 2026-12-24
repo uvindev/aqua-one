@@ -41,6 +41,8 @@ import com.google.android.gms.maps.GoogleMapOptions
 import com.google.android.gms.maps.MapView
 import com.google.android.gms.maps.model.BitmapDescriptorFactory
 import com.google.android.gms.maps.model.LatLng
+import com.google.android.gms.maps.model.LatLngBounds
+import com.google.android.gms.maps.model.MapColorScheme
 import com.google.android.gms.maps.model.Marker
 import com.google.android.gms.maps.model.MarkerOptions
 import org.json.JSONObject
@@ -215,11 +217,13 @@ class MainActivity : Activity() {
     private var flash: LinkService.Note? = null // a local line: why nothing was sent
 
     /** Sends act [a] if the gate allows it now; the car answers acted. */
-    private fun send(a: String, q: String = "", go: Boolean = false) {
-        if (!act(a, q)) { flash = LinkService.Note("Parked only", SystemClock.elapsedRealtime()); refresh(); return } // never silent
-        if (if (go) LinkService.go(this, q) else LinkService.act(a, q)) sentAt = SystemClock.elapsedRealtime()
+    private fun send(a: String, q: String = "", go: Boolean = false): Boolean {
+        if (!act(a, q)) { flash = LinkService.Note("Parked only", SystemClock.elapsedRealtime()); refresh(); return false } // never silent
+        val ok = if (go) LinkService.go(this, q) else LinkService.act(a, q)
+        if (ok) sentAt = SystemClock.elapsedRealtime()
         else flash = LinkService.Note(if (LinkService.connected) "One at a time: try again" else "Not linked to the car", SystemClock.elapsedRealtime())
         refresh()
+        return ok
     }
 
     /** The line under the Talk button: listening, Captain's reply (15 s), what was heard, the acted answer (10 s). */
@@ -323,6 +327,7 @@ class MainActivity : Activity() {
     private var chipNames = arrayOfNulls<String>(4)
     private lateinit var walk: View
     private lateinit var music: View // the music row's first button
+    private lateinit var musicNote: TextView
     private lateinit var where: TextView
     private lateinit var whereNote: TextView
     private lateinit var limit: TextView
@@ -369,6 +374,8 @@ class MainActivity : Activity() {
         }
         music = tune(R.drawable.ic_prev, "Previous", "previous")
         row(col, music, tune(R.drawable.ic_playpause, "Play/Pause", "toggle"), tune(R.drawable.ic_next, "Next", "next"))
+        musicNote = text(this, 12f, color = Ui.INK3, s = "YouTube keeps playing with the Pixel screen off only with YouTube Premium. Without it, keep YouTube open on the Pixel.")
+        col.addView(musicNote, lp(this, -1, -2, top = 6)) // 1.1 H.8
 
         // The first four saved places by the car's order, after Home (the Home button above is that one): go by name, any speed.
         repeat(4) { i ->
@@ -544,7 +551,7 @@ class MainActivity : Activity() {
         (chips[0].first.parent as View).visibility = if (pl.isEmpty()) View.GONE else View.VISIBLE
         (chips[2].first.parent as View).visibility = if (pl.size <= 2) View.GONE else View.VISIBLE
         walk.visibility = if (LinkService.prefs(this).contains(LinkService.K_CAR_AT)) View.VISIBLE else View.GONE
-        (music.parent as View).visibility = if (LinkService.prefs(this).getBoolean(LinkService.K_MUSIC, true)) View.VISIBLE else View.GONE
+        (if (LinkService.prefs(this).getBoolean(LinkService.K_MUSIC, true)) View.VISIBLE else View.GONE).let { (music.parent as View).visibility = it; musicNote.visibility = it }
 
         // The Pixel's own battery: the sticky broadcast, no receiver kept.
         registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED), RECEIVER_NOT_EXPORTED)?.let { b ->
@@ -650,6 +657,11 @@ class MainActivity : Activity() {
         label(panel, "Recent")
         recents = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         panel.addView(recents)
+        roadsCard = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        label(roadsCard, "My Roads")
+        roadsBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        roadsCard.addView(roadsBox)
+        panel.addView(roadsCard)
         col.addView(sv, lp(this, -1, 0, 1f))
         return col
     }
@@ -677,7 +689,8 @@ class MainActivity : Activity() {
             g.setOnCameraMoveStartedListener { if (it == GoogleMap.OnCameraMoveStartedListener.REASON_GESTURE) follow = false }
             // true: no default info window and no animated camera move (rule 5 map exception: moveCamera only).
             g.setOnMarkerClickListener { m ->
-                if (m == carMarker) { follow = true; g.moveCamera(CameraUpdateFactory.newLatLng(m.position)); pick.visibility = View.GONE }
+                if (m.tag is MyRoads.Spot) m.showInfoWindow() // a My Roads spot: its name only; Delete is in the list
+                else if (m == carMarker) { follow = true; g.moveCamera(CameraUpdateFactory.newLatLng(m.position)); pick.visibility = View.GONE }
                 else {
                     pickQ = Rules.goQ(m.position.latitude, m.position.longitude, m.title); set(pickName, m.title.orEmpty())
                     pickPlace = (m.tag as? String)?.takeIf { !it.equals("home", ignoreCase = true) }
@@ -687,7 +700,7 @@ class MainActivity : Activity() {
                 true
             }
             g.setOnMapClickListener { pick.visibility = View.GONE }
-            markersFor = ""
+            markersFor = ""; schemeFor = null; spotsFor = null
             mapRefresh()
         }
     }
@@ -706,12 +719,17 @@ class MainActivity : Activity() {
             if (d != null && eta > 0) "${Rules.etaMin(eta, System.currentTimeMillis())} min" else null,
             Rules.traffic(tf), noteLine()).joinToString(" · ")) // noteLine: the car's answer to End trip or Remove, here too
         recentsRefresh()
+        roadsRefresh()
         for (box in listOf(results, recents)) for (i in 0 until box.childCount) { // their Go buttons: tag = the go's q
             val go = (box.getChildAt(i) as? ViewGroup)?.getChildAt(1) ?: continue // a plain note row has none
             val e = LinkService.connected && snap != null && act("go", go.tag as String)
             go.isEnabled = e; go.alpha = if (e) 1f else 0.35f
         }
         val g = gmap ?: return
+        // 1.1 F.3: the map follows the phone's dark theme when switched on [UNVERIFIED: whether it shows on the hybrid map].
+        val dark = LinkService.prefs(this).getBoolean(LinkService.K_MAP_DARK, false)
+        if (schemeFor != dark) { schemeFor = dark; g.setMapColorScheme(if (dark) MapColorScheme.FOLLOW_SYSTEM else MapColorScheme.LIGHT) }
+        spotMarkersRefresh(g)
         // In flight: no pinch, twist or tilt (two-finger work while driving); a one-finger drag still pans.
         val still = s?.optString("s") != "driving"
         g.uiSettings.let { if (it.isZoomGesturesEnabled != still) { it.isZoomGesturesEnabled = still; it.isRotateGesturesEnabled = still; it.isTiltGesturesEnabled = still } }
@@ -738,6 +756,130 @@ class MainActivity : Activity() {
             if (carMarker == null) pl.firstOrNull()?.let { g.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(it.second, it.third), 13f)) }
         }
         set(mapNote, if (carMarker == null && pl.isEmpty()) "Waiting for the car's position" else "")
+    }
+
+    // ---- My Roads (1.1 I.5): the car's roads and their spots, parked only; a road's spots go on the map above ----
+
+    private lateinit var roadsCard: LinearLayout
+    private lateinit var roadsBox: LinearLayout
+    private var roadsKey = "" // what roadsBox shows: rebuilt only when it changes (refresh runs every second)
+    private var myRoad: String? = null // the road whose spots were asked for; null: the list of roads
+    private var askedAt = 0L // when roads or spots last went
+    private var delAt = 0L // when a spot_del went, until its acted
+    private val spotMarkers = ArrayList<Marker>()
+    private var spotsFor: List<MyRoads.Spot>? = null
+    private var schemeFor: Boolean? = null // the map colour scheme set: dark (FOLLOW_SYSTEM) or not
+
+    private fun askRoads() {
+        val old = LinkService.roads
+        LinkService.roads = null // before the act: its answer can't be cleared after it lands
+        if (send("roads")) { myRoad = null; askedAt = SystemClock.elapsedRealtime() } else LinkService.roads = old
+        refresh()
+    }
+
+    private fun askSpots(n: String) {
+        LinkService.spotPages.start(n)
+        val old = LinkService.spots
+        LinkService.spots = null
+        if (send("spots", n)) { myRoad = n; askedAt = SystemClock.elapsedRealtime() } else LinkService.spots = old
+        refresh()
+    }
+
+    private fun roadsRefresh() {
+        val on = LinkService.prefs(this).getBoolean(LinkService.K_ROADS, false)
+        roadsCard.visibility = if (on) View.VISIBLE else View.GONE
+        val now = SystemClock.elapsedRealtime()
+        val r = myRoad
+        // A delete the car confirmed: the road's spots again, past both one-act-a-second gates (here and the car's).
+        LinkService.acted?.takeIf { delAt != 0L && it.a == "spot_del" && it.at >= delAt }?.let { d ->
+            delAt = 0L
+            if (d.ok && r != null) main.postDelayed({ if (myRoad == r && !isDestroyed) askSpots(r) }, (1100 - (now - d.at)).coerceAtLeast(0))
+        }
+        val no = LinkService.acted?.takeIf { askedAt != 0L && it.at >= askedAt && (it.a == "roads" || it.a == "spots") && !it.ok }
+        val roads = LinkService.roads
+        val spots = r?.let { n -> LinkService.spots?.takeIf { it.first == n }?.second }
+        val key = when {
+            !on -> "off"
+            driving() -> "drive" // rule 5: nothing to tap
+            !LinkService.connected || snap == null -> "nolink"
+            no != null -> "no:" + if (no.why == "moving") "Parked only" else no.why ?: "The car didn't do it" // an older car: not supported
+            r == null && roads != null -> "roads:" + System.identityHashCode(roads)
+            r != null && spots != null -> "spots:" + System.identityHashCode(spots)
+            askedAt == 0L -> "ask"
+            now - askedAt < 8000 -> "wait"
+            else -> "silent"
+        }
+        if (key == roadsKey) return
+        roadsKey = key
+        roadsBox.removeAllViews()
+        fun note(s: String) = roadsBox.addView(text(this, 13f, color = Ui.INK3, s = s).apply { maxLines = 3 }, lp(this, -1, -2, top = 6))
+        fun button(label: String, onClick: () -> Unit) =
+            roadsBox.addView(Ui.pill(this, label, 52, 15f).apply { setOnClickListener { onClick() } }, lp(this, -1, 52, top = 8))
+        when {
+            key == "off" -> Unit
+            key == "drive" -> note(Review.WHILE_DRIVING)
+            key == "nolink" -> note("Link the car to see your roads")
+            key.startsWith("no:") -> { note(key.removePrefix("no:")); button("Try again", ::askRoads) }
+            key == "ask" -> button("Show my roads", ::askRoads)
+            key == "wait" -> note("Asking the car…")
+            key == "silent" -> { note("The car didn't answer. My Roads needs Aqua One 1.1 in the car."); button("Try again", ::askRoads) }
+            r == null -> {
+                if (roads.isNullOrEmpty()) note("No roads yet: a road becomes yours once driven on 3 different days in 30.")
+                roads?.forEach { road ->
+                    roadsBox.addView(LinearLayout(this).apply {
+                        orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_VERTICAL; minimumHeight = dp(this@MainActivity, 52)
+                        setPadding(0, dp(this@MainActivity, 6), 0, dp(this@MainActivity, 6)); Ui.press(this, 12)
+                        contentDescription = "${road.n}: ${MyRoads.counts(road)}"
+                        addView(text(this@MainActivity, 15f, 600, s = road.n).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
+                        addView(text(this@MainActivity, 12f, color = Ui.INK3, tnum = true, s = MyRoads.counts(road)), lp(this@MainActivity, -2, -2, top = 2))
+                        setOnClickListener { askSpots(road.n) }
+                    }, lp(this, -1, -2))
+                }
+            }
+            else -> {
+                roadsBox.addView(LinearLayout(this).apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    addView(Ui.pill(this@MainActivity, "‹ Roads", 52, 15f).apply { setOnClickListener { askRoads() } }, lp(this@MainActivity, 112, 52))
+                    addView(text(this@MainActivity, 15f, 600, s = r).apply { maxLines = 2 }, lp(this@MainActivity, 0, -2, 1f).apply { marginStart = dp(this@MainActivity, 12) })
+                }, lp(this, -1, -2, top = 6))
+                if (spots.isNullOrEmpty()) note("No spots on this road")
+                spots?.forEach { sp ->
+                    roadsBox.addView(LinearLayout(this).apply {
+                        gravity = Gravity.CENTER_VERTICAL
+                        addView(text(this@MainActivity, 14f, 500, tnum = true, s = MyRoads.label(sp)).apply { maxLines = 2 }, lp(this@MainActivity, 0, -2, 1f))
+                        addView(Ui.pill(this@MainActivity, "Delete", 52, 15f).apply { contentDescription = "Delete ${MyRoads.label(sp)}"; setOnClickListener { askDelete(sp) } },
+                            lp(this@MainActivity, 104, 52).apply { marginStart = dp(this@MainActivity, 10) })
+                        setPadding(0, dp(this@MainActivity, 6), 0, dp(this@MainActivity, 6))
+                    }, lp(this, -1, -2))
+                }
+            }
+        }
+    }
+
+    /** The shown road's spots as markers, rebuilt only when the list changes; the camera moves once to show them all. */
+    private fun spotMarkersRefresh(g: GoogleMap) {
+        val r = myRoad
+        val list = if (r != null && LinkService.prefs(this).getBoolean(LinkService.K_ROADS, false)) LinkService.spots?.takeIf { it.first == r }?.second else null
+        if (list === spotsFor) return
+        spotsFor = list
+        spotMarkers.forEach { it.remove() }; spotMarkers.clear()
+        if (list.isNullOrEmpty()) return
+        for (sp in list) g.addMarker(MarkerOptions().position(LatLng(sp.la, sp.lo)).title(MyRoads.label(sp))
+            .icon(BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_ORANGE)))?.let { it.tag = sp; spotMarkers += it }
+        follow = false // the spots, not the car, until the car marker is tapped
+        try {
+            // moveCamera, never animated (rule 5 map exception).
+            if (list.size == 1) g.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(list[0].la, list[0].lo), 16f))
+            else g.moveCamera(CameraUpdateFactory.newLatLngBounds(LatLngBounds.builder().apply { list.forEach { include(LatLng(it.la, it.lo)) } }.build(), dp(this, 48)))
+        } catch (e: IllegalStateException) { } // the map isn't laid out yet: the markers still show
+    }
+
+    /** "Delete this spot?" then act spot_del; once the car confirms, the road's spots are asked for again. Parked only. */
+    private fun askDelete(sp: MyRoads.Spot) {
+        AlertDialog.Builder(this).setTitle("Delete this spot?")
+            .setMessage("${MyRoads.label(sp)}. The car forgets it and stops warning about it.")
+            .setPositiveButton("Delete") { _, _ -> if (!driving() && send("spot_del", sp.id)) delAt = SystemClock.elapsedRealtime() }
+            .setNegativeButton(R.string.cancel, null).show()
     }
 
     /** "Remove Gym?" then act dp with the name as the car sent it; the car answers "Removed Gym." (or why not). */
@@ -959,8 +1101,16 @@ class MainActivity : Activity() {
         more.addView(text(this, 15f, 600, s = "Messages, music and Leave-by"), lp(this, -2, -2).apply { bottomMargin = dp(this@MainActivity, 8) })
         row(more, "msgs", R.drawable.ic_send, "Messages to the car") { open(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
         row(more, "music", R.drawable.ic_playpause, "Music control") { flip(LinkService.K_MUSIC, true) }
+        row(more, "np", R.drawable.ic_playpause, "Now playing to the car") { flip(LinkService.K_NP, false) }
         row(more, "leave", R.drawable.ic_car, "Leave-by") { flip(LeaveByReceiver.K_ON, true); LeaveByReceiver.kick(this) }
         col.addView(more, lp(this, -1, -2, top = 14))
+
+        // 1.1: off until each is seen working with a 1.1 car (F.3 needs a release build: debug loads no map tiles).
+        val roadsSet = Ui.card(this).apply { setPadding(dp(this@MainActivity, 16), dp(this@MainActivity, 16), dp(this@MainActivity, 16), dp(this@MainActivity, 4)) }
+        roadsSet.addView(text(this, 15f, 600, s = "Map and My Roads"), lp(this, -2, -2).apply { bottomMargin = dp(this@MainActivity, 8) })
+        row(roadsSet, "roads", R.drawable.ic_map, "My Roads") { flip(LinkService.K_ROADS, false) }
+        row(roadsSet, "mapdark", R.drawable.ic_map, "Dark map at night") { flip(LinkService.K_MAP_DARK, false) }
+        col.addView(roadsSet, lp(this, -1, -2, top = 14))
 
         val foot = Ui.card(this, vertical = false).apply { gravity = Gravity.CENTER_VERTICAL }
         val fcol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -1069,6 +1219,10 @@ class MainActivity : Activity() {
         rowState("voffset", "Lens right of the car's centre line", false, m(Ai.K_OFFSET, Ai.OFFSET))
         rowState("music", if (msgs) "The Drive tab's buttons and Telegram's play, pause, next on this phone's player"
             else "Needs notification access (Messages to the car)", false, on(LinkService.K_MUSIC, true))
+        rowState("np", if (msgs) "What plays on this phone, with its cover, in the car; the car's buttons and voice control it"
+            else "Needs notification access (Messages to the car)", false, on(LinkService.K_NP, false))
+        rowState("roads", "Parked only, on the Map tab: your roads and their spots, from the car", false, on(LinkService.K_ROADS, false))
+        rowState("mapdark", "The Map tab follows the phone's dark theme", false, on(LinkService.K_MAP_DARK, false))
         rowState("leave", if (granted(Manifest.permission.READ_CALENDAR)) "Telegram and a notification 60 and 20 min before an event with a place"
             else "Allow the calendar above", false, on(LeaveByReceiver.K_ON, true))
     }
