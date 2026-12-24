@@ -518,6 +518,7 @@ class LinkService : Service(), LocationListener, SensorEventListener {
                     "media" -> m.optString("a").takeIf { it in Music.CAR }?.let { a -> main.post { media(this, a) } }
                     // 1.1 H: the car's music buttons and voice, on the session the last np described. Acked above.
                     "mc" -> { val a = m.optString("a"); val ms = m.optLong("ms", -1L); np.post { npCommand(a, ms) } }
+                    "duck" -> { val on = m.optBoolean("on"); main.post { duck(on) } } // 1.1.5 blend: the car speaks over our music
                     // 1.1 I.5 My Roads: the car's answers to act roads and spots, for the Map tab. Memory only, never logged.
                     "roads" -> m.optJSONArray("r")?.let { a ->
                         if (!prefs(this).getBoolean(K_ROADS_CAR, false)) prefs(this).edit().putBoolean(K_ROADS_CAR, true).apply() // the car answers: show My Roads
@@ -662,6 +663,24 @@ class LinkService : Service(), LocationListener, SensorEventListener {
 
     private fun service(code: Int, action: String) =
         PendingIntent.getService(this, code, Intent(this, LinkService::class.java).setAction(action), PendingIntent.FLAG_IMMUTABLE)
+
+    private var duckFrom = -1 // the media volume before the car's voice; -1 when not ducked
+    private var duckRun = 0 // a newer fade cancels an older one
+    private val duckSafety = Runnable { duck(false) }
+
+    /** 1.1.5 blend: fade this phone's media volume to about 35% while the car speaks ([on]), then back to where it was. */
+    private fun duck(on: Boolean) {
+        val am = getSystemService(android.media.AudioManager::class.java)
+        val cur = am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC)
+        main.removeCallbacks(duckSafety)
+        if (on) { if (duckFrom < 0) duckFrom = cur; main.postDelayed(duckSafety, Blend.SAFETY_MS) }
+        val from = duckFrom.takeIf { it >= 0 } ?: return
+        if (!on) duckFrom = -1
+        val steps = Blend.steps(cur, if (on) Blend.low(from) else from)
+        val run = ++duckRun
+        val gap = (if (on) Blend.DOWN_MS else Blend.UP_MS) / maxOf(1, steps.size)
+        steps.forEachIndexed { i, v -> main.postDelayed({ if (run == duckRun) am.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, v, 0) }, gap * (i + 1)) }
+    }
 
     /** C6 Find my car: the car's spot each time it reports parked, kept after car off. Only on a change (snaps come every 5 s). */
     private fun parked(s: JSONObject) {

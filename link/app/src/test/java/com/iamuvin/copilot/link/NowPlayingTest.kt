@@ -137,4 +137,12 @@ class NowPlayingTest {
         assertEquals(1, runs)
         assertFalse(cids.seen("fedcba9876543210"))
     }
+
+    /** 1.1.5 blend: down to about 35%, never to 0, one step at a time each way. */
+    @Test fun blendFade() {
+        assertEquals(5, Blend.low(15)); assertEquals(1, Blend.low(2)); assertEquals(1, Blend.low(1)); assertEquals(0, Blend.low(0))
+        assertEquals(listOf(14, 13, 12, 11, 10, 9, 8, 7, 6, 5), Blend.steps(15, 5))
+        assertEquals(listOf(6, 7, 8), Blend.steps(5, 8))
+        assertEquals(emptyList<Int>(), Blend.steps(5, 5))
+    }
 }

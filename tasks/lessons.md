@@ -180,3 +180,8 @@ Dependency security check (no versions bumped; each bump is Uvin's call):
   - A confirmation spoken to the driver must come from the result of the action, not from the fact that we tried.
   - Keep listener state per `sbn.key`.
   - The emulator check with Aqua One as default Home (5600) showed that the explicit bring-back reuses the home-type cockpit: the same ActivityRecord, with the flight kept.
+
+## 2026-12-24 Songs paused by every Captain line, then every play paused again
+- **What happened.** A message read aloud stopped the Pixel's Spotify for good; later every play paused itself within a second.
+- **Root cause.** This head unit's audio policy (AudioConflictManager) answers any audio-focus request, even AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK, with a permanent LOSS for Bluetooth and pops it from its focus stack. The A2DP sink then has no focus (A2dpSinkStreamHandler mAudioFocus 0) and pauses the phone whenever it starts playing; MediaSessionService also drops media keys for a sink without focus. Nothing gives the focus back. The duck watch had flagged pause-not-duck, but the cause was never traced into the system log.
+- **Rule.** On this head unit, never take audio focus while the phone is the music source (Bluetooth sink session present, or the Pixel's np): speak over the music and let the Pixel fade its own volume (car 1.1.5–1.1.6, `blend`, `blend_duck`). A play always also goes to the sink's own session (transportControls.play), which makes the sink request focus again. Read `AudioConflictManager` and `A2dpSinkStreamHandler` in logcat before changing anything audio on the player.

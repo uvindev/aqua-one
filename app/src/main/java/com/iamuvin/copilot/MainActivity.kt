@@ -1548,9 +1548,18 @@ class MainActivity : Activity() {
         bubble.say(l.text)
         if (l.id == FLIGHT || l.id == WELCOME) showAnnounce(l.text) else if (announce.visibility == View.VISIBLE) annText.text = l.text
         ui.removeCallbacks(abandonFocus) // the same burst: focus is kept
-        if (focus == null) {
+        if (focus == null && !blending) {
             if (prefs.getBoolean("duck_watch", true)) duck.start(media?.playbackState?.state == PlaybackState.STATE_PLAYING)
-            focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+            // 1.1.5 blend: this head unit answers any focus request with a permanent LOSS for Bluetooth (AudioConflictManager,
+            // 2026-12-24), which pauses the phone and never resumes. With music playing, Captain speaks over it without focus
+            // and the Pixel fades its own music down and back (duck on/off, LINK.md › 1.1.5).
+            // Not only while it plays: a focus grab while the music is paused is just as permanent, and the Bluetooth sink
+            // then pauses every later play itself (A2dpSinkStreamHandler mAudioFocus 0, seen 2026-12-24).
+            if (prefs.getBoolean("blend", true) && (media?.packageName == BT_SINK || npNow() != null)) {
+                blending = true
+                val playing = npNow()?.playing == true || media?.playbackState?.state == PlaybackState.STATE_PLAYING
+                if (playing && prefs.getBoolean("blend_duck", true)) link.send(JSONObject().put("t", "duck").put("on", true))
+            } else focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
                 .setAudioAttributes(speechAttrs).build().also { focusGranted = audio.requestAudioFocus(it) }
         }
         // A captain's announcement opens with the cabin bell, then the voice once the strike has rung (Uvin, 1.0).
@@ -1629,9 +1638,12 @@ class MainActivity : Activity() {
     }
 
     /** The burst is over: focus goes, and the duck watch judges the music a few seconds later (an AVRCP resume lands after it). */
+    private var blending = false // this burst speaks over the music with no focus (1.1.5 blend)
+
     private val abandonFocus = Runnable {
         focus?.let { audio.abandonAudioFocusRequest(it) }
         focus = null
+        if (blending) { blending = false; link.send(JSONObject().put("t", "duck").put("on", false)) } // the Pixel's music back up
         duck.end()
         ui.removeCallbacks(duckJudge); ui.postDelayed(duckJudge, 4000)
     }
@@ -2084,7 +2096,21 @@ class MainActivity : Activity() {
     /** 1.1 H: [a] to the Pixel's player as mc (cid, resends) when the music goes there; false: the caller uses Bluetooth. */
     private fun pixelMc(a: String, ms: Long = 0): Boolean {
         if (npNow() == null || a !in NowPlaying.MC) return false
+        // The head unit plays the phone only while its Bluetooth sink holds audio focus; a play through the sink's own session
+        // makes it take focus back (and sends AVRCP play), so the Pixel's play isn't paused again at once.
+        if (a == "play") btPlay()
         return link.command(JSONObject().put("t", "mc").put("a", a).apply { if (a == "seek") put("ms", ms) })
+    }
+
+    private var btPlayAt = 0L
+
+    /** AVRCP play on the Bluetooth sink session: the sink requests audio focus, then tells the phone to play. At most every 3 s. */
+    private fun btPlay() {
+        val c = media?.takeIf { it.packageName == BT_SINK } ?: return
+        val now = SystemClock.elapsedRealtime()
+        if (now - btPlayAt < 3000) return
+        btPlayAt = now
+        c.transportControls.play()
     }
 
     private var npViews: Array<View>? = null // cover, title, artist, app, bar, fill, times, play
@@ -3075,7 +3101,11 @@ class MainActivity : Activity() {
             "np" -> {
                 val n = NowPlaying.np(j.optString("app"), j.optString("ti"), j.optString("ar"), j.optLong("dur"), j.optLong("pos"), j.optString("st"), j.optString("tid"), now)
                 if (n.tid != np?.tid) npArt = null
+                val started = n.playing && np?.playing != true
                 np = n
+                // Played on the phone itself: if the car's Bluetooth player stays stopped, it has no audio focus and pauses the
+                // phone; one Bluetooth play takes the focus back.
+                if (started && prefs.getBoolean("pixel_music", false)) ui.postDelayed({ if (media?.playbackState?.state != PlaybackState.STATE_PLAYING) btPlay() }, 800)
                 showMedia()
             }
             "npa" -> {
@@ -4854,6 +4884,7 @@ class MainActivity : Activity() {
         // Music is Bluetooth music first, because the iPhone is the music source.
         private val PHONE_APPS = listOf("com.imotor.contacts")
         private val RADIO_APPS = listOf("com.imotor.fmam")
+        private const val BT_SINK = "com.android.bluetooth" // the head unit's A2DP sink media session (the phone's music)
         private val MUSIC_APPS = listOf("com.imotor.btmusic", "com.imotor.music")
         /** The player's wireless CarPlay screen (com.imotor.phoneconnect, which also holds AirPlay and Android Auto). */
         private val CARPLAY = ComponentName("com.imotor.phoneconnect", "com.imotor.phoneconnect.Carplay")

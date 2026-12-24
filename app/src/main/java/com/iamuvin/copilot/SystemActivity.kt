@@ -155,6 +155,8 @@ class SystemActivity : Activity() {
         left.addView(flag("night_map", "Night map: dark Road map at night, satellite under a 35% shade, day pick kept", on = false))
         left.addView(flag("pixel_music", "Pixel music: the Pixel's player on the music card and the Now Playing panel (Music tile), controlled over the link", on = false))
         left.addView(flag("road_marks", "Voice marks: pothole, bump, rough road, dog here; remove that"))
+        left.addView(flag("blend", "Blend: with music playing, Captain speaks over it without taking audio focus (the head unit would pause it)"))
+        left.addView(flag("blend_duck", "Blend: the Pixel fades its music down while Captain speaks, and back"))
         left.addView(flag("jolt_log", "Jolt log: every Pixel bump and jolt with speed and g, sent with the trip GPX (for the speed bump threshold)"))
         left.addView(flag("my_roads", "My Roads: on roads driven 3+ days in 30, warn every known spot ahead once a trip", on = false))
         left.addView(flag("map_memory", "Map remembers the day and night Road/Satellite picks after a restart", on = false))

@@ -353,6 +353,8 @@ The car extrapolates `pos` from the arrival time while `st` is `play`. It shows 
 
 **Car side as built (1.1.1).** `NowPlaying.kt` (`NowPlayingTest`), `MainActivity`. With `pixel_music` on: `np` and `npa` (pieces kept per `tid`, an unfinished set dropped when the `tid` changes) feed the music card and the Now Playing panel (the Music tile opens it; "Player app" opens the player's music app). Buttons and voice send `mc` through `PixelLink.command` (cid, resends) while linked and the last `np` had a session; otherwise the Bluetooth session as before, and a link drop clears the Pixel state at once. `act roads`, `spots`, `spot_del` are not answered yet (Link › My Roads stays off).
 
+**Blend (1.1.5, car → Pixel).** `duck {on}`: `on: true` when Captain starts a spoken burst while music plays, `false` when the burst ends. This head unit answers any audio-focus request with a permanent LOSS for Bluetooth (its AudioConflictManager, seen 2026-12-24), which pauses the phone and never resumes; so with music playing the car speaks without focus, and the Pixel fades its own media volume to about 35% over 0.3 s and back over 0.8 s (`Blend`, `NowPlayingTest`). No `duck off` within 30 s (a dropped link): the volume comes back anyway. Car switches `blend` and `blend_duck`.
+
 ## Captain Aqua (Gemini, free tier)
 
 - **Request:** REST `generateContent` on `gemini-flash-latest`, with the key as the `x-goog-api-key` header and no `X-Android-*` headers. The key is bound to a service account and works only with the Gemini API. 3 s connect timeout, 10 s read timeout.

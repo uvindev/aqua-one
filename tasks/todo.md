@@ -32,6 +32,12 @@ Left for after 1.1.0 (the review loop was stopped before it ran):
 
 - [x] Installed 2026-12-24 10:17 over adb (install -r, same signer 7878bb1c…, data kept): player car 1.1.1 (39), Pixel Link from the 1.1.1 tree (1.1.0 (13), My Roads hidden). Both start, link up, self-test 7 passed / 1 failed (Bluetooth audio: no phone), voice loaded 29.3 s, no crash. Mini App: nothing to update (gh-pages at eacd4ec, 31 fields rendered, 1.1 adds no keys).
 
+### Car 1.1.6 (44) + Link 1.1.3 (16), 2026-12-24 (installed 13:31)
+- [x] Blend: Captain speaks over the music without audio focus while the phone is the source; the Pixel fades 21 → 7 and back (seen 13:32, Spotify kept playing). Root cause in lessons.md.
+- [x] Play also through the Bluetooth sink session (it takes focus back); a play on the phone itself gets one Bluetooth play after 0.8 s if the car's player stays stopped.
+- [x] Link "Now playing to the car" switched on; Link notification access on; Testspot removed; all car features on.
+- [ ] Uvin's ear: does Captain's voice stay at full volume while the Pixel fades (AVRCP absolute volume could lower the whole media stream)? If it dips too: blend_duck off, keep blend.
+
 ### Car 1.1.4 (42), 2026-12-24
 - [x] Bell only at the start (Uvin): greeting, boarding (FLIGHT), guest welcome. Cabin calls (turbulence, cruising altitude, arrival) and every warning: no bell. A bell before every alert was asked for, built, and dropped by Uvin before release.
 - [ ] Music blend under speech: read the player's duck watch verdict (duck_watch: does the Bluetooth music app duck or pause?) before choosing a fix; a volume ramp on the music stream is the fallback. Needs the player on adb.

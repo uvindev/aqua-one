@@ -92,3 +92,20 @@ object NowPlaying {
         else -> a
     }
 }
+
+/** 1.1.5 blend: the Pixel's media volume while the car speaks, and the steps to get there. Pure. */
+object Blend {
+    const val DOWN_MS = 300L
+    const val UP_MS = 800L
+    const val SAFETY_MS = 30_000L // no duck off by then (a dropped link): the volume comes back anyway
+
+    /** About 35% of [v], never 0 (0 would mute the music, not lower it). */
+    fun low(v: Int): Int = if (v <= 1) v else maxOf(1, Math.round(v * 0.35f))
+
+    /** Every volume step after [from] up to [to], one setStreamVolume each: a fade, not a jump. */
+    fun steps(from: Int, to: Int): List<Int> = when {
+        to < from -> (from - 1 downTo to).toList()
+        to > from -> (from + 1..to).toList()
+        else -> emptyList()
+    }
+}
