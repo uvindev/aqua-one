@@ -1,13 +1,13 @@
 package com.iamuvin.copilot
 
 /**
- * Night map (1.1 F/G): the live map's type and colour scheme for day or night, and the 35% shade over satellite at night.
+ * Night map (1.1 F/G): the live map's type and style for day or night, and the 35% shade over satellite at night.
  * [day] and [night] are the Road/Satellite choices for each period. With the `night_map` switch off ([look]'s `on`) there is
- * one choice ([day]), no colour scheme is set and there is no shade: the 1.0 behaviour. No Android here.
+ * one choice ([day]), no style is set and there is no shade: the 1.0 behaviour. No Android here.
  */
 class NightMap(var day: Int = SATELLITE, var night: Int = ROAD) {
-    /** [scheme] null: leave the map's colour scheme alone. */
-    data class Look(val type: Int, val scheme: Int?, val scrim: Boolean)
+    /** [style] null: leave the day style alone (the 1.0 map); LIGHT the day style, DARK res/raw/map_night.json. */
+    data class Look(val type: Int, val style: Int?, val scrim: Boolean)
 
     fun look(isNight: Boolean, on: Boolean): Look = when {
         !on -> Look(day, null, false)

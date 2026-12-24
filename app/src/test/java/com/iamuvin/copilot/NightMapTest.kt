@@ -11,12 +11,12 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Night map (1.1 F/G): colour scheme, Road at night, the shade over satellite, the day choice kept, map_memory. */
+/** Night map (1.1 F/G): style, Road at night, the shade over satellite, the day choice kept, map_memory. */
 class NightMapTest {
-    @Test fun colourSchemeDarkAtNightLightByDay() {
+    @Test fun nightStyleAtNightDayStyleByDay() {
         val m = NightMap()
-        assertEquals(DARK, m.look(isNight = true, on = true).scheme)
-        assertEquals(LIGHT, m.look(isNight = false, on = true).scheme)
+        assertEquals(DARK, m.look(isNight = true, on = true).style)
+        assertEquals(LIGHT, m.look(isNight = false, on = true).style)
     }
 
     @Test fun nightFallsBackToRoad() {
@@ -53,7 +53,7 @@ class NightMapTest {
         assertEquals(ROAD, m.day)
         assertEquals(ROAD, m.night) // untouched default
         assertEquals(Look(ROAD, null, false), m.look(isNight = false, on = false))
-        assertNull(m.look(isNight = true, on = false).scheme)
+        assertNull(m.look(isNight = true, on = false).style)
     }
 
     @Test fun mapMemoryOnRestoresOffUsesDefaults() {

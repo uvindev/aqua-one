@@ -153,6 +153,9 @@ class SystemActivity : Activity() {
         left.addView(flag("vision_live", "Pixel Vision Live: 30 passes a second over UDP 7017 (off: the 15 Hz objs)", on = false))
         left.addView(flag("road_view", "Road View in flight (needs Vision Live; draws after its own self-test passes)", on = false))
         left.addView(flag("night_map", "Night map: dark Road map at night, satellite under a 35% shade, day pick kept", on = false))
+        left.addView(flag("pixel_music", "Pixel music: the Pixel's player on the music card and the Now Playing panel (Music tile), controlled over the link", on = false))
+        left.addView(flag("road_marks", "Voice marks: pothole, bump, rough road, dog here; remove that", on = false))
+        left.addView(flag("my_roads", "My Roads: on roads driven 3+ days in 30, warn every known spot ahead once a trip", on = false))
         left.addView(flag("map_memory", "Map remembers the day and night Road/Satellite picks after a restart", on = false))
 
         left.addView(label("Update", top = 20))

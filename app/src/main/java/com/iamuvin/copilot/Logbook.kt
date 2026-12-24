@@ -79,17 +79,17 @@ object Logbook {
     /** Seconds driven while the last weather reading had precipitation. */
     fun addRain(c: Context, seconds: Float) = bumpTrip(c, "rs", seconds.toDouble())
 
-    /** Pothole Memory hits (RoadMemory.kt), kept in prefs: [{t, la, lo, d, b}]. */
+    /** Pothole Memory hits (RoadMemory.kt), kept in prefs: [{t, la, lo, d, b, k (voice marks only)}]. */
     fun potholes(c: Context): List<Potholes.Hit> {
         val a = arr(c, "potholes")
         return (0 until a.length()).mapNotNull { i -> a.optJSONObject(i)?.let {
-            Potholes.Hit(it.optLong("t"), it.optDouble("la"), it.optDouble("lo"), it.optInt("d"), it.optBoolean("b"))
+            Potholes.Hit(it.optLong("t"), it.optDouble("la"), it.optDouble("lo"), it.optInt("d"), it.optBoolean("b"), it.optString("k"))
         } }
     }
 
     fun savePotholes(c: Context, hits: List<Potholes.Hit>) {
         val a = org.json.JSONArray()
-        for (h in hits) a.put(JSONObject().put("t", h.t).put("la", h.la).put("lo", h.lo).put("d", h.day).put("b", h.bump))
+        for (h in hits) a.put(JSONObject().put("t", h.t).put("la", h.la).put("lo", h.lo).put("d", h.day).put("b", h.bump).apply { if (h.kind.isNotEmpty()) put("k", h.kind) })
         p(c).edit().putString("potholes", a.toString()).apply()
     }
 

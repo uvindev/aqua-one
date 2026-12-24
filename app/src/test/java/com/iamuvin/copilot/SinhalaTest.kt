@@ -31,4 +31,11 @@ class SinhalaTest {
         assertNull(Sinhala.of("pothole ahead."))
         assertNull(Sinhala.of(CaptainLive.PULL)) // chat, not a safety line
     }
+
+    /** A warning without a Sinhala version speaks in English in Sinhala mode, never silence (1.1.1). */
+    @Test fun noSinhalaLineSpeaksEnglish() {
+        for (w in listOf("Speed bump ahead.", "Rough road ahead.", "Dogs often here.")) assertEquals(w to false, Sinhala.pick(w, sinhala = true))
+        assertEquals(Sinhala.of("Pothole ahead.")!! to true, Sinhala.pick("Pothole ahead.", sinhala = true))
+        assertEquals("Pothole ahead." to false, Sinhala.pick("Pothole ahead.", sinhala = false))
+    }
 }

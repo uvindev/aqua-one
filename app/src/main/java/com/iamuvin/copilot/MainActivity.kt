@@ -81,7 +81,6 @@ import com.google.android.gms.maps.MapView
 import com.google.android.gms.maps.model.BitmapDescriptorFactory
 import com.google.android.gms.maps.model.CameraPosition
 import com.google.android.gms.maps.model.LatLng
-import com.google.android.gms.maps.model.MapColorScheme
 import com.google.android.gms.maps.model.MapStyleOptions
 import com.google.android.gms.maps.model.Marker
 import com.google.android.gms.maps.model.MarkerOptions
@@ -268,6 +267,11 @@ class MainActivity : Activity() {
     private var annAnim: List<ValueAnimator> = emptyList()
     private var mediaState: PlaybackState? = null
     private var mediaDurMs = 0L
+    // 1.1 H: the Pixel's own player (np from Link), shown and controlled through the link while pixel_music is on.
+    private var np: NowPlaying.Np? = null
+    private var npArt: android.graphics.Bitmap? = null
+    private val npCover = NowPlaying.Cover()
+    private var npPanel: View? = null
     private var slowSince = 0L
     private var night: Boolean? = null
     private var lightsKey = -1 // Settings.System carletter_night_mode: 1 headlights on, 0 off, -1 not on this player
@@ -355,6 +359,7 @@ class MainActivity : Activity() {
         // App grid
         findViewById<View>(R.id.appNav).setOnClickListener { showPlaces() }
         appTile(R.id.appMusic, MUSIC_APPS)
+        if (prefs.getBoolean("pixel_music", false)) findViewById<View>(R.id.appMusic).apply { visibility = View.VISIBLE; setOnClickListener { openNpPanel() } } // 1.1 H: the panel; its Player app button opens the app
         appTile(R.id.appRadio, RADIO_APPS)
         appTile(R.id.appPhone, PHONE_APPS)
         findViewById<View>(R.id.appTelegram).setOnClickListener { readMessages() }
@@ -425,12 +430,14 @@ class MainActivity : Activity() {
         showLimit()
         showAnnounceSwitch()
         playPause.setOnClickListener {
+            if (pixelMc(if (np?.playing == true) "pause" else "play")) return@setOnClickListener
             val c = media
             if (c == null) mediaKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
             else if (c.playbackState?.state == PlaybackState.STATE_PLAYING) c.transportControls.pause() else c.transportControls.play()
         }
-        findViewById<View>(R.id.next).setOnClickListener { media?.transportControls?.skipToNext() ?: mediaKey(KeyEvent.KEYCODE_MEDIA_NEXT) }
+        findViewById<View>(R.id.next).setOnClickListener { if (!pixelMc("next")) media?.transportControls?.skipToNext() ?: mediaKey(KeyEvent.KEYCODE_MEDIA_NEXT) }
         restoreWeather()
+        loadRoadIdx() // My Roads cell history, off the main thread
 
         registerReceiver(power, IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_ON)
@@ -1085,6 +1092,7 @@ class MainActivity : Activity() {
         if (mps != null && SystemClock.elapsedRealtime() - carSpeedAt > 2000) { speedSource = when (l.provider) { FUSED -> "fused"; IPHONE -> "iPhone"; PIXEL -> "Pixel"; else -> "GPS" }; onSpeed(v) } // the car's own speed wins while fresh
         watchHazards(l, v)
         watchPotholes(l, v)
+        roadCells(l, v)
         watchFloods(l)
         Roads.check(this, l.latitude, l.longitude, kmh >= MOVING_KMH, online) { runOnUiThread { if (!isDestroyed) onRoad() } }
         if (kmh >= MOVING_KMH) Roads.traffic(this, l.latitude, l.longitude, bearing, online) { runOnUiThread { if (!isDestroyed) onRoad() } }
@@ -1551,10 +1559,10 @@ class MainActivity : Activity() {
     private fun say(l: Line) {
         if (speaking !== l) return // replaced while the bell rang
         // Sinhala (0.11): the fixed safety lines only, in the Sinhala voice; the caption stays English. No voice: English.
-        val si = if (sinhala()) Sinhala.of(l.text) else null
-        val useSi = si != null && tts.setLanguage(SI_LK) >= TextToSpeech.LANG_AVAILABLE
+        val (si, hasSi) = Sinhala.pick(l.text, sinhala()) // no Sinhala line (or no Sinhala voice): English, never silence
+        val useSi = hasSi && tts.setLanguage(SI_LK) >= TextToSpeech.LANG_AVAILABLE
         if (useSi) ttsSi = true else if (ttsSi) { ttsSi = false; tts.setLanguage(Locale.UK); applyVoice(tts, this) } // back to en-GB
-        if (tts.speak(if (useSi) si!! else spoken(l.text), TextToSpeech.QUEUE_FLUSH, null, l.uid) != TextToSpeech.SUCCESS) {
+        if (tts.speak(if (useSi) si else spoken(l.text), TextToSpeech.QUEUE_FLUSH, null, l.uid) != TextToSpeech.SUCCESS) {
             voiceState = "speak refused"; Log.w(TAG, "TTS speak refused")
             finished(l.uid, completed = false)
         }
@@ -1744,10 +1752,10 @@ class MainActivity : Activity() {
                 else { val had = prefs.contains("home"); prefs.edit().putString("home", "${l.latitude},${l.longitude}").apply(); refreshDests(); speak(if (had) "Home updated." else "Home saved.") }
             }
             "phone_link" -> openPhoneLink(asked = true)
-            "play" -> { media?.transportControls?.play() ?: mediaKey(KeyEvent.KEYCODE_MEDIA_PLAY); speak("Playing.") }
-            "pause" -> { media?.transportControls?.pause() ?: mediaKey(KeyEvent.KEYCODE_MEDIA_PAUSE); speak("Paused.") }
-            "next" -> { media?.transportControls?.skipToNext() ?: mediaKey(KeyEvent.KEYCODE_MEDIA_NEXT); speak("Next track.") }
-            "previous" -> { media?.transportControls?.skipToPrevious() ?: mediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS); speak("Previous track.") }
+            "play" -> { if (!pixelMc("play")) media?.transportControls?.play() ?: mediaKey(KeyEvent.KEYCODE_MEDIA_PLAY); speak("Playing.") }
+            "pause" -> { if (!pixelMc("pause")) media?.transportControls?.pause() ?: mediaKey(KeyEvent.KEYCODE_MEDIA_PAUSE); speak("Paused.") }
+            "next" -> { if (!pixelMc("next")) media?.transportControls?.skipToNext() ?: mediaKey(KeyEvent.KEYCODE_MEDIA_NEXT); speak("Next track.") }
+            "previous" -> { if (!pixelMc("previous")) media?.transportControls?.skipToPrevious() ?: mediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS); speak("Previous track.") }
             "time" -> speak("It's ${timeNow()}.")
             "speed" -> speak(if (speedKnown) "We're doing ${kmh.roundToInt()} kilometres an hour." else "I don't have a speed yet. GPS has no fix.")
             "weather" -> speak(weatherLine ?: "I don't have the weather right now.")
@@ -1758,6 +1766,8 @@ class MainActivity : Activity() {
             "hazard" -> markHazard()
             "bump" -> relabelBump()
             "flood" -> markFlood()
+            "pothole_here", "bump_here", "rough_here", "dog_here" -> markSpot(id.removeSuffix("_here"))
+            "remove_spot" -> removeSpot()
             "road" -> whatRoad()
             "limit_50" -> setLimit(50, spoken = true)
             "limit_70" -> setLimit(70, spoken = true)
@@ -2025,16 +2035,20 @@ class MainActivity : Activity() {
         showMedia()
     }
 
+    /** The Pixel's np when the car's music goes there (1.1 H), else null: the Bluetooth session as before. */
+    private fun npNow() = np?.takeIf { prefs.getBoolean("pixel_music", false) && NowPlaying.viaPixel(link.connected, it) }
+
     private fun showMedia() {
-        val m = media?.metadata
-        val title = m?.getString(MediaMetadata.METADATA_KEY_TITLE)
-        val artist = m?.getString(MediaMetadata.METADATA_KEY_ARTIST)
+        val p = npNow()
+        val m = if (p != null) null else media?.metadata
+        val title = p?.ti ?: m?.getString(MediaMetadata.METADATA_KEY_TITLE)
+        val artist = p?.ar ?: m?.getString(MediaMetadata.METADATA_KEY_ARTIST)
         // Boarding music is YouTube Music on the Pixel (or the iPhone) over Bluetooth: its session shows here like any other.
         val t = if (title.isNullOrBlank()) "Nothing playing" else title
-        val sub = artist?.takeIf { it.isNotBlank() && !title.isNullOrBlank() } ?: media?.packageName?.let { appLabel(it) }.orEmpty()
+        val sub = artist?.takeIf { it.isNotBlank() && !title.isNullOrBlank() } ?: p?.app ?: media?.packageName?.let { appLabel(it) }.orEmpty()
         song.text = t; song2.text = t
         songSub.text = sub; songSub2.text = sub
-        val cover = m?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART) ?: m?.getBitmap(MediaMetadata.METADATA_KEY_ART)
+        val cover = if (p != null) npArt else m?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART) ?: m?.getBitmap(MediaMetadata.METADATA_KEY_ART)
         // The art changes only with the track (every playback change brings a new copy of the same bitmap): set once, and
         // a new cover crossfades over the last one in 200 ms, at any speed (Uvin, 2026-12-23: the rule 5 exception for cover art).
         val key = "$title|$artist|${m?.getString(MediaMetadata.METADATA_KEY_ALBUM)}|${cover != null}"
@@ -2055,12 +2069,108 @@ class MainActivity : Activity() {
                 else v.setImageDrawable(new)
             }
         }
-        mediaState = media?.playbackState // cached here (session callbacks), read every second by mediaProgress()
-        mediaDurMs = m?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L
-        val playing = mediaState?.state == PlaybackState.STATE_PLAYING
+        mediaState = if (p != null) null else media?.playbackState // cached here (session callbacks), read every second by mediaProgress()
+        mediaDurMs = p?.dur ?: m?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L
+        val playing = p?.playing ?: (mediaState?.state == PlaybackState.STATE_PLAYING)
         playPause.setImageResource(if (playing) R.drawable.ic_pause2 else R.drawable.ic_play)
         playPause.contentDescription = if (playing) "Pause" else "Play"
         mediaProgress()
+        showNpPanel()
+    }
+
+    /** 1.1 H: [a] to the Pixel's player as mc (cid, resends) when the music goes there; false: the caller uses Bluetooth. */
+    private fun pixelMc(a: String, ms: Long = 0): Boolean {
+        if (npNow() == null || a !in NowPlaying.MC) return false
+        return link.command(JSONObject().put("t", "mc").put("a", a).apply { if (a == "seek") put("ms", ms) })
+    }
+
+    private var npViews: Array<View>? = null // cover, title, artist, app, bar, fill, times, play
+
+    /**
+     * The Now Playing panel (1.1 H), full screen over the cockpit, made on first use. Nothing in it animates: the bar and
+     * times step once a second with mediaProgress, titles cut with an ellipsis, never a marquee (rule 5).
+     */
+    private fun openNpPanel() {
+        val d = resources.displayMetrics.density
+        fun px(v: Int) = (v * d).toInt()
+        fun label(size: Float, weight: Int, color: Int) = TextView(this).apply {
+            textSize = size; setTextColor(color); maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
+            typeface = resources.getFont(if (weight >= 600) R.font.exo2_600 else R.font.exo2_400)
+        }
+        fun btn(icon: Int, desc: String, size: Int, go: () -> Unit) = ImageButton(this).apply {
+            setImageResource(icon); contentDescription = desc; setBackgroundResource(R.drawable.bg_glass); scaleType = ImageView.ScaleType.CENTER_INSIDE
+            setPadding(px(14), px(14), px(14), px(14)); setOnClickListener { go() }
+            layoutParams = LinearLayout.LayoutParams(px(size), px(size)).apply { marginEnd = px(20) }
+        }
+        val root = npPanel ?: FrameLayout(this).apply {
+            setBackgroundColor(0xF20B1630.toInt()); isClickable = true // over the cockpit, takes every touch
+            val cover = ImageView(this@MainActivity).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setBackgroundResource(R.drawable.bg_glass) }
+            val title = label(34f, 700, 0xFFFFFFFF.toInt())
+            val artist = label(24f, 400, getColor(R.color.text))
+            val app = label(18f, 400, 0xFF45C8F5.toInt())
+            val bar = FrameLayout(this@MainActivity).apply { setBackgroundColor(0x33FFFFFF) }
+            val fill = View(this@MainActivity).apply { setBackgroundColor(0xFF45C8F5.toInt()) }
+            bar.addView(fill, FrameLayout.LayoutParams(0, -1))
+            bar.setOnTouchListener { v, e -> // a tap on the bar seeks the Pixel's player
+                if (e.action == android.view.MotionEvent.ACTION_UP && mediaDurMs > 0 && v.width > 0) pixelMc("seek", (mediaDurMs * e.x / v.width).toLong().coerceIn(0, mediaDurMs))
+                true
+            }
+            val times = label(18f, 500, getColor(R.color.text)).apply { fontFeatureSettings = "'tnum'" }
+            val play = btn(R.drawable.ic_play, "Play", 88) { pixelMc(if (np?.playing == true) "pause" else "play") }
+            val col = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(title); addView(artist); addView(app)
+                addView(bar, LinearLayout.LayoutParams(-1, px(10)).apply { topMargin = px(36) })
+                addView(times, LinearLayout.LayoutParams(-2, -2).apply { topMargin = px(8) })
+                addView(LinearLayout(this@MainActivity).apply {
+                    gravity = android.view.Gravity.CENTER_VERTICAL
+                    addView(btn(R.drawable.ic_prev, "Previous", 72) { pixelMc("previous") })
+                    addView(play)
+                    addView(btn(R.drawable.ic_next, "Next", 72) { pixelMc("next") })
+                }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = px(28) })
+                addView(TextView(this@MainActivity).apply { // the player's own music app, what the Music tile opened before 1.1
+                    text = "Player app"; textSize = 18f; setTextColor(0xFFFFFFFF.toInt()); setBackgroundResource(R.drawable.bg_glass_pill)
+                    gravity = android.view.Gravity.CENTER; minHeight = px(48); setPadding(px(22), 0, px(22), 0)
+                    setOnClickListener { MUSIC_APPS.firstNotNullOfOrNull { packageManager.getLaunchIntentForPackage(it) }?.let { start(it) } }
+                }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = px(28) })
+            }
+            addView(cover, FrameLayout.LayoutParams(px(400), px(400)).apply { gravity = android.view.Gravity.CENTER_VERTICAL; marginStart = px(64) })
+            addView(col, FrameLayout.LayoutParams(-1, -2).apply { gravity = android.view.Gravity.CENTER_VERTICAL; marginStart = px(520); marginEnd = px(64) })
+            addView(btn(R.drawable.ic_close, "Close", 64) { npPanel?.visibility = View.GONE }.apply { layoutParams = FrameLayout.LayoutParams(px(64), px(64)).apply { gravity = android.view.Gravity.END; topMargin = px(24); marginEnd = px(24) } })
+            npViews = arrayOf(cover, title, artist, app, bar, fill, times, play)
+            findViewById<FrameLayout>(android.R.id.content).addView(this, FrameLayout.LayoutParams(-1, -1))
+            npPanel = this
+        }
+        root.visibility = View.VISIBLE
+        root.bringToFront()
+        showNpPanel()
+    }
+
+    /** The panel's words and cover, from the Pixel's np (or "Connect the Pixel" with the link down). */
+    private fun showNpPanel() {
+        val v = npViews ?: return
+        if (npPanel?.visibility != View.VISIBLE) return
+        val p = npNow()
+        (v[1] as TextView).text = p?.ti?.ifBlank { null } ?: if (p == null) "Connect the Pixel" else "Nothing playing"
+        (v[2] as TextView).text = p?.ar.orEmpty()
+        (v[3] as TextView).text = p?.app.orEmpty()
+        val art = npArt.takeIf { p != null }
+        (v[0] as ImageView).apply { if (art != null) setImageBitmap(art) else setImageResource(R.drawable.ic_music_note) }
+        (v[7] as ImageButton).apply { setImageResource(if (p?.playing == true) R.drawable.ic_pause2 else R.drawable.ic_play); contentDescription = if (p?.playing == true) "Pause" else "Play" }
+        npProgress(p)
+    }
+
+    /** The panel's bar and times, once a second (mediaProgress's tick): a step, never a smooth move. */
+    private fun npProgress(p: NowPlaying.Np?) {
+        val v = npViews ?: return
+        if (npPanel?.visibility != View.VISIBLE) return
+        val dur = p?.dur ?: 0L
+        val pos = p?.posAt(SystemClock.elapsedRealtime()) ?: 0L
+        val w = v[4].width
+        val nw = if (w > 0 && dur > 0) (w * pos / dur).toInt() else 0
+        if (v[5].layoutParams.width != nw) v[5].layoutParams = v[5].layoutParams.apply { width = nw }
+        fun mmss(ms: Long) = String.format(Locale.UK, "%d:%02d", ms / 60000, ms / 1000 % 60)
+        (v[6] as TextView).text = if (dur > 0) "${mmss(pos)} / ${mmss(dur)}" else ""
     }
 
     private fun appLabel(pkg: String): String? = try { packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString() } catch (e: Exception) { null }
@@ -2069,9 +2179,11 @@ class MainActivity : Activity() {
     private fun mediaProgress() {
         val st = mediaState
         val dur = mediaDurMs
-        if (st == null || dur <= 0) { mediaBar.visibility = View.INVISIBLE; mediaTimes.visibility = View.INVISIBLE; return }
-        var pos = st.position
-        if (st.state == PlaybackState.STATE_PLAYING) pos += ((SystemClock.elapsedRealtime() - st.lastPositionUpdateTime) * st.playbackSpeed).toLong()
+        val p = npNow()
+        npProgress(p)
+        if ((st == null && p == null) || dur <= 0) { mediaBar.visibility = View.INVISIBLE; mediaTimes.visibility = View.INVISIBLE; return }
+        var pos = p?.posAt(SystemClock.elapsedRealtime()) ?: st!!.position
+        if (p == null && st!!.state == PlaybackState.STATE_PLAYING) pos += ((SystemClock.elapsedRealtime() - st.lastPositionUpdateTime) * st.playbackSpeed).toLong()
         pos = pos.coerceIn(0, dur)
         mediaBar.visibility = View.VISIBLE; mediaTimes.visibility = View.VISIBLE
         val w = mediaBar.width
@@ -2535,7 +2647,7 @@ class MainActivity : Activity() {
             g.isTrafficEnabled = true
             g.isMyLocationEnabled = false // our own car marker only
             // POI and transit off, as the Static map had; whether a style applies over satellite imagery is [UNVERIFIED].
-            g.setMapStyle(MapStyleOptions("""[{"featureType":"poi","stylers":[{"visibility":"off"}]},{"featureType":"transit","stylers":[{"visibility":"off"}]}]"""))
+            g.setMapStyle(MapStyleOptions(DAY_STYLE)); mapStyle = NightMap.LIGHT
             g.setOnCameraMoveStartedListener { if (it == GoogleMap.OnCameraMoveStartedListener.REASON_GESTURE) { follow.dragged(SystemClock.elapsedRealtime()); showRecentre() } }
             g.setOnMarkerClickListener { true } // true: no info window and no animated camera move (rule 5 map exception)
             g.setOnMapClickListener { if (mapFull && SystemClock.uptimeMillis() - mapOpenedAt > 600) hidePin() } // the card's own tap opens it (TapFrame)
@@ -2615,14 +2727,16 @@ class MainActivity : Activity() {
     /** Night map (1.1 F/G): the Road/Satellite choices for day and night, saved with map_memory on (keys new: map_day is deleted at start). */
     private val nightMap by lazy { NightMap.load(prefs.getBoolean("map_memory", false), prefs.getInt("map_type_day", 0), prefs.getInt("map_type_night", 0)) }
 
-    /** The map type, colour scheme and night shade for now; each set only on a change, the shade shown or hidden at once (no fade). */
+    private var mapStyle = -1 // the JSON style on the map now: NightMap.LIGHT (day) or DARK (map_night)
+
+    /** The map type, day or night style and night shade for now; each set only on a change, the shade shown or hidden at once (no fade). */
     private fun applyMap() {
         val g = gmap ?: return
         val l = nightMap.look(night == true, prefs.getBoolean("night_map", false))
         val t = if (l.type == NightMap.ROAD) GoogleMap.MAP_TYPE_NORMAL else GoogleMap.MAP_TYPE_HYBRID
         if (g.mapType != t) g.mapType = t
-        // Switch off: the scheme is never set (1.0). Whether the POI/transit style blocks DARK is [UNVERIFIED]: debug builds load no tiles.
-        l.scheme?.let { val s = if (it == NightMap.DARK) MapColorScheme.DARK else MapColorScheme.LIGHT; if (g.mapColorScheme != s) g.mapColorScheme = s }
+        // Google's colour scheme does nothing on a JSON-styled map (Uvin, 2026-12-24), so night swaps the JSON style itself.
+        l.style?.let { if (it != mapStyle) { mapStyle = it; g.setMapStyle(if (it == NightMap.DARK) MapStyleOptions.loadRawResourceStyle(this, R.raw.map_night) else MapStyleOptions(DAY_STYLE)) } }
         val v = if (l.scrim) View.VISIBLE else View.GONE
         if (mapScrim.visibility != v) mapScrim.visibility = v
         showMapType()
@@ -2955,6 +3069,19 @@ class MainActivity : Activity() {
                 feedMock(l)
                 onFix(l)
             }
+            "np" -> {
+                val n = NowPlaying.np(j.optString("app"), j.optString("ti"), j.optString("ar"), j.optLong("dur"), j.optLong("pos"), j.optString("st"), j.optString("tid"), now)
+                if (n.tid != np?.tid) npArt = null
+                np = n
+                showMedia()
+            }
+            "npa" -> {
+                val b64 = npCover.add(j.optString("tid"), j.optInt("i", -1), j.optInt("n"), j.optString("d")) ?: return
+                if (j.optString("tid") != np?.tid) return
+                // ponytail: one 256 px JPEG per track decoded on the main thread (a few ms); move to the io worker if Jank shows it.
+                npArt = try { android.util.Base64.decode(b64, android.util.Base64.DEFAULT).let { android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size) } } catch (e: IllegalArgumentException) { null }
+                showMedia()
+            }
             "bat" -> {
                 pixelBat = j.optInt("pct", -1).takeIf { it in 0..100 }; pixelChg = j.optBoolean("chg")
                 val b = pixelBat ?: return
@@ -3229,6 +3356,7 @@ class MainActivity : Activity() {
 
     private fun pixelDown() {
         closeLive("link down")
+        np = null; npArt = null; showMedia() // back to the Bluetooth card as it was
         pixelAt = 0L
         if (mockReady) try { getSystemService(LocationManager::class.java).removeTestProvider(LocationManager.GPS_PROVIDER) } catch (e: Exception) { }
         mockReady = false
@@ -3962,6 +4090,7 @@ class MainActivity : Activity() {
     }
 
     private fun endTrip() {
+        saveRoadIdx(); cellAt = null
         if (CarListener.turn == null) routeTo = null // trip over and Maps not navigating: stop the route check (a fuel stop keeps it)
         // B3: where a real trip (200 m+) ended, read before Logbook.endTrip removes it; never with a 1970 clock.
         val last = prefs.getString("trip", null)?.let { try { JSONObject(it) } catch (e: Exception) { null } }
@@ -4029,9 +4158,73 @@ class MainActivity : Activity() {
 
     /** "Pothole ahead." once per pothole a trip, 150–250 m ahead within 30°, at 25 km/h or more. */
     private fun watchPotholes(l: Location, v: Float) {
-        val i = Potholes.ahead(potholes(), l.latitude, l.longitude, bearing.toDouble(), v, warnedPotholes) ?: return
+        val mine = prefs.getBoolean("my_roads", false) && clockOk() && roadIdx?.let { MyRoads.mine(it, MyRoads.cell(l.latitude, l.longitude), today()) } == true
+        val i = Potholes.ahead(potholes(), l.latitude, l.longitude, bearing.toDouble(), v, warnedPotholes, any = mine) ?: return
         warnedPotholes += Potholes.cluster(potholes(), i, 2 * Potholes.SAME_M) // GPS scatter can spread one pothole past 15 m
-        speak("Pothole ahead.", safety = true)
+        roadWarn(Potholes.line(potholes()[i].kind))
+    }
+
+    // ---- My Roads (1.1 I.2): 50 m cells by day, live from GPS; myroads.json on the player only, never sent or logged ----
+    @Volatile private var roadIdx: MutableMap<String, MutableSet<Int>>? = null // null until loaded off the main thread
+    private var cellAt: Location? = null
+    private var cellsSavedAt = 0L
+
+    private fun today() = java.time.Instant.ofEpochMilli(wallNow()).atZone(java.time.ZoneId.systemDefault()).toLocalDate().toEpochDay().toInt()
+
+    private fun loadRoadIdx() = Thread {
+        val m = HashMap<String, MutableSet<Int>>()
+        try {
+            val j = JSONObject(java.io.File(filesDir, "myroads.json").readText())
+            for (k in j.keys()) { val a = j.getJSONArray(k); m[k] = (0 until a.length()).map { a.getInt(it) }.toMutableSet() }
+        } catch (e: Exception) { } // none yet, or unreadable: start empty
+        ui.post { roadIdx = m }
+    }.start()
+
+    /** The cells crossed since the last moving satellite fix, under today's date; saved every 5 min and at trip end. */
+    private fun roadCells(l: Location, v: Float) {
+        val idx = roadIdx ?: return
+        if (v < MOVING_KMH || !satFix(l) || !clockOk() || !Logbook.tripRunning(this)) { cellAt = null; return }
+        val p = cellAt ?: l
+        MyRoads.add(idx, MyRoads.cellsAlong(p.latitude, p.longitude, l.latitude, l.longitude), today())
+        cellAt = l
+        if (SystemClock.elapsedRealtime() - cellsSavedAt > 5 * 60_000) saveRoadIdx()
+    }
+
+    private fun saveRoadIdx() {
+        val idx = roadIdx ?: return
+        cellsSavedAt = SystemClock.elapsedRealtime()
+        val copy = idx.mapValues { it.value.toList() } // copied here, written on a worker
+        Thread {
+            val j = JSONObject(); copy.forEach { (k, d) -> j.put(k, org.json.JSONArray(d)) }
+            try { java.io.File(filesDir, "myroads.json.tmp").apply { writeText(j.toString()); renameTo(java.io.File(filesDir, "myroads.json")) } } catch (e: Exception) { }
+        }.start()
+    }
+
+    /** Every road-memory warning is said here (part C's trip review logs from this one place, 1.1 I.6). */
+    private fun roadWarn(line: String) = speak(line, safety = true)
+
+    /** "Captain, pothole / bump / rough road / dog here" (1.1 I.1, road_marks): a confirmed spot where the car is now. */
+    private fun markSpot(kind: String) {
+        if (!prefs.getBoolean("road_marks", false)) { speak("Voice marks are off in System."); return }
+        val l = freshPos() ?: run { speak("I don't have a GPS fix yet."); return }
+        val t = wallNow()
+        val h = Potholes.Hit(t, l.latitude, l.longitude, java.time.Instant.ofEpochMilli(t).atZone(java.time.ZoneId.systemDefault()).toLocalDate().toEpochDay().toInt(), kind = kind)
+        savePotholes(Potholes.add(potholes(), h))
+        warnedPotholes += t // not warned about the spot just marked, this trip
+        speak("Marked.")
+    }
+
+    /** "Captain, remove that": the nearest spot within 50 m behind, a pothole's whole cluster, or a flood spot. */
+    private fun removeSpot() {
+        if (!prefs.getBoolean("road_marks", false)) { speak("Voice marks are off in System."); return }
+        val l = freshPos() ?: run { speak("I don't have a GPS fix yet."); return }
+        val h = Potholes.remove(potholes(), l.latitude, l.longitude, bearing.toDouble())
+        if (h != null) { savePotholes(h); speak("Removed."); return }
+        val f = floods().filterNot { (la, lo) -> Geo.metres(l.latitude, l.longitude, la, lo) <= Potholes.RELABEL_M &&
+            (bearing < 0 || Geo.diff(Geo.bearing(l.latitude, l.longitude, la, lo), bearing.toDouble()) > 90) }
+        if (f.size == floods().size) { speak("I don't have a spot behind us."); return }
+        floodCache = f; Logbook.saveFloods(this, f)
+        speak("Removed.")
     }
 
     /** "That's a bump": the nearest point within 50 m behind is a speed bump and never warns again. */
@@ -4623,6 +4816,9 @@ class MainActivity : Activity() {
     }
 
     companion object {
+        /** The day map style: POI and transit off. res/raw/map_night.json is its dark twin. */
+        private const val DAY_STYLE = """[{"featureType":"poi","stylers":[{"visibility":"off"}]},{"featureType":"transit","stylers":[{"visibility":"off"}]}]"""
+
         const val TAG = "AquaOne"
         const val MAPS = "com.google.android.apps.maps"
         /** End trip's answer when Google Maps' navigation had no Exit action to end it (endNav). */

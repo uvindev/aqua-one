@@ -36,8 +36,19 @@ object Geo {
 
 /** Pothole Memory: a hard hit felt on two different days at the same spot is a pothole, warned 150 to 250 m ahead. */
 object Potholes {
-    /** One felt hit. [t] is wall ms and the hit's id; [day] is the local epoch day, computed by the caller. */
-    class Hit(val t: Long, val la: Double, val lo: Double, val day: Int, val bump: Boolean = false)
+    /**
+     * One felt hit. [t] is wall ms and the hit's id; [day] is the local epoch day, computed by the caller. [kind] is set
+     * for a voice mark (1.1 I: `pothole`, `bump`, `rough`, `dog`), which counts as confirmed at once; "" for a felt hit.
+     */
+    class Hit(val t: Long, val la: Double, val lo: Double, val day: Int, val bump: Boolean = false, val kind: String = "")
+
+    /** What the Captain says 150 to 250 m before a confirmed spot of [kind]. */
+    fun line(kind: String) = when (kind) {
+        "bump" -> "Speed bump ahead."
+        "rough" -> "Rough road ahead."
+        "dog" -> "Dogs often here."
+        else -> "Pothole ahead."
+    }
 
     const val SAME_M = 15.0        // hits this close are the same pothole
     const val AHEAD_MIN_M = 150.0  // warn no nearer than this
@@ -56,7 +67,7 @@ object Potholes {
     fun add(hits: List<Hit>, h: Hit): List<Hit> {
         val out = (hits + h).toMutableList()
         if (out.size > CAP) {
-            val old = out.indices.take(out.size - 1).filter { !out[it].bump }
+            val old = out.indices.take(out.size - 1).filter { !out[it].bump && out[it].kind.isEmpty() } // voice marks stay, like labels
             out.removeAt(old.firstOrNull { !confirmed(out, it) } ?: old.firstOrNull() ?: 0)
         }
         return out
@@ -69,6 +80,7 @@ object Potholes {
     /** hits[i] is a pothole: no bump label near it, and another hit within [SAME_M] was felt on a different day. */
     fun confirmed(hits: List<Hit>, i: Int): Boolean {
         val h = hits[i]
+        if (h.kind.isNotEmpty()) return true // Uvin said so
         if (bumpNear(hits, h.la, h.lo)) return false
         return hits.indices.any { it != i && hits[it].day != h.day && Geo.metres(h.la, h.lo, hits[it].la, hits[it].lo) <= SAME_M }
     }
@@ -80,24 +92,35 @@ object Potholes {
     }
 
     /** Index of the nearest confirmed hit 150 to 250 m ahead within [CONE_DEG] of [bearing], not in [warned]; null when slow or the bearing is unknown (< 0). */
-    fun ahead(hits: List<Hit>, la: Double, lo: Double, bearing: Double, kmh: Float, warned: Set<Long>): Int? {
+    // [any] (1.1 I.2, on one of Uvin's roads): every known spot warns, a single felt hit too; speed-bump labels never do.
+    fun ahead(hits: List<Hit>, la: Double, lo: Double, bearing: Double, kmh: Float, warned: Set<Long>, any: Boolean = false): Int? {
         if (kmh < MIN_KMH || bearing < 0) return null
         return hits.indices
             .filter { hits[it].t !in warned }
             .map { it to Geo.metres(la, lo, hits[it].la, hits[it].lo) }
             .filter { (i, d) -> d in AHEAD_MIN_M..AHEAD_MAX_M && Geo.diff(Geo.bearing(la, lo, hits[i].la, hits[i].lo), bearing) <= CONE_DEG }
-            .filter { (i, _) -> confirmed(hits, i) } // last: confirmed() is O(n)
+            .filter { (i, _) -> if (any) hits[i].kind.isNotEmpty() || !bumpNear(hits, hits[i].la, hits[i].lo) else confirmed(hits, i) } // last: O(n)
             .minByOrNull { it.second }?.first
     }
 
     /** "That's a bump": the nearest hit within [RELABEL_M] behind the car (any direction when [bearing] < 0) relabelled as a bump; null when none. */
     fun relabel(hits: List<Hit>, la: Double, lo: Double, bearing: Double): List<Hit>? {
-        val i = hits.indices
-            .map { it to Geo.metres(la, lo, hits[it].la, hits[it].lo) }
-            .filter { (i, d) -> d <= RELABEL_M && (bearing < 0 || Geo.diff(Geo.bearing(la, lo, hits[i].la, hits[i].lo), bearing) > 90) }
-            .minByOrNull { it.second }?.first ?: return null
+        val i = behind(hits, la, lo, bearing) ?: return null
         val h = hits[i]
         return hits.toMutableList().also { it[i] = Hit(h.t, h.la, h.lo, h.day, bump = true) }
+    }
+
+    /** The nearest hit within [RELABEL_M] (50 m) behind the car (any direction when [bearing] < 0), or null. */
+    fun behind(hits: List<Hit>, la: Double, lo: Double, bearing: Double): Int? = hits.indices
+        .map { it to Geo.metres(la, lo, hits[it].la, hits[it].lo) }
+        .filter { (i, d) -> d <= RELABEL_M && (bearing < 0 || Geo.diff(Geo.bearing(la, lo, hits[i].la, hits[i].lo), bearing) > 90) }
+        .minByOrNull { it.second }?.first
+
+    /** "Remove that": the nearest spot within 50 m behind, with every hit of its cluster; null when there is none. */
+    fun remove(hits: List<Hit>, la: Double, lo: Double, bearing: Double): List<Hit>? {
+        val i = behind(hits, la, lo, bearing) ?: return null
+        val gone = cluster(hits, i)
+        return hits.filter { it.t !in gone }
     }
 }
 

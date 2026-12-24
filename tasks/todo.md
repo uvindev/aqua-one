@@ -30,6 +30,17 @@ Left for after 1.1.0 (the review loop was stopped before it ran):
 - [ ] Review of the Link H and I.5 code (never ran).
 - [ ] Commits wait for Uvin's Terminal (signing key).
 
+### Car 1.1.1 (39), 2026-12-24 (Link stays 1.1.0 (13): no Link change)
+New car switches, all OFF: pixel_music (H), road_marks (I.1), my_roads (I.2); night_map now swaps res/raw/map_night.json (no colour scheme).
+Left:
+- [ ] I.3 bends (left out for time).
+- [ ] Car answers to act roads / spots / spot_del (Link › My Roads), I.4 animal spots (needs B), I.6 hooks into C and D (roadWarn is the one place).
+- [x] New warning lines are English only (Uvin, 2026-12-24: no Sinhala needed); Sinhala.pick speaks English for any line without a Sinhala version, never silence (SinhalaTest).
+- [x] Link hides My Roads until a car has sent a roads line (roads_car).
+- [ ] SPEC › Voice entries for "Speed bump ahead.", "Rough road ahead.", "Dogs often here.".
+- [ ] My Roads floods: still Monsoon's heavy-rain rule, not "every spot".
+- [ ] See the panel, voice marks and night style in the car before switching them on.
+
 ## Now: resume after the RCs (Uvin, 2026-12-23 12:22)
 - [x] RCs copied to ../rc/1.0.0/ (outside build/), checksums OK; session sheet points there (2287713).
 - [ ] Vision Live reviews (3 lenses + skeptics), fix round with Uvin's self-test bar in the car code, final gate incl. buttons_e2e (workflow running).

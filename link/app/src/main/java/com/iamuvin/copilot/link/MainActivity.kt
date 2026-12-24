@@ -786,7 +786,7 @@ class MainActivity : Activity() {
     }
 
     private fun roadsRefresh() {
-        val on = LinkService.prefs(this).getBoolean(LinkService.K_ROADS, false)
+        val on = LinkService.prefs(this).let { it.getBoolean(LinkService.K_ROADS, false) && it.getBoolean(LinkService.K_ROADS_CAR, false) }
         roadsCard.visibility = if (on) View.VISIBLE else View.GONE
         val now = SystemClock.elapsedRealtime()
         val r = myRoad
@@ -1108,7 +1108,7 @@ class MainActivity : Activity() {
         // 1.1: off until each is seen working with a 1.1 car (F.3 needs a release build: debug loads no map tiles).
         val roadsSet = Ui.card(this).apply { setPadding(dp(this@MainActivity, 16), dp(this@MainActivity, 16), dp(this@MainActivity, 16), dp(this@MainActivity, 4)) }
         roadsSet.addView(text(this, 15f, 600, s = "Map and My Roads"), lp(this, -2, -2).apply { bottomMargin = dp(this@MainActivity, 8) })
-        row(roadsSet, "roads", R.drawable.ic_map, "My Roads") { flip(LinkService.K_ROADS, false) }
+        if (LinkService.prefs(this).getBoolean(LinkService.K_ROADS_CAR, false)) row(roadsSet, "roads", R.drawable.ic_map, "My Roads") { flip(LinkService.K_ROADS, false) }
         row(roadsSet, "mapdark", R.drawable.ic_map, "Dark map at night") { flip(LinkService.K_MAP_DARK, false) }
         col.addView(roadsSet, lp(this, -1, -2, top = 14))
 

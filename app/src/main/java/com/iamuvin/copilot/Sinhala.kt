@@ -27,6 +27,9 @@ object Sinhala {
     private val SIGN = Regex("Speed limit (\\d{2,3})\\.")
 
     /** The Sinhala for an English fixed line, else null (the line stays English). */
+    /** What the voice says: the Sinhala line and true when there is one and Sinhala is on, else the English line (never silence). */
+    fun pick(english: String, sinhala: Boolean): Pair<String, Boolean> = (if (sinhala) of(english) else null)?.let { it to true } ?: (english to false)
+
     fun of(english: String): String? =
         LINES[english] ?: SIGN.matchEntire(english)?.let { "වේග සීමාව පැයට කිලෝමීටර් ${it.groupValues[1]}යි." }
 }

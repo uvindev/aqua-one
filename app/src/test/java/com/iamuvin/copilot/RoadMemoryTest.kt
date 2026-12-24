@@ -149,4 +149,22 @@ class RoadMemoryTest {
         val all = (0 until Potholes.CAP).map { Hit(it.toLong(), la, lo, it % 2) }   // every stored hit confirmed
         assertEquals(1000L, Potholes.add(all, Hit(1000, la - 1.0, lo, 0)).last().t) // the new one stays to meet its partner
     }
+
+    /** 1.1 I.1: a voice mark is confirmed at once, warned with its own line, kept at the cap, and "remove that" deletes the one behind. */
+    @Test fun voiceMarkSaveConfirmRemove() {
+        val dog = Hit(5, north(200.0), lo, 10, kind = "dog")
+        assertTrue(Potholes.confirmed(listOf(dog), 0))                               // one mark, one day: confirmed
+        assertEquals(0, Potholes.ahead(listOf(dog), la, lo, 0.0, 40f, emptySet()))
+        assertEquals("Dogs often here.", Potholes.line(dog.kind))
+        assertEquals("Pothole ahead.", Potholes.line(""))
+        val full = (1..Potholes.CAP).map { Hit(100L + it, north(1000.0 + it * 20), lo, it) }
+        assertTrue(Potholes.add(listOf(dog) + full, Hit(9999, la, lo, 1)).any { it.t == 5L }) // the mark survives eviction
+        val behind = Hit(6, north(-30.0), lo, 10, kind = "pothole")
+        assertEquals(listOf(dog.t), Potholes.remove(listOf(dog, behind), la, lo, 0.0)!!.map { it.t }) // 30 m behind goes, 200 m ahead stays
+        assertEquals(null, Potholes.remove(listOf(dog), la, lo, 0.0))              // nothing behind
+        assertEquals("pothole_here", Intents.match("Captain, pothole here", emptySet())!!.id)
+        assertEquals("bump_here", Intents.match("bump here", emptySet())!!.id)
+        assertEquals("bump", Intents.match("that's a bump", emptySet())!!.id)
+        assertEquals("remove_spot", Intents.match("captain remove that", emptySet())!!.id)
+    }
 }

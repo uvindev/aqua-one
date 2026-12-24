@@ -520,6 +520,7 @@ class LinkService : Service(), LocationListener, SensorEventListener {
                     "mc" -> { val a = m.optString("a"); val ms = m.optLong("ms", -1L); np.post { npCommand(a, ms) } }
                     // 1.1 I.5 My Roads: the car's answers to act roads and spots, for the Map tab. Memory only, never logged.
                     "roads" -> m.optJSONArray("r")?.let { a ->
+                        if (!prefs(this).getBoolean(K_ROADS_CAR, false)) prefs(this).edit().putBoolean(K_ROADS_CAR, true).apply() // the car answers: show My Roads
                         roads = objs(a).mapNotNull { MyRoads.road(it.optString("n"), it.optInt("ph"), it.optInt("bu"), it.optInt("fl"), it.optInt("be")) }
                             .take(MyRoads.MAX_ROADS)
                     }
@@ -1461,6 +1462,7 @@ class LinkService : Service(), LocationListener, SensorEventListener {
 
         const val K_MUSIC = "music_ctl" // the car's media and the Drive tab's music buttons
         const val K_NP = "now_playing" // 1.1 H: np and the cover to the car (also needs K_MUSIC); off until seen on the Pixel
+        const val K_ROADS_CAR = "roads_car" // a car has sent roads: My Roads shows only from then on (car 1.1.1 doesn't answer yet)
         const val K_ROADS = "my_roads" // 1.1 I.5: the Map tab's My Roads section; off until seen with a 1.1 car
         const val K_MAP_DARK = "map_dark" // 1.1 F.3: the Map tab's map follows the phone's dark theme; off until seen with tiles
         const val K_STAT = "stat" // stat to the car while Full Power runs

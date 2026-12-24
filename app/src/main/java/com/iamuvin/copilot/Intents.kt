@@ -33,6 +33,12 @@ object Intents {
         Intent("hazard", listOf("mark hazard")),
         Intent("bump", listOf("that's a bump", "that is a bump")),
         Intent("flood", listOf("flood here")),
+        // 1.1 I voice marks (road_marks): a confirmed spot where the car is now; "remove that" the nearest one behind.
+        Intent("pothole_here", listOf("pothole here")),
+        Intent("bump_here", listOf("bump here")),
+        Intent("rough_here", listOf("rough road here")),
+        Intent("dog_here", listOf("dog here")),
+        Intent("remove_spot", listOf("remove that")),
         Intent("road", listOf("what road is this", "which road")),
         Intent("limit_50", listOf("limit fifty")),
         Intent("limit_70", listOf("limit seventy")),
@@ -131,7 +137,7 @@ object Intents {
     // ---- Gemini's answer (Part G, QA prompt injection): pure, so a hostile corpus is unit-tested (IntentsTest) ----
 
     /** Never run from Gemini: a message reply always needs the driver's own yes, Home is only saved by the driver. */
-    val NOT_GEMINI = setOf("yes", "save_home", "reply", "welcome")
+    val NOT_GEMINI = setOf("yes", "save_home", "reply", "welcome", "pothole_here", "bump_here", "rough_here", "dog_here", "remove_spot")
     const val NO_MATCH = "I didn't get that. Try: take me home, weather, or where am I."
     const val STOPPED = "That's available when we're stopped."
 
